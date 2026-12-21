@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a reproducible problem with OSKV
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use [private reporting](https://github.com/roomkit-live/roomkit-oskv/security/advisories/new) for safety or privacy issues.
+        Never include keys, raw logs, recorded audio, private screen images or real recipient details.
+  - type: input
+    id: version
+    attributes:
+      label: Version, commit and macOS version
+      description: Use About or git rev-parse HEAD. Include your chip family.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where did this happen?
+      options:
+        - Build or launch
+        - Demo
+        - Text
+        - Voice or model setup
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps using fictional data
+      description: Include the app, language, review setting and model family if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

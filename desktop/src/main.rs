@@ -1,0 +1,142 @@
+// A process-wide monotonic clock makes overlapping voice, video and model
+// activity comparable.
+mod timings {
+    use std::sync::LazyLock;
+    use std::time::Instant;
+    pub static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("OSKV_TIMINGS").is_some());
+    pub static TRANSCRIPTS: LazyLock<bool> =
+        LazyLock::new(|| std::env::var("OSKV_LOG_TRANSCRIPTS").as_deref() == Ok("1"));
+    pub static REPLIES: LazyLock<bool> =
+        LazyLock::new(|| std::env::var("OSKV_LOG_REPLIES").as_deref() == Ok("1"));
+    pub static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+}
+macro_rules! timing {
+    ($($args:tt)*) => {
+        if *crate::timings::ENABLED {
+            eprintln!("{} · t_ms={}",format_args!($($args)*),crate::timings::START.elapsed().as_millis());
+        }
+    };
+}
+
+mod action;
+mod caption;
+mod config;
+mod confirmation;
+mod dictation;
+mod frames;
+mod i18n;
+mod intent;
+mod planner;
+mod platform;
+mod providers;
+mod session;
+mod speech_setup;
+mod ui;
+mod voice;
+
+use eframe::egui;
+use std::process::ExitCode;
+
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
+        std::sync::LazyLock::new(|| tokio::runtime::Runtime::new().expect("RoomKit runtime"));
+    &RUNTIME
+}
+
+fn configured_model() -> String {
+    let preferences = config::Profile::saved_preferences().unwrap_or_default();
+    providers::model_name(&preferences.model).unwrap_or_else(|_| "invalid OSKV_MODEL".into())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.len() > 1 {
+        eprintln!("{}", i18n::tr("Expected one command. Use --help."));
+        return ExitCode::FAILURE;
+    }
+    let page = match args.first().map(String::as_str) {
+        None => ui::Page::Bar,
+        Some("settings") => ui::Page::Settings,
+        Some("about") => ui::Page::About,
+        Some("demo") => ui::Page::Bar,
+        Some("setup-voice" | "check-voice") => {
+            let install = args[0] == "setup-voice";
+            return match speech_setup::check(install, |message| eprintln!("{}", i18n::tr(message)))
+            {
+                Ok(()) => {
+                    println!("{}", i18n::tr("Local transcription ready."));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{}", i18n::tr(error));
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Some("--version") => {
+            println!(
+                "OSKV {} · {}",
+                env!("CARGO_PKG_VERSION"),
+                configured_model()
+            );
+            return ExitCode::SUCCESS;
+        }
+        arg => {
+            println!(
+                "OSKV · Control your desktop\n\n  oskv             Open the bar\n  oskv settings    Model, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech (about 2.1 GB plus runtime)\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
+            );
+            return if matches!(arg, Some("--help" | "-h")) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
+        }
+    };
+    let demo = !cfg!(target_os = "macos") || args.first().is_some_and(|arg| arg == "demo");
+    let profile = if demo {
+        None
+    } else {
+        match config::Profile::open() {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("{}", crate::i18n::tr(e));
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+    timing!("OSKV desktop · started · demo={demo}");
+    timing!(
+        "OSKV speech · local transcription · {} · text and screenshots sent to OpenAI · real input={}",
+        configured_model(),
+        !demo
+    );
+    if *timings::TRANSCRIPTS {
+        timing!("OSKV voice · logging partial and final transcripts");
+    }
+    if *timings::REPLIES {
+        timing!("OSKV voice · logging final replies");
+    }
+    let front = platform::front();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("OSKV")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_has_shadow(false)
+            .with_always_on_top()
+            .with_resizable(false)
+            .with_inner_size(ui::size(page)),
+        centered: true,
+        ..Default::default()
+    };
+    if let Err(error) = eframe::run_native(
+        "OSKV",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, profile, page, front)))),
+    ) {
+        eprintln!("Cannot open OSKV. {error}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}

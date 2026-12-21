@@ -1,0 +1,28 @@
+[graph]
+targets = ["aarch64-apple-darwin"]
+
+[advisories]
+yanked = "deny"
+# epaint uses ab_glyph with bundled fonts. Remove once it migrates.
+ignore = ["RUSTSEC-2026-0192"]
+
+[licenses]
+allow = [
+    "Apache-2.0", "MIT", "Zlib",
+    "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "OFL-1.1",
+    "MPL-2.0", "Ubuntu-font-1.0", "CDLA-Permissive-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "rev"
+allow-git = [
+    "https://github.com/roomkit-live/roomkit-rs",
+    "https://github.com/roomkit-live/roomkit-providers",
+    "https://github.com/roomkit-live/roomkit-tools",
+]

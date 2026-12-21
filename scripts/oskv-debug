@@ -1,0 +1,15 @@
+#!/bin/zsh -f
+# Run the installed bundle so diagnostics use the same signature and permissions.
+set -eu
+umask 077
+bin=$1
+shift
+logs="$HOME/Library/Logs/OSKV"
+mkdir -p "$logs"
+file="$logs/oskv-$(date +%Y%m%d-%H%M%S)-$$.log"
+exec > >(tee "$file") 2>&1
+echo "OSKV · $file"
+if [[ "${1:-}" != --version ]]; then "$bin" --version; fi
+echo "Build $(/usr/bin/plutil -extract CFBundleVersion raw -o - "${bin%/MacOS/*}/Info.plist") · Ctrl+C to stop"
+export OSKV_TIMINGS=1
+exec "$bin" "$@"

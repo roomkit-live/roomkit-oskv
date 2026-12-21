@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "42 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the commit subject
+        if: github.event_name == 'push'
+        run: git log -1 --format=%s | ./scripts/check-commit-message.sh /dev/stdin
+      - name: Set up the pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Check formatting, lint and test both languages
+        run: make all
+      - name: Verify a local bundle without signing credentials
+        env:
+          OSKV_SIGN_IDENTITY: "-"
+        run: |
+          make bundle
+          ./oskv debug --version
+          ./oskv debug --help
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          arguments: --locked
+          command: check advisories bans licenses sources

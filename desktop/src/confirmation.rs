@@ -1,0 +1,356 @@
+//! Consequences belong to a single proposed input. Nothing in the model
+//! response, a transcript, or a previous turn can provide the user's consent.
+use crate::{
+    action::{Action, Screen, Window},
+    config::Result,
+    platform,
+};
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    Normal,
+    Delete,
+    Discard,
+    SendMessage,
+    SendEmail,
+}
+
+pub struct Confirmation {
+    effect: Effect,
+    pub target: String,
+}
+
+impl Confirmation {
+    pub fn parse(effect: Effect, target: &str) -> Result<Option<Self>> {
+        const BAD: &str = "Invalid approval target. Gesture cancelled.";
+        if effect == Effect::Normal {
+            return if target.is_empty() {
+                Ok(None)
+            } else {
+                Err(BAD)
+            };
+        }
+        if target.trim().is_empty()
+            || target.chars().count() > 120
+            || target.chars().any(|c| {
+                c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+        {
+            return Err(BAD);
+        }
+        Ok(Some(Self {
+            effect,
+            target: target.trim().to_owned(),
+        }))
+    }
+
+    fn label(&self) -> String {
+        let verb = match self.effect {
+            Effect::Delete => crate::i18n::tr("Delete ·"),
+            Effect::Discard => crate::i18n::tr("Close without saving ·"),
+            Effect::SendMessage => crate::i18n::tr("Send a message to"),
+            Effect::SendEmail => crate::i18n::tr("Send an email to"),
+            Effect::Normal => unreachable!(),
+        };
+        format!("{verb} {}", self.target)
+    }
+}
+
+// Independent backstop for a control the model misclassified. Read only
+// the control at the proposed pixel, never search for another destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observed {
+    Delete,
+    Send,
+    Shortcut,
+}
+
+// Only the native sheet that was actually clicked can provide this evidence.
+// Track visibility across focus changes. A disappearance is not proof of a
+// filesystem operation or an acknowledgement from a remote service.
+pub struct SheetWatch {
+    sheet: u32,
+    document: Option<u32>,
+    previous: Option<SheetResult>,
+    extended: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetResult {
+    WindowGone,
+    SheetGone,
+    StillVisible,
+    Unsettled,
+}
+
+impl SheetWatch {
+    pub fn new(screen: &Screen, sheet: Window) -> Self {
+        // Only attribute a second disappearance to the document when
+        // exactly one other window of this app was behind the sheet.
+        let mut candidates = screen.windows.iter().filter(|w| {
+            w.owner == sheet.owner
+                && w.id != sheet.id
+                && w.left < sheet.right
+                && sheet.left < w.right
+                && w.top < sheet.bottom
+                && sheet.top < w.bottom
+        });
+        let document = candidates
+            .next()
+            .map(|w| w.id)
+            .filter(|_| candidates.next().is_none());
+        Self {
+            sheet: sheet.id,
+            document,
+            previous: None,
+            extended: false,
+        }
+    }
+
+    pub fn observe(&mut self, screen: &Screen, expired: bool) -> Option<SheetResult> {
+        use SheetResult::*;
+        let visible = |id| screen.contains(id) || screen.panels.iter().any(|w| w.id == id);
+        let state = if visible(self.sheet) {
+            StillVisible
+        } else if self.document.is_some_and(|id| !visible(id)) {
+            WindowGone
+        } else {
+            SheetGone
+        };
+        // The sheet can slide away several frames before the document.
+        // Require two consecutive frames, including at the deadline.
+        let stable = self.previous.replace(state) == Some(state);
+        if stable
+            && (expired || state == WindowGone || (state == SheetGone && self.document.is_none()))
+        {
+            Some(state)
+        } else if expired && std::mem::replace(&mut self.extended, true) {
+            // A transition on the deadline frame gets one more frame.
+            Some(Unsettled)
+        } else {
+            None
+        }
+    }
+}
+
+impl Observed {
+    pub fn from_label(label: &str) -> Option<Self> {
+        // Match complete commands. "Delete…" and "Delete the last digit"
+        // have different consequences even though they share a verb.
+        let label = label.trim().trim_end_matches(['.', '…']).trim_end();
+        let label = crate::i18n::normalize(label).replace('’', "'");
+        let locales = crate::i18n::lexicons();
+        if locales.iter().any(|l| l.delete.contains(&label)) {
+            Some(Self::Delete)
+        } else if locales.iter().any(|l| l.send.contains(&label)) {
+            Some(Self::Send)
+        } else {
+            None
+        }
+    }
+
+    pub fn detect(action: &Action) -> Option<Self> {
+        match action {
+            Action::Click { x, y } | Action::DoubleClick { x, y } => {
+                platform::button_effect((*x, *y))
+            }
+            Action::Press { key } => {
+                let key = key.to_ascii_lowercase();
+                let cmd = key.split('+').any(|k| k == "cmd");
+                match key.rsplit('+').next()? {
+                    "backspace" if cmd => Some(Self::Delete),
+                    "return" if cmd => Some(Self::Shortcut),
+                    "d" if cmd && key.contains("shift+") => Some(Self::Shortcut),
+                    "return" | "space" => platform::focused_effect(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+pub fn review_label(
+    action: &Action,
+    all: bool,
+    requested: Option<&Confirmation>,
+    observed: Option<Observed>,
+) -> Result<Option<String>> {
+    if let Some(request) = requested {
+        if matches!(
+            (request.effect, observed),
+            (Effect::Delete | Effect::Discard, Some(Observed::Send))
+                | (
+                    Effect::SendMessage | Effect::SendEmail,
+                    Some(Observed::Delete)
+                )
+        ) {
+            return Err("The visible command conflicts with the request. Gesture cancelled.");
+        }
+        return Ok(Some(request.label()));
+    }
+    Ok(match observed {
+        Some(Observed::Delete) => Some(crate::i18n::tr("Confirm deletion").into()),
+        Some(Observed::Send) => Some(crate::i18n::tr("Confirm sending").into()),
+        Some(Observed::Shortcut) => Some(action.description()),
+        None => all.then(|| action.description()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet_fixture() -> (Window, Window, Screen) {
+        let document = Window {
+            owner: 1,
+            id: 12,
+            left: 0,
+            top: 0,
+            right: 200,
+            bottom: 150,
+        };
+        let sheet = Window {
+            id: 16,
+            left: 20,
+            top: 10,
+            right: 150,
+            bottom: 90,
+            ..document
+        };
+        let screen = Screen {
+            keyboard_owner: None,
+            windows: vec![sheet, document],
+            background: vec![],
+            panels: vec![],
+            pixels: image::RgbImage::new(200, 150),
+        };
+        (sheet, document, screen)
+    }
+
+    #[test]
+    fn follow_the_document_through_the_sheet_animation() {
+        let (sheet, document, mut screen) = sheet_fixture();
+        let mut watch = SheetWatch::new(&screen, sheet);
+        assert_eq!(watch.observe(&screen, false), None);
+        screen.windows = vec![document];
+        for _ in 0..2 {
+            assert_eq!(watch.observe(&screen, false), None);
+        }
+        screen.windows.clear();
+        assert_eq!(watch.observe(&screen, false), None);
+        assert_eq!(watch.observe(&screen, false), Some(SheetResult::WindowGone));
+    }
+
+    #[test]
+    fn a_window_disappearing_at_the_deadline_gets_one_more_frame() {
+        let (sheet, document, mut screen) = sheet_fixture();
+        let mut watch = SheetWatch::new(&screen, sheet);
+        screen.windows = vec![document];
+        assert_eq!(watch.observe(&screen, false), None);
+        screen.windows.clear();
+        assert_eq!(watch.observe(&screen, true), None);
+        assert_eq!(watch.observe(&screen, true), Some(SheetResult::WindowGone));
+
+        let (sheet, _, mut screen) = sheet_fixture();
+        let mut watch = SheetWatch::new(&screen, sheet);
+        assert_eq!(watch.observe(&screen, false), None);
+        screen.windows.clear();
+        assert_eq!(watch.observe(&screen, true), None);
+        screen.windows.push(sheet);
+        assert_eq!(watch.observe(&screen, true), Some(SheetResult::Unsettled));
+    }
+
+    #[test]
+    fn hidden_or_moving_windows_do_not_prove_a_close() {
+        let (sheet, document, mut screen) = sheet_fixture();
+        let mut watch = SheetWatch::new(&screen, sheet);
+        screen.background = vec![document];
+        screen.windows.clear();
+        screen.panels.push(sheet);
+        assert_eq!(watch.observe(&screen, false), None);
+        assert_eq!(
+            watch.observe(&screen, true),
+            Some(SheetResult::StillVisible)
+        );
+        screen.panels.clear();
+        assert_eq!(watch.observe(&screen, true), None);
+        assert_eq!(watch.observe(&screen, true), Some(SheetResult::SheetGone));
+    }
+
+    #[test]
+    fn ambiguous_parent_never_produces_a_document_receipt() {
+        let (sheet, document, mut screen) = sheet_fixture();
+        screen.windows.push(Window { id: 14, ..document });
+        let mut watch = SheetWatch::new(&screen, sheet);
+        screen.windows.clear();
+        assert_eq!(watch.observe(&screen, false), None);
+        assert_eq!(watch.observe(&screen, false), Some(SheetResult::SheetGone));
+    }
+
+    #[test]
+    fn native_controls_force_review_even_in_automatic_mode() {
+        let click = Action::Click { x: 1, y: 2 };
+        assert_eq!(review_label(&click, false, None, None).unwrap(), None);
+        assert_eq!(
+            review_label(&click, true, None, None).unwrap(),
+            Some(click.description())
+        );
+        for (label, effect) in [
+            ("Delete…", Observed::Delete),
+            ("  DISCARD CHANGES... ", Observed::Delete),
+            ("Clear History", Observed::Delete),
+            ("Don’t Save", Observed::Delete),
+            ("Do not save", Observed::Delete),
+            ("Send message", Observed::Send),
+            ("Send", Observed::Send),
+            ("Delete", Observed::Delete),
+        ] {
+            let detected = Observed::from_label(label);
+            assert_eq!(detected, Some(effect));
+            assert!(
+                review_label(&click, false, None, detected)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        for other in [
+            "Clear",
+            "Clear (or press Escape)",
+            "Delete the last digit or operation entered (long press to delete all)",
+            "Send feedback settings",
+            "Sender",
+            "Do not send",
+            "Cancel",
+            "Save",
+            "Start",
+        ] {
+            assert_eq!(Observed::from_label(other), None, "{other}");
+        }
+        let request = Confirmation::parse(Effect::SendEmail, "Alex").unwrap();
+        assert!(review_label(&click, false, request.as_ref(), Some(Observed::Delete)).is_err());
+    }
+
+    #[test]
+    fn consequential_shortcuts_require_review_but_navigation_stays_automatic() {
+        let key = |k: &str| Action::Press { key: k.into() };
+        for k in [
+            "cmd+backspace",
+            "alt+cmd+backspace",
+            "Cmd+Return",
+            "shift+cmd+d",
+        ] {
+            let press = key(k);
+            assert!(
+                review_label(&press, false, None, Observed::detect(&press))
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        for k in ["cmd+w", "cmd+t", "cmd+l", "tab", "left"] {
+            assert!(Observed::detect(&key(k)).is_none());
+        }
+    }
+}

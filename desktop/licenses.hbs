@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>OSKV · Licenses</title>
+<style>body{max-width:50rem;margin:4rem auto;background:#0f172a;color:#f1f5f9;font:16px/1.6 system-ui}h2{color:#a5b4fc}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border-top:1px solid #334155;margin-top:2rem}</style>
+<h1>OSKV · Third-party licenses</h1>
+{{#each licenses}}
+<section><h2>{{name}}</h2>
+{{#each used_by}}<span>{{crate.name}} {{crate.version}} </span>{{/each}}
+<pre>{{text}}</pre></section>
+{{/each}}
+</html>

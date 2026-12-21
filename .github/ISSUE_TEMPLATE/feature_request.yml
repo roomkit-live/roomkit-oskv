@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement for OSKV
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Use fictional examples and omit private data.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should OSKV respond?
+      description: Describe the interaction, including what the user should approve or be able to cancel.
+    validations:
+      required: true

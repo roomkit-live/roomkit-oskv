@@ -1,0 +1,12 @@
+{
+  "prefix": ["ok","okay","yes","well","please","can you","could you","would you","i repeat","i want you to","go ahead","and"],
+  "object": [],
+  "guard": ["not","never","once","when","after","if","later","until"],
+  "stop": ["stop","cancel","pause"],
+  "simple": ["now","please","thanks","everything","the task","the command","right now","playing"],
+  "activity": [],
+  "sequence": ["and","then","close","quit"],
+  "redirect": ["close","quit","hang up"],
+  "delete": ["delete","delete file","delete message","delete conversation","delete all","delete permanently","clear history","discard","discard changes","don't save","do not save","move to trash","empty trash"],
+  "send": ["send","send message","send email","send now"]
+}

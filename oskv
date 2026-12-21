@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "${1-}" in
+  debug|terra)
+    shift
+    app="$PWD/dist/local/OSKV.app/Contents/MacOS/OSKV"
+    if [ ! -x "$app" ]; then
+      echo "Build the local app with ./scripts/bundle.sh --local" >&2
+      exit 1
+    fi
+    exec ./scripts/oskv-debug "$app" "$@"
+    ;;
+esac
+exec cargo run --quiet --locked --release --bin oskv -- "$@"

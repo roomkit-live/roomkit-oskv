@@ -1,0 +1,1061 @@
+//! Typed boundary between the planner and a single desktop writer.
+use crate::config::Result;
+use image::RgbImage;
+use serde::Deserialize;
+
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+#[serde(tag = "name", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Observe,
+    Click { x: u32, y: u32 },
+    DoubleClick { x: u32, y: u32 },
+    Move { x: u32, y: u32 },
+    Scroll { x: u32, y: u32, lines: i32 },
+    Type { text: String },
+    Press { key: String },
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum InputReceipt {
+    Sent,
+    QuitRequested,
+}
+
+const INVALID: &str = "This gesture is unsupported. No input sent.";
+const INPUT: &str = "Input interrupted. Check desktop access.";
+const KEYBOARD_INTERRUPTED: &str =
+    "Keyboard input interrupted. Release any held keys and check the active field.";
+const INPUT_DENIED: &str = "Allow OSKV to control the Mac in Accessibility settings.";
+pub const STALE: &str = "Target changed. Remaining gestures cancelled.";
+
+#[cfg(target_os = "macos")]
+pub use roomkit_tools_computer_use::DesktopWindow as Window;
+
+// Synthetic geometry for the portable preview. The native type belongs to
+// RoomKit's macOS capture API and is unavailable on other platforms.
+#[cfg(not(target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub owner: i32,
+    pub id: u32,
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+#[derive(Clone)]
+pub struct Screen {
+    pub keyboard_owner: Option<i32>,
+    pub pixels: RgbImage,
+    pub windows: Vec<Window>,
+    pub background: Vec<Window>,
+    pub panels: Vec<Window>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    MenuBar {
+        point: (u32, u32),
+        item: u64,
+    },
+    Keyboard {
+        owner: Option<i32>,
+    },
+    Close {
+        point: (u32, u32),
+        window: Window,
+    },
+    Sheet {
+        point: (u32, u32),
+        window: Window,
+        button: u64,
+    },
+    Panel {
+        point: (u32, u32),
+        window: Window,
+        item: Option<u64>,
+    },
+}
+
+impl Control {
+    pub fn window(self) -> Option<Window> {
+        match self {
+            Self::Close { window, .. } => Some(window),
+            Self::Panel { .. }
+            | Self::Sheet { .. }
+            | Self::Keyboard { .. }
+            | Self::MenuBar { .. } => None,
+        }
+    }
+}
+
+impl Screen {
+    pub fn contains(&self, id: u32) -> bool {
+        self.windows
+            .iter()
+            .chain(&self.background)
+            .any(|w| w.id == id)
+    }
+    fn panel(&self, owner: i32, (x, y): (u32, u32)) -> Option<Window> {
+        let mut hits = self.panels.iter().filter(|w| {
+            w.owner == owner && (w.left..w.right).contains(&x) && (w.top..w.bottom).contains(&y)
+        });
+        let first = hits.next()?;
+        hits.next().is_none().then_some(*first)
+    }
+    fn control_window(&self, owner: i32, (x, y): (u32, u32)) -> Option<Window> {
+        let mut candidates = self.windows.iter().chain(&self.background).filter(|w| {
+            w.owner == owner && (w.left..w.right).contains(&x) && (w.top..w.bottom).contains(&y)
+        });
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(*first)
+    }
+    // Sample the three possible Dock edges after a foreground window closes.
+    // This only chooses a planning frame. It never authorizes an action.
+    pub fn edges_stable(&self, next: &Self) -> bool {
+        let (w, h) = self.pixels.dimensions();
+        if w == 0 || h == 0 || (w, h) != next.pixels.dimensions() {
+            return false;
+        }
+        let mut changed = 0;
+        let x_inset = 48.min(w / 2);
+        let y_inset = 48.min(h / 2);
+        let horizontal = (0..w).step_by(8).map(|x| (x, h - 1 - y_inset));
+        let vertical = (0..h)
+            .step_by(8)
+            .flat_map(|y| [(x_inset, y), (w - 1 - x_inset, y)]);
+        for (x, y) in horizontal.chain(vertical) {
+            if self.differs(next, x, y) {
+                changed += 1;
+                if changed > 12 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+    fn differs(&self, next: &Self, x: u32, y: u32) -> bool {
+        self.pixels
+            .get_pixel(x, y)
+            .0
+            .into_iter()
+            .zip(next.pixels.get_pixel(x, y).0)
+            .any(|(a, b)| a.abs_diff(b) > 32)
+    }
+
+    pub fn target(&self, point: Option<(u32, u32)>) -> Option<Window> {
+        let mut candidates = self.windows.iter().filter(|w| {
+            point.is_none_or(|(x, y)| {
+                (w.left..w.right).contains(&x) && (w.top..w.bottom).contains(&y)
+            })
+        });
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(*first)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Display,
+    Window,
+    Target,
+    Content,
+    Desktop,
+}
+
+impl Change {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Target => STALE,
+            Self::Window => "Window moved or changed. Gesture cancelled.",
+            Self::Content => "Window content keeps changing. Gesture cancelled.",
+            Self::Display => "Screen dimensions changed. Gesture cancelled.",
+            Self::Desktop => {
+                "The screen changed outside the active window. Target could not be verified."
+            }
+        }
+    }
+}
+impl Action {
+    pub fn point(&self) -> Option<(u32, u32)> {
+        match *self {
+            Self::Click { x, y }
+            | Self::DoubleClick { x, y }
+            | Self::Move { x, y }
+            | Self::Scroll { x, y, .. } => Some((x, y)),
+            _ => None,
+        }
+    }
+    pub fn validate(&self, (width, height): (u32, u32)) -> Result<()> {
+        match self {
+            Self::Type { text }
+                if text.trim().is_empty()
+                    || text.len() > 1024
+                    || text.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                    }) =>
+            {
+                Err(INVALID)
+            }
+            Self::Scroll { lines, .. } if !(1..=20).contains(&lines.unsigned_abs()) => Err(INVALID),
+            Self::Press { key } => keys(key).map(|_| ()),
+            _ if self.point().is_some_and(|(x, y)| x >= width || y >= height) => Err(INVALID),
+            _ => Ok(()),
+        }
+    }
+    pub fn closes_by_key(&self) -> bool {
+        matches!(self, Self::Press { key } if key.eq_ignore_ascii_case("cmd+w"))
+    }
+    pub fn requests_quit(&self, pid: i32) -> bool {
+        match self {
+            Self::Press { key } => key.eq_ignore_ascii_case("cmd+q"),
+            Self::Click { x, y } => crate::platform::quit_menu_item(pid, (*x, *y)),
+            _ => false,
+        }
+    }
+    pub fn review_control(
+        &self,
+        screen: &Screen,
+        observed: Option<crate::confirmation::Observed>,
+    ) -> Option<Control> {
+        // A send may depend on a recipient or draft in the underlying
+        // window. Only narrow the scope for a native discard/delete button.
+        if observed == Some(crate::confirmation::Observed::Delete)
+            && let Self::Click { x, y } = *self
+            && let Some((window, button)) = crate::platform::sheet_button((x, y), &screen.windows)
+        {
+            return Some(Control::Sheet {
+                point: (x, y),
+                window,
+                button,
+            });
+        }
+        self.control(screen)
+    }
+    pub fn control(&self, screen: &Screen) -> Option<Control> {
+        if matches!(self, Self::Type { .. } | Self::Press { .. }) {
+            return Some(Control::Keyboard {
+                owner: screen.keyboard_owner,
+            });
+        }
+        let (Self::Click { x, y } | Self::DoubleClick { x, y }) = *self else {
+            return None;
+        };
+        let point = (x, y);
+        if screen.target(Some(point)).is_none()
+            && let Some(item) = crate::platform::menu_bar_item(point)
+        {
+            return Some(Control::MenuBar { point, item });
+        }
+        if !screen.panels.is_empty()
+            && let Some((owner, item)) = crate::platform::panel_hit(point)
+            && let Some(window) = screen.panel(owner, point)
+        {
+            return Some(Control::Panel {
+                point,
+                window,
+                item,
+            });
+        }
+        if !matches!(self, Self::Click { .. }) {
+            return None;
+        }
+        let owner = crate::platform::close_owner(point)?;
+        let window = screen.control_window(owner, point)?;
+        Some(Control::Close { point, window })
+    }
+    pub fn description(&self) -> String {
+        use crate::i18n::tr;
+        match self {
+            Self::Click { x, y } => format!("{} ({x}, {y})", tr("Click at")),
+            Self::DoubleClick { x, y } => format!("{} ({x}, {y})", tr("Double-click at")),
+            Self::Move { x, y } => format!("{} ({x}, {y})", tr("Move pointer to")),
+            Self::Scroll { lines, .. } => format!(
+                "{} {} {} {}",
+                tr("Scroll by"),
+                lines.unsigned_abs(),
+                tr("lines"),
+                tr(if *lines > 0 { "down" } else { "up" })
+            ),
+            Self::Press { key } => format!("{} {key}", tr("Press")),
+            Self::Type { text } => format!("{} “{text}”", tr("Type")),
+            Self::Observe => tr("Refresh screen").into(),
+        }
+    }
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Click { .. } => "click",
+            Self::DoubleClick { .. } => "double_click",
+            Self::Move { .. } => "move",
+            Self::Scroll { .. } => "scroll",
+            Self::Press { .. } => "press",
+            Self::Type { .. } => "type",
+            Self::Observe => "observe",
+        }
+    }
+    pub fn change(
+        &self,
+        before: &Screen,
+        now: &Screen,
+        control: Option<Control>,
+    ) -> Option<Change> {
+        let (w, h) = before.pixels.dimensions();
+        if (w, h) != now.pixels.dimensions() {
+            return Some(Change::Display);
+        }
+        if let Some(Control::Keyboard { owner }) = control
+            && (owner != before.keyboard_owner || owner != now.keyboard_owner)
+        {
+            return Some(Change::Target);
+        }
+        let point = self.point();
+        let target = if let Some(Control::Sheet {
+            point: hit, window, ..
+        }) = control
+        {
+            if !matches!(self, Self::Click { .. })
+                || point != Some(hit)
+                || !before.windows.contains(&window)
+                || !now.windows.contains(&window)
+            {
+                return Some(Change::Window);
+            }
+            Some(window)
+        } else if let Some(Control::Panel {
+            point: hit, window, ..
+        }) = control
+        {
+            if !matches!(self, Self::Click { .. } | Self::DoubleClick { .. })
+                || point != Some(hit)
+                || before.panel(window.owner, hit) != Some(window)
+                || now.panel(window.owner, hit) != Some(window)
+            {
+                return Some(Change::Window);
+            }
+            Some(window)
+        } else if let Some(Control::Close {
+            point: button,
+            window,
+        }) = control
+        {
+            if !matches!(self, Self::Click { .. })
+                || point != Some(button)
+                || before.control_window(window.owner, button) != Some(window)
+                || now.control_window(window.owner, button) != Some(window)
+            {
+                return Some(Change::Window);
+            }
+            Some(window)
+        } else {
+            let target = before.target(point);
+            if target != now.target(point) {
+                return Some(Change::Window);
+            }
+            target
+        };
+        let (left, top, right, bottom, reason) = match target {
+            Some(r) => (r.left, r.top, r.right, r.bottom, Change::Content),
+            None => (0, 0, w, h, Change::Desktop),
+        };
+        // A close button is often less than 20 px from a window edge.
+        // Don't count scrolling behind that edge as a change to the button.
+        if let Some((x, y)) = point {
+            let mut count = 0;
+            for j in top.max(y.saturating_sub(20))..bottom.min(y.saturating_add(21)) {
+                for i in left.max(x.saturating_sub(20))..right.min(x.saturating_add(21)) {
+                    count += u32::from(before.differs(now, i, j));
+                    if count > 75 {
+                        return Some(Change::Target);
+                    }
+                }
+            }
+        }
+        if let Some(Control::MenuBar { point: hit, .. }) = control {
+            // A menu bar item belongs to the system surface. Only its local
+            // pixels and native identity are relevant to this click.
+            return (point != Some(hit)
+                || !matches!(self, Self::Click { .. } | Self::DoubleClick { .. }))
+            .then_some(Change::Target);
+        }
+        if matches!(control, Some(Control::Panel { item: Some(_), .. })) {
+            // A transparent system surface can span the entire desktop.
+            // Recheck this item before and after moving the real pointer.
+            return None;
+        }
+        // Use the visible *composited* pixels in the owning window. This still
+        // sees occlusions but a terminal scrolling behind it cannot veto a click.
+        // Unverified targets outside a window keep the full check.
+        let mut diff = 0u64;
+        let mut total = 0u64;
+        for y in (top..bottom).step_by(10) {
+            for x in (left..right).step_by(10) {
+                diff += u64::from(before.differs(now, x, y));
+                total += 1;
+            }
+        }
+        (total == 0 || diff * 100 > total * 3).then_some(reason)
+    }
+    // The send button can stay identical while the recipient or draft is
+    // edited during review. Compare the foreground content more closely for
+    // these inputs only. Allow a blinking caret, and ignore background motion.
+    pub fn review_change(
+        &self,
+        before: &Screen,
+        now: &Screen,
+        control: Option<Control>,
+    ) -> Option<Change> {
+        if let Some(reason) = self.change(before, now, control) {
+            return Some(reason);
+        }
+        let (width, height) = before.pixels.dimensions();
+        let (target, inset) = if let Some(Control::Sheet { window, .. }) = control {
+            // The rounded corners show the document underneath. Exclude
+            // the border only for a verified native sheet. The button
+            // itself has already passed the full local pixel check.
+            (Some(window), 8)
+        } else {
+            if before.windows.len() != now.windows.len()
+                || !before.windows.iter().all(|w| now.windows.contains(w))
+            {
+                return Some(Change::Window);
+            }
+            (before.target(self.point()), 0)
+        };
+        for window in &before.windows {
+            if target.is_some_and(|w| w != *window) {
+                continue;
+            }
+            let mut changed = 0;
+            let left = window.left + inset;
+            let top = window.top + inset;
+            let right = window.right.min(width).saturating_sub(inset);
+            let bottom = window.bottom.min(height).saturating_sub(inset);
+            if left >= right || top >= bottom {
+                return Some(Change::Window);
+            }
+            for y in top..bottom {
+                for x in left..right {
+                    changed += u32::from(before.differs(now, x, y));
+                    if changed > 75 {
+                        return Some(Change::Content);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn send(
+        &self,
+        pid: i32,
+        control: Option<Control>,
+        observed: Option<crate::confirmation::Observed>,
+    ) -> Result<InputReceipt> {
+        // Only the writer can acknowledge a Quit. If the menu disappears
+        // during travel, do not click the application underneath it.
+        let quit = self.requests_quit(pid);
+        // Re-read the control after mouse travel, including for automatic
+        // inputs. A newly appeared destructive button has no approval.
+        self.send_checked(pid, control, || {
+            (!quit || self.requests_quit(pid))
+                && crate::confirmation::Observed::detect(self) == observed
+        })?;
+        Ok(if quit {
+            InputReceipt::QuitRequested
+        } else {
+            InputReceipt::Sent
+        })
+    }
+    pub fn send_checked(
+        &self,
+        pid: i32,
+        control: Option<Control>,
+        still_target: impl Fn() -> bool,
+    ) -> Result<()> {
+        let check = || {
+            if crate::platform::front() != Some(pid) {
+                return Err(crate::session::FOCUS);
+            }
+            if !still_target() {
+                return Err(STALE);
+            }
+            let current = match control {
+                Some(Control::MenuBar { point, item }) => {
+                    self.point() == Some(point)
+                        && crate::platform::menu_bar_item(point) == Some(item)
+                }
+                Some(Control::Keyboard { owner }) => {
+                    owner != Some(std::process::id().cast_signed())
+                        && owner == crate::platform::focused_pid()
+                }
+                Some(Control::Close { point, window }) => {
+                    crate::platform::close_owner(point) == Some(window.owner)
+                }
+                Some(Control::Sheet {
+                    point,
+                    window,
+                    button,
+                }) => {
+                    self.point() == Some(point)
+                        && crate::platform::sheet_button(point, &[window]) == Some((window, button))
+                }
+                Some(Control::Panel {
+                    point,
+                    window,
+                    item,
+                }) => crate::platform::panel_hit(point) == Some((window.owner, item)),
+                None => true,
+            };
+            if !current {
+                return Err(STALE);
+            }
+            Ok(())
+        };
+        #[cfg(target_os = "macos")]
+        {
+            use roomkit_tools_computer_use::ForegroundInput as Input;
+            let shortcut;
+            let input = match self {
+                Self::Observe => return Ok(()),
+                Self::Type { text } => Input::Text(text),
+                Self::Press { key } => {
+                    shortcut = keys(key)?;
+                    Input::Press(&shortcut.1, &shortcut.0)
+                }
+                Self::Click { x, y } => Input::Click((*x, *y)),
+                Self::DoubleClick { x, y } => Input::DoubleClick((*x, *y)),
+                Self::Move { x, y } => Input::Move((*x, *y)),
+                Self::Scroll { x, y, lines } => Input::Scroll((*x, *y), *lines),
+            };
+            // Preserve a transient failure. Checking again after dispatch can
+            // lose the original reason if focus has already returned.
+            let rejected = std::cell::Cell::new(None);
+            input
+                .send(pid, || match check() {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        rejected.set(Some(reason));
+                        false
+                    }
+                })
+                .map_err(|error| {
+                    timing!(
+                        "OSKV input · failed kind={} validation={:?} driver={error}",
+                        self.kind(),
+                        rejected.get()
+                    );
+                    rejected.get().unwrap_or_else(|| {
+                        if !crate::platform::access().1 {
+                            INPUT_DENIED
+                        } else if matches!(self, Self::Type { .. } | Self::Press { .. }) {
+                            KEYBOARD_INTERRUPTED
+                        } else {
+                            INPUT
+                        }
+                    })
+                })
+        }
+        #[cfg(not(target_os = "macos"))]
+        check().and(Err(INPUT))
+    }
+}
+
+fn keys(s: &str) -> Result<(Vec<String>, String)> {
+    let lower = s.to_ascii_lowercase();
+    let mut parts = lower.split('+');
+    let main = parts.next_back().ok_or(INVALID)?;
+    let mut mods = Vec::new();
+    for part in parts {
+        if !matches!(part, "cmd" | "alt" | "shift") || mods.iter().any(|k| k == part) {
+            return Err(INVALID);
+        }
+        mods.push(part.to_owned());
+    }
+    if matches!(
+        main,
+        "return"
+            | "escape"
+            | "tab"
+            | "backspace"
+            | "space"
+            | "left"
+            | "right"
+            | "up"
+            | "down"
+            | "["
+            | "]"
+    ) || (main.len() == 1 && main.as_bytes()[0].is_ascii_alphanumeric())
+    {
+        Ok((mods, main.to_owned()))
+    } else {
+        Err(INVALID)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keyboard_follows_the_observed_panel_and_stops_if_it_closes() {
+        let panel = Screen {
+            keyboard_owner: Some(42),
+            pixels: image::RgbImage::new(120, 90),
+            windows: vec![],
+            panels: vec![],
+            background: vec![],
+        };
+        for action in [
+            Action::Type {
+                text: "Calculator".into(),
+            },
+            Action::Press {
+                key: "return".into(),
+            },
+        ] {
+            let target = action.control(&panel);
+            assert_eq!(target, Some(Control::Keyboard { owner: Some(42) }));
+            assert_eq!(action.change(&panel, &panel, target), None);
+            for owner in [Some(681), None] {
+                let mut changed = panel.clone();
+                changed.keyboard_owner = owner;
+                assert_eq!(
+                    action.change(&panel, &changed, target),
+                    Some(Change::Target)
+                );
+                assert_eq!(
+                    action.review_change(&panel, &changed, target),
+                    Some(Change::Target)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_verified_menu_bar_click_ignores_scrolling_but_checks_the_icon() {
+        let before = Screen {
+            keyboard_owner: Some(1),
+            pixels: RgbImage::new(420, 240),
+            windows: vec![],
+            background: vec![],
+            panels: vec![],
+        };
+        let mut now = before.clone();
+        for y in 50..240 {
+            for x in 0..410 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        let click = Action::Click { x: 360, y: 15 };
+        let item = Some(Control::MenuBar {
+            point: (360, 15),
+            item: 9,
+        });
+        assert_eq!(click.change(&before, &now, None), Some(Change::Desktop));
+        assert_eq!(click.change(&before, &now, item), None);
+        let other = Action::Click { x: 320, y: 15 };
+        assert_eq!(other.change(&before, &now, item), Some(Change::Target));
+        for y in 10..20 {
+            for x in 355..365 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(click.change(&before, &now, item), Some(Change::Target));
+    }
+
+    #[test]
+    fn panel_targets_survive_background_motion_but_not_replacement() {
+        let panel = Window {
+            owner: 42,
+            id: 22,
+            left: 334,
+            top: 203,
+            right: 1178,
+            bottom: 780,
+        };
+        let before = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(1512, 982),
+            windows: vec![],
+            background: vec![],
+            panels: vec![panel],
+        };
+        let mut now = before.clone();
+        for y in 100..850 {
+            for x in 0..310 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        for (x, y) in [(1100, 355), (1102, 355), (641, 677)] {
+            let click = Action::Click { x, y };
+            let control = Some(Control::Panel {
+                window: panel,
+                point: (x, y),
+                item: Some(7),
+            });
+            assert_eq!(click.change(&before, &now, None), Some(Change::Desktop));
+            assert_eq!(click.change(&before, &now, control), None);
+            let mut changed = now.clone();
+            changed.panels[0].id += 1;
+            assert_eq!(
+                click.change(&before, &changed, control),
+                Some(Change::Window)
+            );
+            changed.panels.clear();
+            assert_eq!(
+                click.change(&before, &changed, control),
+                Some(Change::Window)
+            );
+            changed.panels.push(panel);
+            for i in x - 10..x + 10 {
+                for j in y - 10..y + 10 {
+                    changed.pixels.put_pixel(i, j, image::Rgb([255; 3]));
+                }
+            }
+            assert_eq!(
+                click.change(&before, &changed, control),
+                Some(Change::Target)
+            );
+        }
+    }
+
+    fn sheet() -> (Screen, Action, Option<Control>) {
+        let parent = Window {
+            owner: 5,
+            id: 10,
+            left: 20,
+            top: 20,
+            right: 880,
+            bottom: 590,
+        };
+        let window = Window {
+            id: 11,
+            left: 200,
+            top: 90,
+            right: 600,
+            bottom: 440,
+            ..parent
+        };
+        let screen = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(900, 600),
+            windows: vec![parent, window],
+            background: vec![],
+            panels: vec![],
+        };
+        let click = Action::Click { x: 250, y: 405 };
+        let control = Control::Sheet {
+            point: (250, 405),
+            window,
+            button: 9,
+        };
+        (screen, click, Some(control))
+    }
+
+    #[test]
+    fn approved_sheet_is_independent_of_window_order_and_background() {
+        let (before, click, control) = sheet();
+        assert_eq!(before.target(click.point()), None);
+        let mut now = before.clone();
+        now.windows.reverse();
+        // The underlying document animates, including behind the corners.
+        for x in 100..208 {
+            for y in 30..110 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(click.review_change(&before, &now, control), None);
+        assert_eq!(
+            click.review_change(&before, &now, None),
+            Some(Change::Content)
+        );
+        let mut missing = now.clone();
+        missing.windows.remove(0);
+        assert_eq!(
+            click.review_change(&before, &missing, control),
+            Some(Change::Window)
+        );
+        now.windows[0].id += 30;
+        assert_eq!(
+            click.review_change(&before, &now, control),
+            Some(Change::Window)
+        );
+    }
+
+    #[test]
+    fn approval_still_checks_the_sheet_content_and_the_exact_button() {
+        let (before, click, control) = sheet();
+        for (x, y, reason) in [(350, 160, Change::Content), (250, 405, Change::Target)] {
+            let mut now = before.clone();
+            for i in x..x + 12 {
+                for j in y..y + 10 {
+                    now.pixels.put_pixel(i, j, image::Rgb([255; 3]));
+                }
+            }
+            assert_eq!(click.review_change(&before, &now, control), Some(reason));
+        }
+        let mut moved = before.clone();
+        moved.windows[1].top += 1;
+        assert_eq!(
+            click.review_change(&before, &moved, control),
+            Some(Change::Window)
+        );
+        let other = Action::Click { x: 500, y: 405 };
+        assert_eq!(
+            other.review_change(&before, &before, control),
+            Some(Change::Window)
+        );
+    }
+
+    #[test]
+    fn window_enumeration_order_is_not_a_change_to_the_approved_draft() {
+        let (before, click, _) = sheet();
+        let mut now = before.clone();
+        now.windows.reverse();
+        assert_eq!(click.review_change(&before, &now, None), None);
+        now.windows.pop();
+        assert_eq!(
+            click.review_change(&before, &now, None),
+            Some(Change::Window)
+        );
+    }
+
+    #[test]
+    fn approval_cannot_survive_a_changed_recipient_away_from_the_button() {
+        let before = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(900, 600),
+            windows: vec![Window {
+                id: 1,
+                owner: 1,
+                left: 80,
+                top: 60,
+                right: 800,
+                bottom: 550,
+            }],
+            background: vec![],
+            panels: vec![],
+        };
+        let mut now = before.clone();
+        let click = Action::Click { x: 700, y: 500 };
+        for x in 0..900 {
+            now.pixels.put_pixel(x, 10, image::Rgb([255; 3]));
+        }
+        for y in 125..140 {
+            now.pixels.put_pixel(200, y, image::Rgb([255; 3]));
+        }
+        assert_eq!(click.review_change(&before, &now, None), None);
+        for x in 201..225 {
+            for y in 125..140 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(click.change(&before, &now, None), None);
+        assert_eq!(
+            click.review_change(&before, &now, None),
+            Some(Change::Content)
+        );
+    }
+
+    #[test]
+    fn closing_a_tab_or_window_does_not_wait_for_process_exit() {
+        let press = |key: &str| Action::Press { key: key.into() };
+        assert!(press("Cmd+Q").requests_quit(1));
+        assert!(!press("Cmd+Q").closes_by_key());
+        assert!(press("cmd+w").closes_by_key());
+        assert!(!press("cmd+w").requests_quit(1));
+        assert!(!press("cmd+shift+q").requests_quit(1));
+        assert!(!press("q").requests_quit(1));
+    }
+    #[test]
+    fn limit_tools() {
+        for a in [
+            Action::Click { x: 100, y: 0 },
+            Action::Scroll {
+                x: 0,
+                y: 0,
+                lines: i32::MIN,
+            },
+            Action::Type { text: "x\r".into() },
+            Action::Press {
+                key: "cmd+cmd+a".into(),
+            },
+        ] {
+            assert!(a.validate((100, 100)).is_err())
+        }
+        assert!(keys("cmd+shift+d").is_ok());
+        assert!(keys("ctrl+space").is_err());
+    }
+    #[test]
+    fn background_activity_isolated_only_with_a_stable_window() {
+        let win = Window {
+            owner: 5,
+            id: 4,
+            left: 20,
+            top: 20,
+            right: 220,
+            bottom: 320,
+        };
+        let a = Action::Click { x: 80, y: 80 };
+        let k = Action::Press {
+            key: "return".into(),
+        };
+        let old = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(800, 600),
+            background: vec![],
+            panels: vec![],
+            windows: vec![win],
+        };
+        let mut new = old.clone();
+        for y in 0..600 {
+            for x in 240..800 {
+                new.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        for action in [&a, &k] {
+            assert_eq!(action.change(&old, &new, None), None);
+        }
+        let outside = Action::Click { x: 90, y: 420 };
+        assert_eq!(outside.change(&old, &new, None), Some(Change::Desktop));
+        let mut shifted = new.clone();
+        for i in 80..100 {
+            for j in 410..430 {
+                shifted.pixels.put_pixel(i, j, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(outside.change(&old, &shifted, None), Some(Change::Target));
+        assert_eq!(
+            Action::DoubleClick { x: 90, y: 420 }.change(&old, &new, None),
+            Some(Change::Desktop)
+        );
+        for y in 130..180 {
+            for x in 140..210 {
+                new.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(a.change(&old, &new, None), Some(Change::Content));
+        for changed in [
+            vec![],
+            vec![Window { id: 5, ..win }],
+            vec![Window { top: 21, ..win }],
+            vec![win, win],
+        ] {
+            new.windows = changed;
+            assert_eq!(a.change(&old, &new, None), Some(Change::Window));
+        }
+        new.pixels = RgbImage::new(600, 600);
+        assert_eq!(a.change(&old, &new, None), Some(Change::Display));
+    }
+    #[test]
+    fn dock_animation_only_delays_the_planning_frame() {
+        let old = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(800, 600),
+            background: vec![],
+            panels: vec![],
+            windows: vec![],
+        };
+        let mut new = old.clone();
+        for x in 100..650 {
+            new.pixels.put_pixel(x, 300, image::Rgb([255; 3]));
+        }
+        assert!(old.edges_stable(&new));
+        for x in 100..650 {
+            new.pixels.put_pixel(x, 551, image::Rgb([255; 3]));
+        }
+        assert!(!old.edges_stable(&new));
+        assert!(new.edges_stable(&new));
+    }
+    #[test]
+    fn the_window_edge_does_not_mask_a_change_to_the_button_itself() {
+        let old = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(200, 200),
+            background: vec![],
+            panels: vec![],
+            windows: vec![Window {
+                owner: 5,
+                id: 1,
+                left: 20,
+                top: 20,
+                right: 180,
+                bottom: 180,
+            }],
+        };
+        let mut now = old.clone();
+        let click = Action::Click { x: 31, y: 31 };
+        for y in 12..20 {
+            for x in 12..52 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(click.change(&old, &now, None), None);
+        for y in 26..36 {
+            for x in 26..36 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(click.change(&old, &now, None), Some(Change::Target));
+    }
+    #[test]
+    fn verified_background_close_requires_same_owner_and_window_despite_a_moving_desktop() {
+        let window = Window {
+            owner: 7,
+            id: 3,
+            left: 20,
+            top: 20,
+            right: 180,
+            bottom: 180,
+        };
+        let old = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(400, 400),
+            windows: vec![],
+            background: vec![window],
+            panels: vec![],
+        };
+        let mut now = old.clone();
+        let action = Action::Click { x: 35, y: 35 };
+        let button = Some(Control::Close {
+            point: (35, 35),
+            window,
+        });
+        for y in 200..400 {
+            for x in 0..400 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(action.change(&old, &now, None), Some(Change::Desktop));
+        assert_eq!(action.change(&old, &now, button), None);
+        for w in [
+            Window { owner: 6, ..window },
+            Window { id: 4, ..window },
+            Window { left: 21, ..window },
+        ] {
+            now.background = vec![w];
+            assert_eq!(action.change(&old, &now, button), Some(Change::Window));
+        }
+        now.background = vec![window, window];
+        assert_eq!(action.change(&old, &now, button), Some(Change::Window));
+    }
+    #[test]
+    fn stale_visual_target() {
+        let a = Action::Click { x: 60, y: 60 };
+        let old = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(200, 200),
+            background: vec![],
+            panels: vec![],
+            windows: vec![],
+        };
+        let mut new = old.clone();
+        new.pixels.put_pixel(4, 5, image::Rgb([255; 3]));
+        assert_eq!(a.change(&old, &new, None), None);
+        for x in 55..65 {
+            for y in 55..65 {
+                new.pixels.put_pixel(x, y, image::Rgb([255; 3]))
+            }
+        }
+        assert_eq!(a.change(&old, &new, None), Some(Change::Target));
+    }
+}

@@ -1,0 +1,42 @@
+{
+  "redirect": [
+    "Ok, tu peux fermer...",
+    "Ok, tu peux fermer la partie en fait.",
+    "Vas-y arrête la partie.",
+    "Est-ce que tu peux arrêter la partie d’échecs et fermer ?",
+    "Je répète, ferme l’application.",
+    "Arrête la partie d'échecs, ferme l'application.",
+    "Ferme le document.",
+    "Tu peux la fermer ?",
+    "Arrête de jouer et ferme la fenêtre.",
+    "Quitte le navigateur."
+  ],
+  "stop": [
+    "Stop !",
+    "Stop maintenant.",
+    "Arrêt.",
+    "arrête",
+    "Annule.",
+    "Vas-y, arrête de jouer.",
+    "Est-ce que tu peux arrêter ?",
+    "Arrête-toi",
+    "Peux-tu arrêter tout ?",
+    "Arrête de jouer aux échecs.",
+    "Je veux que tu arrêtes.",
+    "Arrête la tâche."
+  ],
+  "ordinary": [
+    "Pourquoi t'as pas arrêté la partie d'échecs comme je t'ai demandé ?",
+    "Ok, t'as jamais reçu l'ordre d'arrêter la partie ?",
+    "Ne t’arrête pas.",
+    "Arrête pas.",
+    "Tu peux ne pas fermer ?",
+    "Tape « stop ».",
+    "Ouvre le dossier puis ferme la fenêtre.",
+    "Ferme le document une fois que tu as terminé.",
+    "Puis après ferme le PDF.",
+    "Il s'est arrêté.",
+    "Stop quand tu as terminé.",
+    ""
+  ]
+}

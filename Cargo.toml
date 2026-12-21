@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["desktop"]
+default-members = ["desktop"]
+
+[profile.release]
+strip = true
+opt-level = "s"

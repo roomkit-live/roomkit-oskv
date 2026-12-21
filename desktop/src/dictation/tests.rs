@@ -1,0 +1,424 @@
+use super::*;
+use crate::action::Screen;
+use image::RgbImage;
+pub(super) fn frame(number: u64) -> Frame {
+    Frame {
+        pid: 5,
+        number,
+        started: Instant::now(),
+        screen: Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(120, 120),
+            windows: vec![],
+            background: vec![],
+            panels: vec![],
+        },
+    }
+}
+
+#[test]
+#[ignore = "requires RoomKit, cached Cohere weights and a synthetic OSKV_TEST_PCM phrase"]
+fn roomkit_streams_before_the_endpoint_across_turns() {
+    let bytes = std::fs::read(std::env::var("OSKV_TEST_PCM").unwrap()).unwrap();
+    let (samples, rest) = bytes.as_chunks::<2>();
+    assert!(rest.is_empty() && samples.len() >= 32_000);
+    let pcm: Vec<_> = samples.iter().copied().map(i16::from_le_bytes).collect();
+    let (prefix, tail) = pcm.split_at(pcm.len() / 2);
+    let worker = Decoder::start().unwrap();
+    for _ in 0..2 {
+        // Hold the end back until the actual RoomKit worker sends a hypothesis.
+        worker
+            .input
+            .blocking_send((false, prefix.to_vec()))
+            .unwrap();
+        let (end, text) = worker.output.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(!end && !text.is_empty());
+        worker.input.blocking_send((true, tail.to_vec())).unwrap();
+        let (end, text) = worker.output.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(end && !text.is_empty());
+    }
+}
+
+#[test]
+#[ignore = "requires RoomKit, cached Cohere weights and a synthetic OSKV_TEST_PCM phrase"]
+fn discarded_final_cannot_become_the_next_command() {
+    let bytes = std::fs::read(std::env::var("OSKV_TEST_PCM").unwrap()).unwrap();
+    let pcm: Vec<_> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
+        .collect();
+    let screen = crate::frames::LiveScreen::produce(|| Ok(None));
+    let mut session = Conversation::start().unwrap();
+    let child = session.decoder.task.as_ref().unwrap().id();
+    session.feed(&pcm[..pcm.len() / 2], false, Some(1)).unwrap();
+    session.turns[0].receipts.push("discard me".into());
+    session.discard_pending();
+    session.feed(&pcm, true, Some(1)).unwrap();
+    session.feed(&pcm, true, Some(2)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut commands = 0;
+    while session.pending() {
+        assert!(Instant::now() < deadline);
+        match session
+            .poll(
+                &screen.reader(),
+                Mode::Off,
+                false,
+                &Default::default(),
+                |_| false,
+            )
+            .unwrap()
+        {
+            None => thread::sleep(Duration::from_millis(10)),
+            Some(Event::Final(Command::Transcript { text, receipts, .. }, None)) => {
+                assert!(!text.is_empty() && receipts.is_empty());
+                commands += 1;
+            }
+            _ => panic!("unexpected preview"),
+        }
+    }
+    assert_eq!(session.decoder.task.as_ref().unwrap().id(), child);
+    assert_eq!(commands, 1);
+}
+
+#[test]
+fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
+    let video = crate::frames::LiveScreen::produce(|| Ok(None));
+    let (mut session, words) = Conversation::test_input(2);
+    let first = &mut session.turns[0];
+    first.ended = Some(Instant::now() - Duration::from_secs(11));
+    first.wait = Some(Instant::now() - crate::frames::FRAME_TIMEOUT);
+    words.send((true, "Find Calculator".into())).unwrap();
+    let result = session.poll(
+        &video.reader(),
+        Mode::Live,
+        false,
+        &Default::default(),
+        |_| panic!("no input"),
+    );
+    assert!(matches!(
+        result,
+        Ok(Some(Event::Interrupted(NO_POST_INPUT_FRAME)))
+    ));
+    session.discard_pending();
+    words.send((true, "Earlier follow-up".into())).unwrap();
+    session.turns.push_back(Turn::new(Some(5)));
+    words.send((true, "Next command".into())).unwrap();
+    let result = session.poll(
+        &video.reader(),
+        Mode::Off,
+        false,
+        &Default::default(),
+        |_| false,
+    );
+    assert!(
+        matches!(result, Ok(Some(Event::Final(Command::Transcript {text, ..}, None))) if text == "Next command")
+    );
+}
+
+// Keep the planner's click or complete sequence on the same input path.
+fn propose(actions: &[Action]) -> Rolling {
+    let mut live = Rolling::default();
+    live.update(false, "Click here".into());
+    let ticket = live.reserve(&frame(1)).unwrap();
+    live.receive(Reply {
+        ticket,
+        frame: Arc::new(frame(1)),
+        actions: Ok(live_clicks(actions)),
+        partial: false,
+    });
+    live
+}
+
+#[test]
+fn an_ordinary_click_needs_no_native_control_or_second_prediction() {
+    for action in [
+        Action::Click { x: 42, y: 43 },
+        Action::DoubleClick { x: 45, y: 52 },
+    ] {
+        let mut live = propose(std::slice::from_ref(&action));
+        live.update(false, "Click here and then".into());
+        live.aim.as_mut().unwrap().0 -= platform::AIM_TIME;
+        assert_eq!(live.ready(&frame(2), None), Some(action.clone()));
+        live.commit(action);
+        assert!(!live.is_final && live.aim.is_none());
+    }
+    assert!(
+        propose(&[Action::Press {
+            key: "enter".into()
+        }])
+        .aim
+        .is_none()
+    );
+}
+
+#[test]
+fn live_sequence_keeps_its_next_aim_but_requires_a_new_frame() {
+    let first = Action::Click { x: 25, y: 33 };
+    let second = Action::Click { x: 83, y: 48 };
+    let mut live = propose(&[first.clone(), second.clone()]);
+    live.commit(first);
+    assert_eq!(post_input_delay(None, &live), Duration::ZERO);
+    let mut previous = frame(2);
+    live.aim.as_mut().unwrap().0 -= platform::AIM_TIME;
+    previous.started = live.aim.as_ref().unwrap().0 - Duration::from_millis(1);
+    assert_eq!(live.ready(&previous, None), None);
+    assert_eq!(live.ready(&frame(3), None), Some(second.clone()));
+    live.commit(second);
+    assert_eq!(post_input_delay(None, &live), Duration::from_millis(110));
+}
+
+#[test]
+fn one_proposal_can_press_repeated_buttons_while_listening() {
+    let one = Action::Click { x: 25, y: 33 };
+    let two = Action::Click { x: 83, y: 48 };
+    let pad = [one.clone(), one, two];
+    let mut live = propose(&pad);
+    for (i, action) in pad.iter().enumerate() {
+        live.aim.as_mut().unwrap().0 -= platform::AIM_TIME;
+        assert_eq!(
+            live.ready(&frame(i as u64 + 2), None).as_ref(),
+            Some(action)
+        );
+        live.commit(action.clone());
+    }
+    assert_eq!(live.history, pad);
+    assert!(!live.is_final && live.aim.is_none());
+}
+
+#[test]
+fn changing_the_next_button_invalidates_the_rest_of_a_sequence() {
+    let first = Action::Click { x: 15, y: 15 };
+    let mut live = propose(&[first.clone(), Action::Click { x: 80, y: 80 }]);
+    live.aim.as_mut().unwrap().0 -= platform::AIM_TIME;
+    let action = live.ready(&frame(2), None).unwrap();
+    live.commit(action);
+    let mut next = frame(3);
+    for y in 70..90 {
+        for x in 70..90 {
+            next.screen.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+        }
+    }
+    live.aim.as_mut().unwrap().0 -= platform::AIM_TIME;
+    assert!(live.ready(&next, None).is_none());
+    assert!(live.aim.is_none());
+    assert_eq!(live.history, [first]);
+}
+
+fn partial() -> Turn {
+    let mut turn = Turn::new(Some(5));
+    turn.live.update(false, "Open folder".into());
+    let (plan, deliver) = Prepared::new(Arc::new(frame(1)));
+    turn.pending = Some(Pending {
+        ticket: turn.live.ticket(),
+        text: turn.text(),
+        plan,
+    });
+    deliver(Decision::Act(
+        "go".into(),
+        vec![Action::DoubleClick { x: 35, y: 45 }],
+    ));
+    turn
+}
+
+#[test]
+fn closure_takes_over_before_the_next_gesture_even_with_a_queued_followup() {
+    let screen = crate::frames::LiveScreen::produce(|| Ok(None));
+    let poll = |session: &mut Conversation, busy| {
+        session
+            .poll(
+                &screen.reader(),
+                Mode::Off,
+                busy,
+                &Default::default(),
+                |_| panic!("unexpected input"),
+            )
+            .unwrap()
+    };
+    let (mut session, tx) = Conversation::test_input(2);
+    for text in ["Ok.", "OK, can you..."] {
+        tx.send((false, text.into())).unwrap();
+        assert!(poll(&mut session, true).is_none());
+    }
+    tx.send((false, "OK, can you close...".into())).unwrap();
+    assert!(matches!(
+        poll(&mut session, true),
+        Some(Event::Preempt {
+            stop: false,
+            is_final: false
+        })
+    ));
+    let close = "OK, can you close the game please.";
+    tx.send((false, close.into())).unwrap();
+    tx.send((true, close.into())).unwrap();
+    tx.send((true, "You can delete it.".into())).unwrap();
+    for expected in [close, "You can delete it."] {
+        let Some(Event::Final(Command::Transcript { text, .. }, None)) = poll(&mut session, false)
+        else {
+            panic!()
+        };
+        assert_eq!(text, expected);
+    }
+    assert!(!session.pending());
+}
+
+#[test]
+fn stop_retires_a_live_sequence_without_waiting_for_its_frame_or_decoder_final() {
+    let screen = crate::frames::LiveScreen::produce(|| Ok(None));
+    let (mut session, tx) = Conversation::test_input(3);
+    let first = &mut session.turns[0];
+    first.live = propose(&[
+        Action::Click { x: 25, y: 33 },
+        Action::Click { x: 83, y: 48 },
+    ]);
+    first.aim = Some(((25, 33), None));
+    first.live.update(true, "Click here".into());
+    let mut poll = || {
+        session
+            .poll(
+                &screen.reader(),
+                Mode::Live,
+                false,
+                &Default::default(),
+                |_| panic!("late click"),
+            )
+            .unwrap()
+    };
+    tx.send((false, "Can you stop?".into())).unwrap();
+    assert!(matches!(
+        poll(),
+        Some(Event::Preempt {
+            stop: true,
+            is_final: false
+        })
+    ));
+    assert!(poll().is_none());
+    tx.send((true, "Can you stop?".into())).unwrap();
+    assert!(poll().is_none());
+    tx.send((true, "Open a document".into())).unwrap();
+    assert!(
+        matches!(poll(), Some(Event::Final(Command::Transcript { text, .. }, None)) if text == "Open a document")
+    );
+    assert!(!session.pending());
+}
+
+#[test]
+fn a_short_stop_can_turn_into_a_targeted_request_in_the_same_segment() {
+    let screen = crate::frames::LiveScreen::produce(|| Ok(None));
+    let (mut session, tx) = Conversation::test_input(1);
+    tx.send((false, "Stop.".into())).unwrap();
+    let close = "Stop the game, close the application.";
+    tx.send((true, close.into())).unwrap();
+    let mut poll = || {
+        session
+            .poll(
+                &screen.reader(),
+                Mode::Prepare,
+                true,
+                &Default::default(),
+                |_| false,
+            )
+            .unwrap()
+    };
+    assert!(matches!(poll(), Some(Event::Preempt { stop: true, .. })));
+    assert!(
+        matches!(poll(), Some(Event::Final(Command::Transcript { text, .. }, None)) if text == close)
+    );
+    assert!(!session.pending());
+}
+
+#[test]
+fn handoff_needs_the_same_utterance_and_desktop_generation() {
+    let mut turn = partial();
+    turn.live.update(true, "Open folder".into());
+    assert!(turn.take_plan().is_some());
+    assert!(turn.take_plan().is_none());
+    for text in ["", "Close folder", "Open next folder", "Open folder?"] {
+        let mut turn = partial();
+        turn.live.update(true, text.into());
+        assert!(turn.take_plan().is_none());
+    }
+    let mut turn = partial();
+    turn.live.commit(Action::Click { x: 44, y: 56 });
+    turn.live.update(true, "Open folder".into());
+    assert!(turn.take_plan().is_none());
+}
+
+#[test]
+fn continuing_to_speak_does_not_cancel_a_moving_pointer() {
+    let mut first = Turn::new(Some(5));
+    first.live = propose(&[Action::Click { x: 17, y: 31 }]);
+    first.aim = Some(((17, 31), None));
+    first.live.update(true, "Click here and then...".into());
+    let now = Instant::now();
+    first.ended = Some(now);
+    let mut turns = VecDeque::from([first, Turn::new(Some(5))]);
+    assert!(!join_fragment(&mut turns, now).unwrap());
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].aim, Some(((17, 31), None)));
+    assert!(turns[0].live.aim.is_some());
+}
+
+#[test]
+fn keeps_a_split_condition_with_its_live_continuation() {
+    let now = Instant::now();
+    let mut turn = partial();
+    turn.live.update(true, "Close the window once...".into());
+    turn.receipts.push("click already sent".into());
+    turn.ended = Some(now);
+    let mut turns = VecDeque::from([turn]);
+    assert!(join_fragment(&mut turns, now).unwrap());
+    assert!(turns[0].pending.is_none());
+    let mut next = Turn::new(Some(5));
+    next.started = now + Duration::from_millis(476);
+    next.live.update(false, "the result is visible".into());
+    turns.push_back(next);
+    assert!(!join_fragment(&mut turns, now + Duration::from_secs(1)).unwrap());
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        turns[0].text(),
+        "Close the window once the result is visible"
+    );
+    assert_eq!(turns[0].receipts.len(), 1);
+    assert!(!turns[0].live.is_final);
+}
+
+#[test]
+fn completed_discarded_or_distant_turns_are_independent() {
+    let now = Instant::now();
+    for (text, discarded, gap) in [
+        ("Open a tab.", false, 10),
+        ("Open…", true, 30),
+        ("Open…", false, 1000),
+    ] {
+        let mut first = Turn::new(None);
+        first.ended = Some(now);
+        first.live.update(true, text.into());
+        first.discarded = discarded;
+        let mut turns = VecDeque::from([first]);
+        let later = now + Duration::from_millis(gap);
+        assert!(!join_fragment(&mut turns, later).unwrap());
+        let mut next = Turn::new(None);
+        next.started = later;
+        turns.push_back(next);
+        assert!(!join_fragment(&mut turns, later).unwrap());
+        assert_eq!(turns.len(), 2);
+    }
+}
+
+#[test]
+fn microphone_waits_for_successful_warmup() {
+    let (mut conversation, _) = Conversation::test_input(0);
+    let (send, receive) = mpsc::channel();
+    conversation.decoder.warming = Some(receive);
+    assert_eq!(conversation.ready(), Ok(false));
+    send.send(()).unwrap();
+    drop(send);
+    assert_eq!(conversation.ready(), Ok(true));
+    assert_eq!(conversation.ready(), Ok(true));
+    conversation.decoder.warming = Some(mpsc::channel().1);
+    assert_eq!(conversation.ready(), Err(ERROR));
+}

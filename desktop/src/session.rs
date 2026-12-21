@@ -1,0 +1,865 @@
+//! One command, one reply channel. Only the UI thread owns the input driver.
+//! Dropping a job disconnects every pending approval and dispatch.
+use crate::intent::GestureTurn;
+use crate::{
+    action::{Action, Control, InputReceipt},
+    config::Result,
+    confirmation::{Observed, SheetResult, SheetWatch, review_label},
+    dictation::Prepared,
+    frames::{Frame, Reader},
+    planner::{Command, Decision, Planner},
+    platform,
+};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+pub const EXPIRED: &str = "Timed out. Gesture cancelled.";
+const STOP: &str = "Command cancelled.";
+mod progress;
+pub(crate) use progress::Progress;
+pub const TIMEOUT: Duration = Duration::from_secs(30);
+pub struct Approval {
+    pub label: String,
+    pub pid: Option<i32>,
+    pub point: Option<(u32, u32)>,
+    pub expires: Instant,
+    pub reply: Sender<()>,
+}
+pub enum Outcome {
+    Reply(String),
+    HangUp,
+}
+pub enum Event {
+    Planning(i32),
+    Incorporated(String),
+    Text(String),
+    ClearText,
+    Aim((u32, u32)),
+    Approval(Approval),
+    Dispatch(
+        Action,
+        Option<Control>,
+        Option<Observed>,
+        i32,
+        Instant,
+        Sender<Result<InputReceipt>>,
+    ),
+    Finished(Result<Outcome>),
+}
+
+pub struct Job {
+    pub events: Receiver<Event>,
+    updates: Sender<String>,
+    commit: Option<Sender<()>>,
+    cancelled: Arc<AtomicBool>,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release)
+    }
+}
+impl Job {
+    fn spawn(run: impl FnOnce(&Worker) -> Result<Outcome> + Send + 'static) -> Self {
+        let (tx, events) = mpsc::channel();
+        let (updates, incoming) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            tx,
+            incoming,
+            cancelled: cancelled.clone(),
+        };
+        thread::spawn(move || {
+            let result = run(&worker);
+            let _ = worker.tx.send(Event::Finished(result));
+        });
+        Self {
+            events,
+            updates,
+            cancelled,
+            commit: None,
+        }
+    }
+    pub fn follow_up(&self, text: &str) {
+        // The UI retains the follow-up until this writer acknowledges it.
+        // If it already finished, the ordinary next-turn path owns it.
+        let _ = self.updates.send(text.to_owned());
+    }
+    pub fn check_hang_up(&self, command: Command, model: String) -> Receiver<()> {
+        let (tx, rx) = mpsc::channel();
+        let cancelled = self.cancelled.clone();
+        thread::spawn(move || {
+            if let Ok(provider) = crate::providers::planner(&model)
+                && !cancelled.load(Ordering::Acquire)
+                && Planner::new(provider, command).asks_to_hang_up()
+            {
+                let _ = tx.send(());
+            }
+        });
+        rx
+    }
+    pub fn demo(label: String) -> Self {
+        Self::spawn(move |worker| {
+            worker.review(label, None, None)?;
+            Ok(Outcome::Reply(
+                crate::i18n::tr("**Approved.** No input sent.").into(),
+            ))
+        })
+    }
+    // A speculative voice turn may compute its first decision, but it cannot
+    // present it or send input until the same utterance reaches the endpoint.
+    pub fn prepare(
+        command: Command,
+        review: bool,
+        initial: Option<Prepared>,
+        preferences: crate::config::Preferences,
+        video: Reader,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let mut job = Self::spawn(move |worker| {
+            let mut model = Planner::new(crate::providers::planner(&preferences.model)?, command)
+                .with_preferences(preferences.instructions);
+            worker.run(&mut model, review, rx, initial, video)
+        });
+        job.commit = Some(tx);
+        job
+    }
+    pub fn commit(mut self) -> Self {
+        if let Some(tx) = self.commit.take() {
+            let _ = tx.send(());
+        }
+        self
+    }
+}
+
+// A focus change alone cannot confirm Quit. Bind the transition to the
+// first successor and reject a second switch, even if the old app exits.
+struct ExitWatch {
+    previous: i32,
+    successor: Option<i32>,
+}
+#[derive(Debug, PartialEq, Eq)]
+enum QuitState {
+    Exited(i32),
+    Dialog,
+}
+impl ExitWatch {
+    fn observe(
+        &mut self,
+        front: Option<i32>,
+        exited: bool,
+        modal: bool,
+    ) -> Result<Option<QuitState>> {
+        let Some(pid) = front else { return Ok(None) };
+        if self.successor.is_some_and(|seen| seen != pid) {
+            return Err(FOCUS);
+        }
+        if pid == self.previous {
+            return Ok(modal.then_some(QuitState::Dialog));
+        }
+        self.successor = Some(pid);
+        Ok(exited.then_some(QuitState::Exited(pid)))
+    }
+}
+
+struct Worker {
+    tx: Sender<Event>,
+    incoming: Receiver<String>,
+    cancelled: Arc<AtomicBool>,
+}
+impl Worker {
+    fn incorporate(&self, model: &mut Planner) -> Result<()> {
+        for text in self.incoming.try_iter() {
+            self.check()?;
+            if model.follow_up(&text)? {
+                self.tx.send(Event::Incorporated(text)).map_err(|_| STOP)?;
+            }
+        }
+        Ok(())
+    }
+    fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            Err(STOP)
+        } else {
+            Ok(())
+        }
+    }
+    fn review(&self, label: String, pid: Option<i32>, point: Option<(u32, u32)>) -> Result<()> {
+        let (reply, rx) = mpsc::channel();
+        let expires = Instant::now() + TIMEOUT;
+        self.tx
+            .send(Event::Approval(Approval {
+                label,
+                pid,
+                point,
+                expires,
+                reply,
+            }))
+            .map_err(|_| STOP)?;
+        timing!("OSKV approval · waiting · timeout_s={}", TIMEOUT.as_secs());
+        rx.recv_timeout(expires.saturating_duration_since(Instant::now()))
+            .map_err(|err| match err {
+                mpsc::RecvTimeoutError::Timeout => EXPIRED,
+                mpsc::RecvTimeoutError::Disconnected => STOP,
+            })?;
+        if Instant::now() >= expires {
+            return Err(EXPIRED);
+        }
+        self.check()?;
+        timing!("OSKV approval · accepted");
+        Ok(())
+    }
+    fn await_exit(&self, previous: i32) -> Result<QuitState> {
+        let deadline = Instant::now() + Duration::from_millis(2500);
+        let mut probe = Instant::now() + Duration::from_millis(200);
+        let mut watch = ExitWatch {
+            previous,
+            successor: None,
+        };
+        while Instant::now() < deadline {
+            self.check()?;
+            let front = platform::front();
+            let exited =
+                front.is_some_and(|pid| pid != previous) && platform::application_exited(previous);
+            let modal = front == Some(previous) && Instant::now() >= probe && {
+                probe = Instant::now() + Duration::from_millis(200);
+                platform::has_modal_dialog(previous)
+            };
+            if let Some(state) = watch.observe(front, exited, modal)? {
+                return Ok(state);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Err("Could not confirm that the app quit. Check the screen.")
+    }
+    // The approved click was already delivered. Observe through the sheet
+    // animation and any focus gap without ever issuing another input.
+    fn verify_sheet(
+        &self,
+        video: &Reader,
+        mut watch: SheetWatch,
+        after: Instant,
+    ) -> Result<(Arc<Frame>, SheetResult)> {
+        let next = |after| {
+            self.check()?;
+            video.after_input(after).map_err(|reason| {
+                timing!("OSKV approval · result=unverified reason={reason}");
+                "Approved click sent once. I couldn't check the result on screen."
+            })
+        };
+        let mut frame = next(after)?;
+        let deadline = frame.started + Duration::from_millis(900);
+        loop {
+            self.check()?;
+            if let Some(result) = watch.observe(&frame.screen, frame.started >= deadline) {
+                return Ok((frame, result));
+            }
+            frame = next(frame.started + Duration::from_millis(1))?;
+        }
+    }
+    // The first frame after a Dock click can show a window mid-animation.
+    // Closing the last window can also shift every Dock icon. Consume a
+    // bounded number of local frames before sending one to the model.
+    fn settle(
+        &self,
+        video: &Reader,
+        mut frame: Arc<Frame>,
+        after_close: bool,
+    ) -> Result<Arc<Frame>> {
+        let start = frame.started;
+        for _ in 0..4 {
+            self.check()?;
+            let next = video.after_input(frame.started + Duration::from_millis(1))?;
+            if next.pid != frame.pid {
+                return Err(FOCUS);
+            }
+            let ready = if after_close {
+                frame.screen.edges_stable(&next.screen)
+            } else {
+                !next.screen.windows.is_empty() && frame.screen.windows == next.screen.windows
+            };
+            frame = next;
+            if ready || start.elapsed() >= Duration::from_millis(500) {
+                break;
+            }
+        }
+        Ok(frame)
+    }
+    fn run(
+        &self,
+        model: &mut Planner,
+        review: bool,
+        ready: Receiver<()>,
+        initial: Option<Prepared>,
+        video: Reader,
+    ) -> Result<Outcome> {
+        static JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let job = JOB.fetch_add(1, Ordering::Relaxed);
+        let start = Instant::now();
+        let trace = |stage: &str, round: u64| {
+            timing!(
+                "OSKV +{} ms · {stage} · job={job} round={round} front={:?}",
+                start.elapsed().as_millis(),
+                platform::front()
+            );
+        };
+        let mut guard = GestureTurn::new(1);
+        let mut sent = 0u64;
+        let mut progress = Progress::default();
+        let mut refreshes = 0;
+        let mut closing: Option<(i32, Option<u32>)> = None;
+        let mut sheet_watch: Option<SheetWatch> = None;
+        let mut expected = None;
+        let mut fence = None;
+        let mut after_quit = false;
+        let mut prepared = initial.filter(|_| !review);
+        let mut round = 0;
+        'plan: loop {
+            round += 1;
+            self.check()?;
+            // A Dock click or window close may switch apps asynchronously.
+            // Resolve the next foreground from the post-input frame itself.
+            let post = if expected.is_some() {
+                None
+            } else if let Some(after) = fence.take() {
+                Some(if let Some(watch) = sheet_watch.take() {
+                    let (frame, result) = self.verify_sheet(&video, watch, after)?;
+                    model.record_sheet_result(result);
+                    trace(
+                        &format!("approval_result state={result:?} frame={}", frame.number),
+                        round,
+                    );
+                    frame
+                } else {
+                    video.after_input(after)?
+                })
+            } else {
+                None
+            };
+            let pid = match foreground() {
+                Ok(pid) => pid,
+                Err(e) if round == 1 => {
+                    // The target may have closed during the utterance. Only
+                    // a committed request can end listening without a target.
+                    ready.recv().map_err(|_| STOP)?;
+                    self.check()?;
+                    return if model.asks_to_hang_up() {
+                        Ok(Outcome::HangUp)
+                    } else {
+                        Err(e)
+                    };
+                }
+                Err(e) => return Err(e),
+            };
+            if expected.take().is_some_and(|required| required != pid) {
+                return Err(FOCUS);
+            }
+            let frame = match post {
+                Some(frame) if frame.pid == pid => frame,
+                _ => video.latest(pid, fence.take())?,
+            };
+            let changed_app =
+                std::mem::take(&mut after_quit) || closing.is_some_and(|(old, _)| old != pid);
+            let frame = if changed_app {
+                let first = frame.number;
+                let stable = self.settle(&video, frame, changed_app)?;
+                trace(
+                    &format!(
+                        "settle frame={} advanced={}",
+                        stable.number,
+                        stable.number.saturating_sub(first)
+                    ),
+                    round,
+                );
+                stable
+            } else {
+                frame
+            };
+            let screen = &frame.screen;
+            if let Some((previous, window)) = closing.take() {
+                if window.map_or(previous != pid, |id| !screen.contains(id)) {
+                    model.record_close();
+                    trace("close_observed", round);
+                } else if round == 1 {
+                    // Do not retry a provisional close against a document or
+                    // a save sheet that is still visible.
+                    return Err("Could not confirm closure. Check the open window.");
+                }
+            }
+            self.check()?;
+            if platform::front() != Some(pid) {
+                return Err(FOCUS);
+            }
+            // Keep the original goal, observed effects and progress guard.
+            // A speculative first decision still belongs to its own turn.
+            if round > 1 {
+                self.incorporate(model)?;
+            }
+            // A follow-up can plan against this desktop while we check the
+            // result. Any further input invalidates that plan in the UI.
+            if (round > 1 && sent > 0 && refreshes == 0) || (round == 1 && !review) {
+                self.tx.send(Event::Planning(pid)).map_err(|_| STOP)?;
+            }
+            let mut streaming = false;
+            let on_text = |text: &str| {
+                self.check()?;
+                if !streaming {
+                    trace("first_text", round);
+                    streaming = true;
+                }
+                // A prepared job's receiver is only polled after commit.
+                self.tx.send(Event::Text(text.to_owned())).map_err(|_| STOP)
+            };
+            trace(&format!("planning frame={}", frame.number), round);
+            let (frame, decision) = if let Some(plan) = prepared.take() {
+                plan.decide(model, frame, on_text)?
+            } else {
+                let d = model.decide(&screen.pixels, on_text)?;
+                (frame, d)
+            };
+            let screen = &frame.screen;
+            // An in-flight response can outlive a voice interruption.
+            self.check()?;
+            let latest = video.number();
+            trace(
+                &format!(
+                    "decision frame={latest} advanced={}",
+                    latest.saturating_sub(frame.number)
+                ),
+                round,
+            );
+            if round == 1 {
+                ready.recv().map_err(|_| STOP)?;
+            }
+            self.check()?;
+            let (id, actions, request) = match decision {
+                Decision::Done(text) => return Ok(Outcome::Reply(text)),
+                Decision::HangUp => return Ok(Outcome::HangUp),
+                Decision::Act(id, actions) => (id, actions, None),
+                Decision::Confirm(id, action, request) => (id, vec![action], Some(request)),
+            };
+            if streaming {
+                self.tx.send(Event::ClearText).map_err(|_| STOP)?;
+            }
+            if platform::front() != Some(pid) {
+                return Err(FOCUS);
+            }
+            for action in &actions {
+                action
+                    .validate(screen.pixels.dimensions())
+                    .inspect_err(|_| {
+                        trace(
+                            &format!("invalid kind={} sent={sent}", action.kind()),
+                            round,
+                        );
+                    })?;
+            }
+            let mut step = if actions == [Action::Observe] {
+                None
+            } else {
+                Some(progress.propose(&frame, &actions).inspect_err(|_| {
+                    trace(&format!("pause sent={sent}"), round);
+                })?)
+            };
+            let multi = actions.len() > 1;
+            for (index, action) in actions.into_iter().enumerate() {
+                self.check()?;
+                let observed = Observed::detect(&action);
+                let sensitive = request.is_some() || observed.is_some();
+                if sensitive && (multi || matches!(action, Action::DoubleClick { .. })) {
+                    trace(
+                        &format!(
+                            "review_blocked kind={} index={} observed={observed:?}",
+                            action.kind(),
+                            index + 1
+                        ),
+                        round,
+                    );
+                    return Err("A sensitive action must be proposed separately.");
+                }
+                let label = review_label(&action, review, request.as_ref(), observed)?;
+                let review = label.is_some();
+                timing!(
+                    "OSKV +{} ms · gesture · job={job} round={round} index={} kind={} point={:?} review={review} sensitive={sensitive}",
+                    start.elapsed().as_millis(),
+                    index + 1,
+                    action.kind(),
+                    action.point()
+                );
+                if action == Action::Observe {
+                    // Let live video wake the planner immediately on a change.
+                    // Revisit a quiet screen periodically without polling the
+                    // model for every frame. Audio and capture keep running.
+                    progress.observe(&frame)?;
+                    let until = Instant::now() + Duration::from_millis(1500);
+                    let mut after = frame.started;
+                    loop {
+                        self.check()?;
+                        if platform::front() != Some(pid) {
+                            return Err(FOCUS);
+                        }
+                        let next = video.latest(pid, Some(after + Duration::from_millis(1)))?;
+                        after = next.started;
+                        if progress.observe(&next)? || Instant::now() >= until {
+                            break;
+                        }
+                    }
+                    trace(&format!("observed sent={sent}"), round);
+                    fence = Some(after);
+                    expected = Some(pid);
+                    model.record(&action);
+                    continue;
+                }
+                if platform::front() != Some(pid) {
+                    return Err(FOCUS);
+                }
+                let control = action.review_control(screen, observed);
+                let button = control.and_then(Control::window);
+                let close = button.is_some() || action.closes_by_key();
+                let aim_started = Instant::now();
+                if let Some(label) = &label {
+                    self.review(label.clone(), Some(pid), action.point())?;
+                } else if let Some(point) = action.point() {
+                    self.tx.send(Event::Aim(point)).map_err(|_| STOP)?;
+                }
+                self.check()?;
+                if foreground()? != pid {
+                    return Err(FOCUS);
+                }
+                // Recheck the original target before EVERY gesture. A stale
+                // sequence is abandoned, never resumed at a different target.
+                let check_after = if review || action.point().is_none() {
+                    Instant::now()
+                } else {
+                    // Capture in parallel with the visible approach. Do not
+                    // authorize against pixels from before the previous click.
+                    aim_started
+                };
+                let now = video.latest(pid, Some(check_after))?;
+                trace(
+                    &format!(
+                        "checking frame={} windows={} keyboard={:?} sheet={} panel={} menu_bar={} close={}",
+                        now.number,
+                        now.screen.windows.len(),
+                        now.screen.keyboard_owner,
+                        matches!(control, Some(Control::Sheet { .. })),
+                        matches!(control, Some(Control::Panel { .. })),
+                        matches!(control, Some(Control::MenuBar { .. })),
+                        button.is_some()
+                    ),
+                    round,
+                );
+                let change = |current: &crate::action::Screen| {
+                    if sensitive {
+                        action.review_change(screen, current, control)
+                    } else {
+                        action.change(screen, current, control)
+                    }
+                };
+                if let Some(why) = change(&now.screen) {
+                    trace(&format!("retry reason={why:?}"), round);
+                    // Returning focus from the approval prompt can temporarily
+                    // change selection colors. Only wait for the original
+                    // sheet image to return. Never accept a new baseline.
+                    let sheet = matches!(control, Some(Control::Sheet { .. }));
+                    let deadline = check_after + Duration::from_millis(650);
+                    loop {
+                        self.check()?;
+                        let next = video.latest(pid, Some(Instant::now()))?;
+                        let Some(why) = change(&next.screen) else {
+                            break;
+                        };
+                        if sheet
+                            && why == crate::action::Change::Content
+                            && Instant::now() < deadline
+                            && platform::front() == Some(pid)
+                        {
+                            continue;
+                        }
+                        if sensitive || refreshes >= 2 || platform::front() != Some(pid) {
+                            trace(&format!("cancel reason={why:?}"), round);
+                            return Err(why.message());
+                        }
+                        trace(&format!("replan reason={why:?}"), round);
+                        refreshes += 1;
+                        expected = Some(pid);
+                        fence = Some(next.started);
+                        continue 'plan;
+                    }
+                }
+                self.check()?;
+                if platform::front() != Some(pid) {
+                    return Err(FOCUS);
+                }
+                let key = format!("{id}/{index}");
+                if !guard.claim(1, &key, sent + 1, sent + 1) {
+                    return Err("Gesture already handled. No further input sent.");
+                }
+                trace("dispatch", round);
+                let (reply, rx) = mpsc::channel();
+                self.tx
+                    .send(Event::Dispatch(
+                        action.clone(),
+                        control,
+                        observed,
+                        pid,
+                        Instant::now(),
+                        reply,
+                    ))
+                    .map_err(|_| STOP)?;
+                let receipt = rx
+                    .recv_timeout(Duration::from_secs(3))
+                    .map_err(|_| STOP)??;
+                trace("sent", round);
+                if let Some(step) = step.take() {
+                    progress.commit(step);
+                }
+                sent += 1;
+                // Retry budgets belong to a proposed input. A later, different
+                // target must not inherit stale observations from this one.
+                refreshes = 0;
+                if receipt == InputReceipt::QuitRequested {
+                    trace("waiting_for_exit", round);
+                    model.record(&action);
+                    expected = Some(match self.await_exit(pid)? {
+                        QuitState::Exited(next) => {
+                            after_quit = true;
+                            model.record_quit();
+                            trace("quit_observed", round);
+                            next
+                        }
+                        QuitState::Dialog => {
+                            model.record_quit_dialog();
+                            trace("quit_dialog", round);
+                            pid
+                        }
+                    });
+                    // Neither a new app nor a modal can inherit pending inputs.
+                    fence = Some(Instant::now());
+                    continue 'plan;
+                }
+                if close {
+                    closing = Some((
+                        pid,
+                        button
+                            .or_else(|| screen.target(action.point()))
+                            .map(|w| w.id),
+                    ));
+                }
+                model.record(&action);
+                if let Some(label) = label.filter(|_| sensitive) {
+                    model.record_confirmation(&label);
+                    if let Some(Control::Sheet { window, .. }) = control {
+                        sheet_watch = Some(SheetWatch::new(screen, window));
+                    }
+                }
+                let settle_ms = if close || matches!(control, Some(Control::Panel { .. })) {
+                    310
+                } else if multi {
+                    65
+                } else {
+                    110
+                };
+                fence = Some(Instant::now() + Duration::from_millis(settle_ms));
+            }
+        }
+    }
+}
+
+pub const FOCUS: &str = "Active application changed. No further input sent.";
+fn foreground() -> Result<i32> {
+    let deadline = Instant::now() + Duration::from_millis(450);
+    while Instant::now() < deadline {
+        if let Some(pid) = platform::front() {
+            return Ok(pid);
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
+    Err(crate::frames::NO_FOREGROUND)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::action::{Screen, Window};
+    use crate::frames::LiveScreen;
+    use image::RgbImage;
+
+    #[test]
+    fn approved_sheet_survives_a_focus_gap_without_replaying_the_click() {
+        let document = Window {
+            owner: 42,
+            id: 1,
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 100,
+        };
+        let sheet = Window {
+            id: 2,
+            left: 10,
+            right: 90,
+            bottom: 50,
+            ..document
+        };
+        let mut screen = Screen {
+            keyboard_owner: Some(42),
+            pixels: RgbImage::new(100, 100),
+            windows: vec![sheet, document],
+            background: vec![],
+            panels: vec![],
+        };
+        let watch = SheetWatch::new(&screen, sheet);
+        let job = Job::spawn(move |worker| {
+            worker.review("Discard changes".into(), Some(42), Some((99, 0)))?;
+            let after = Instant::now();
+            let mut n = 0;
+            let feed = LiveScreen::produce(move || {
+                n += 1;
+                match n {
+                    1 => Ok(Some((42, screen.clone()))),
+                    2..=4 => Ok(None),
+                    _ => {
+                        screen.windows.clear();
+                        screen.keyboard_owner = Some(43);
+                        Ok(Some((43, screen.clone())))
+                    }
+                }
+            });
+            let (frame, result) = worker.verify_sheet(&feed.reader(), watch, after)?;
+            assert_eq!(result, SheetResult::WindowGone);
+            assert_eq!(frame.pid, 43);
+            assert!(frame.number >= 3);
+            Ok(Outcome::Reply(String::new()))
+        });
+        let Event::Approval(approval) = job.events.recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(approval.pid, Some(42));
+        assert_eq!(approval.point, Some((99, 0)));
+        approval.reply.send(()).unwrap();
+        assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
+    }
+    #[test]
+    fn failure_after_approval_reports_the_click_and_does_not_retry() {
+        let sheet = Window {
+            owner: 42,
+            id: 2,
+            left: 0,
+            top: 0,
+            right: 10,
+            bottom: 10,
+        };
+        let screen = Screen {
+            keyboard_owner: Some(42),
+            pixels: RgbImage::new(10, 10),
+            windows: vec![sheet],
+            background: vec![],
+            panels: vec![],
+        };
+        let job = Job::spawn(move |worker| {
+            let feed = LiveScreen::produce(|| Err("Capture failed"));
+            worker.verify_sheet(
+                &feed.reader(),
+                SheetWatch::new(&screen, sheet),
+                Instant::now(),
+            )?;
+            panic!("capture failure should stop the turn")
+        });
+        assert!(
+            matches!(job.events.recv(), Ok(Event::Finished(Err(reason))) if reason.contains("sent once"))
+        );
+    }
+
+    #[test]
+    fn updates_are_consumed_once_by_the_current_writer() {
+        let (go, start) = mpsc::channel();
+        let job = Job::spawn(move |worker| {
+            let mut model = Planner::new(
+                Arc::new(roomkit_ai::MockAiProvider::new(Default::default())),
+                Command::Transcript {
+                    text: "Continue".into(),
+                    receipts: vec![],
+                    dialogue: String::new(),
+                },
+            );
+            start.recv().unwrap();
+            worker.incorporate(&mut model)?;
+            worker.incorporate(&mut model)?;
+            Ok(Outcome::Reply("OK".into()))
+        });
+        job.follow_up("One detail");
+        job.follow_up("Another detail");
+        go.send(()).unwrap();
+        for expected in ["One detail", "Another detail"] {
+            assert!(matches!(job.events.recv(), Ok(Event::Incorporated(text)) if text == expected));
+        }
+        assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
+    }
+    #[test]
+    fn quit_requires_a_new_foreground_and_a_confirmed_exit() {
+        let mut watch = ExitWatch {
+            previous: 101,
+            successor: None,
+        };
+        assert_eq!(watch.observe(Some(101), false, false), Ok(None));
+        assert_eq!(watch.observe(None, true, false), Ok(None));
+        assert_eq!(watch.observe(Some(101), true, false), Ok(None));
+        assert_eq!(watch.observe(Some(102), false, false), Ok(None));
+        assert_eq!(
+            watch.observe(Some(102), true, false),
+            Ok(Some(QuitState::Exited(102)))
+        );
+    }
+    #[test]
+    fn a_quit_dialog_belongs_to_the_original_app_and_is_not_an_exit() {
+        let mut watch = ExitWatch {
+            previous: 101,
+            successor: None,
+        };
+        assert_eq!(watch.observe(None, false, true), Ok(None));
+        assert_eq!(
+            watch.observe(Some(101), false, true),
+            Ok(Some(QuitState::Dialog))
+        );
+        assert_eq!(watch.observe(Some(102), false, true), Ok(None));
+        assert_eq!(watch.observe(Some(101), false, true), Err(FOCUS));
+    }
+    #[test]
+    fn another_switch_during_quit_stops_the_command() {
+        for changed in [101, 103] {
+            let mut watch = ExitWatch {
+                previous: 101,
+                successor: None,
+            };
+            assert_eq!(watch.observe(Some(102), false, false), Ok(None));
+            assert_eq!(watch.observe(Some(changed), true, false), Err(FOCUS));
+        }
+    }
+    #[test]
+    fn review_fails_closed() {
+        let job = Job::demo("Test".into());
+        let Event::Approval(a) = job.events.recv().unwrap() else {
+            panic!()
+        };
+        drop(a);
+        assert!(matches!(job.events.recv(), Ok(Event::Finished(Err(_)))));
+    }
+    #[test]
+    fn cancellation_invalidates_pending_approval() {
+        let job = Job::demo("Test".into());
+        let Event::Approval(a) = job.events.recv().unwrap() else {
+            panic!()
+        };
+        let cancelled = job.cancelled.clone();
+        drop(job);
+        let _ = a.reply.send(());
+        assert!(cancelled.load(Ordering::Acquire));
+    }
+}

@@ -1,0 +1,225 @@
+//! One producer per active desktop session. Consumers can skip frames but
+//! cannot make the producer wait for inference, validation or pointer motion.
+use crate::{action::Screen, config::Result, platform};
+use std::{
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const PERIOD: Duration = Duration::from_millis(100);
+const MAX_AGE: Duration = Duration::from_millis(350);
+const FAILED: &str = "No recent image. Check screen access.";
+pub const NO_FOREGROUND: &str =
+    "No active app detected. Click the desktop or a window to continue.";
+pub const FRAME_TIMEOUT: Duration = Duration::from_secs(6);
+
+pub struct Frame {
+    pub number: u64,
+    pub screen: Screen,
+    pub pid: i32,
+    pub started: Instant,
+}
+impl Frame {
+    pub fn recent(&self) -> bool {
+        self.started.elapsed() <= MAX_AGE
+    }
+}
+struct Slot {
+    latest: Mutex<Option<Result<Arc<Frame>>>>,
+    changed: Condvar,
+    stopped: AtomicBool,
+}
+pub struct LiveScreen(Reader);
+#[derive(Clone)]
+pub struct Reader(Arc<Slot>);
+
+impl LiveScreen {
+    pub fn start() -> Self {
+        let mut previous = "active";
+        Self::produce(move || {
+            let (state, result) = match platform::front() {
+                None => ("no_foreground", Ok(None)),
+                Some(pid) => match platform::capture(pid) {
+                    Err(error) => ("capture_failed", Err(error)),
+                    Ok(_) if platform::front() != Some(pid) => ("foreground_changed", Ok(None)),
+                    Ok(screen) => ("active", Ok(Some((pid, screen)))),
+                },
+            };
+            if state != previous {
+                timing!("OSKV video · state={state}");
+                previous = state;
+            }
+            result
+        })
+    }
+    pub(crate) fn produce(
+        mut capture: impl FnMut() -> Result<Option<(i32, Screen)>> + Send + 'static,
+    ) -> Self {
+        let slot = Arc::new(Slot {
+            latest: Mutex::new(None),
+            changed: Condvar::new(),
+            stopped: AtomicBool::new(false),
+        });
+        let reader = Reader(slot.clone());
+        thread::spawn(move || {
+            let mut number = 0;
+            let mut last_report = Instant::now();
+            while !slot.stopped.load(Ordering::Acquire) {
+                let started = Instant::now();
+                // AppKit and ScreenCaptureKit use autoreleased objects on this
+                // long-lived worker. Never retain a pool across captures.
+                #[cfg(target_os = "macos")]
+                let result = objc2::rc::autoreleasepool(|_| capture());
+                #[cfg(not(target_os = "macos"))]
+                let result = capture();
+                let frame = result.transpose().map(|result| {
+                    result.map(|(pid, screen)| {
+                        number += 1;
+                        Arc::new(Frame {
+                            number,
+                            started,
+                            pid,
+                            screen,
+                        })
+                    })
+                });
+                if slot.stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(mut last) = slot.latest.lock() else {
+                    break;
+                };
+                *last = frame;
+                drop(last);
+                slot.changed.notify_all();
+                if last_report.elapsed() >= Duration::from_secs(1) {
+                    timing!(
+                        "OSKV video · frame={number} capture_ms={}",
+                        started.elapsed().as_millis()
+                    );
+                    last_report = Instant::now();
+                }
+                thread::sleep(PERIOD.saturating_sub(started.elapsed()));
+            }
+        });
+        Self(reader)
+    }
+    pub fn reader(&self) -> Reader {
+        self.0.clone()
+    }
+}
+impl Drop for LiveScreen {
+    fn drop(&mut self) {
+        let slot = &self.0.0;
+        slot.stopped.store(true, Ordering::Release);
+        if let Ok(mut last) = slot.latest.lock() {
+            *last = None;
+        }
+        slot.changed.notify_all();
+    }
+}
+impl Reader {
+    // The fence is the earliest *start* of an acceptable frame. A capture
+    // already in progress when an input was sent can never verify its effect.
+    pub fn latest(&self, pid: i32, after: Option<Instant>) -> Result<Arc<Frame>> {
+        self.read(Some(pid), after)
+    }
+    pub fn after_input(&self, after: Instant) -> Result<Arc<Frame>> {
+        self.read(None, Some(after))
+    }
+    fn read(&self, pid: Option<i32>, after: Option<Instant>) -> Result<Arc<Frame>> {
+        let deadline = Instant::now() + FRAME_TIMEOUT;
+        let mut state = self.0.latest.lock().map_err(|_| FAILED)?;
+        loop {
+            if self.0.stopped.load(Ordering::Acquire) {
+                return Err(FAILED);
+            }
+            if let Some(result) = state.as_ref() {
+                let frame = result.as_ref().map_err(|e| *e)?;
+                if pid.is_none_or(|pid| frame.pid == pid)
+                    && after.is_none_or(|f| frame.started >= f)
+                    && frame.recent()
+                {
+                    return Ok(frame.clone());
+                }
+            }
+            let wait = deadline.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                // A missing foreground prevents capture from even starting.
+                // Never report it as a Screen Recording permission failure.
+                drop(state);
+                return Err(if platform::front().is_none() {
+                    NO_FOREGROUND
+                } else {
+                    FAILED
+                });
+            }
+            state = self
+                .0
+                .changed
+                .wait_timeout(state, wait)
+                .map_err(|_| FAILED)?
+                .0;
+        }
+    }
+    pub fn current(&self) -> Option<Arc<Frame>> {
+        let frame = self.0.latest.lock().ok()?.as_ref()?.as_ref().ok()?.clone();
+        frame.recent().then_some(frame)
+    }
+    pub fn number(&self) -> u64 {
+        self.current().map_or(0, |f| f.number)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn new_window_after_dispatch_does_not_wait_for_the_previous_app() {
+        let mut app = 1;
+        let feed = LiveScreen::produce(move || {
+            let pid = app;
+            app = 2;
+            Ok(Some((
+                pid,
+                Screen {
+                    keyboard_owner: None,
+                    pixels: image::RgbImage::new(1, 1),
+                    windows: vec![],
+                    background: vec![],
+                    panels: vec![],
+                },
+            )))
+        });
+        let reader = feed.reader();
+        let first = reader.after_input(Instant::now() + PERIOD).unwrap();
+        assert_eq!(first.pid, 2);
+    }
+    #[test]
+    fn producer_runs_past_blocked_consumer_and_obeys_input_fences() {
+        let feed = LiveScreen::produce(|| {
+            Ok(Some((
+                1,
+                Screen {
+                    keyboard_owner: None,
+                    pixels: image::RgbImage::new(2, 2),
+                    windows: vec![],
+                    background: vec![],
+                    panels: vec![],
+                },
+            )))
+        });
+        let reader = feed.reader();
+        let first = reader.latest(1, None).unwrap();
+        let next = reader.latest(1, Some(first.started + PERIOD * 2)).unwrap();
+        assert!(next.number > first.number);
+        assert!(next.started >= first.started + PERIOD * 2);
+        assert_eq!(Arc::strong_count(&first), 1);
+        drop(feed);
+        assert!(reader.latest(1, None).is_err());
+    }
+}
