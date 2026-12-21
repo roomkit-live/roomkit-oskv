@@ -85,9 +85,9 @@ impl App {
             ui,
             tr("Voice input"),
             if platform::DESKTOP_CONTROL {
-                tr("Your Mac transcribes your speech. Only text and screen images go to OpenAI.")
+                tr("Speech is transcribed locally. Only text and screen images go to OpenAI.")
             } else {
-                tr("Audio stays local. OpenAI receives text and any image you attach.")
+                tr("Audio stays on this computer. OpenAI receives text only.")
             },
         );
         self.voice_card(ui);

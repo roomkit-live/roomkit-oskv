@@ -178,15 +178,6 @@ pub fn review_label(
     requested: Option<&Confirmation>,
     observed: Option<Observed>,
 ) -> Result<Option<String>> {
-    let label = consequence_label(requested, observed)?;
-    Ok(label
-        .or_else(|| (all || observed == Some(Observed::Shortcut)).then(|| action.description())))
-}
-
-pub fn consequence_label(
-    requested: Option<&Confirmation>,
-    observed: Option<Observed>,
-) -> Result<Option<String>> {
     if let Some(request) = requested {
         if matches!(
             (request.effect, observed),
@@ -203,7 +194,8 @@ pub fn consequence_label(
     Ok(match observed {
         Some(Observed::Delete) => Some(crate::i18n::tr("Confirm deletion").into()),
         Some(Observed::Send) => Some(crate::i18n::tr("Confirm sending").into()),
-        Some(Observed::Shortcut) | None => None,
+        Some(Observed::Shortcut) => Some(action.description()),
+        None => all.then(|| action.description()),
     })
 }
 

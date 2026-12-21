@@ -18,8 +18,6 @@ roomkit-ai = { version = "=0.5.0", git = "https://github.com/roomkit-live/roomki
 roomkit-providers-openai = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
 roomkit-providers-local-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
 roomkit-tools-cua = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "c49194bd2781dcd0840ad0a0c8d256550f0eb81f" }
-roomkit-tools-computer-use = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "c49194bd2781dcd0840ad0a0c8d256550f0eb81f" }
-tokio-util = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "process", "io-util", "net", "fs"] }
 futures-util = "0.3"
 eframe = { version = "0.33.3", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
@@ -49,6 +47,10 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 # Use eframe's existing window backend to select XWayland for the floating bar.
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 x11rb = { version = "0.13", features = ["randr", "shape"] }
+zbus = "5.19"
+atspi-connection = "0.9"
+xkeysym = "0.2"
+pipewire = "0.10.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 roomkit-tools-computer-use = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "c49194bd2781dcd0840ad0a0c8d256550f0eb81f", features = ["macos-desktop"] }
@@ -64,7 +66,6 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-foundation = "0.3"
 
 [dev-dependencies]
-roomkit-tools-core = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "c49194bd2781dcd0840ad0a0c8d256550f0eb81f" }
 # Exercise the RoomKit transport boundary without contacting OpenAI.
 http = "1"
 reqwest = { version = "0.13", default-features = false }

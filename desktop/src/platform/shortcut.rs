@@ -5,6 +5,12 @@ use global_hotkey::{
 };
 use std::rc::Rc;
 
+pub fn shortcut_matches(key: &str, shortcut: HotKey) -> bool {
+    #[cfg(target_os = "linux")]
+    let key = key.to_ascii_lowercase().replace("cmd+", "control+");
+    key.parse::<HotKey>().ok() == Some(shortcut)
+}
+
 pub struct Binding {
     pub key: HotKey,
     manager: Rc<GlobalHotKeyManager>,

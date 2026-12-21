@@ -16,13 +16,11 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
   --ignored roomkit_streams_before discarded_final_cannot_become synthetic_speech --test-threads=1
 ```
 
-## Linux conversation
+## Linux desktop control
 
-Use `./oskv check-voice` with the [Linux model](models.md#speech-on-linux) installed. On a fresh profile, `./oskv` should open Providers and keys. Connect a test account, type a question and check the reply appears progressively. Click the waveform and wait for Listening. Speak a question and a follow-up. Each pause should produce one reply. Check that Esc releases the microphone and closes the bubble. No screen permissions or gesture prompts should appear. Check `./oskv demo` separately with no credentials.
+Run `./scripts/test-linux-desktop.sh` on Ubuntu with GNOME Shell 50, XWayland, PipeWire, WirePlumber, xdg-desktop-portal-gnome, dbus-run-session, Python PyGObject, AT-SPI and GTK 3. The script runs a private headless compositor, session bus, portal and test app. It handles one consent dialog, restores the grant, validates live capture and focus, clicks a GTK button, types accented text, uses Control+A and closes the portal. No account or audio hardware is required.
 
-Run `./scripts/test-window-click.sh` on Linux with Cua Driver, Xvfb, xauth, dbus-run-session, Python PyGObject, AT-SPI and GTK 3 installed. The script starts its own X server and session bus, creates a disposable GTK button and runs the real RoomKit driver with a mocked OpenAI response. A refused proposal must deliver no input. A typed request and a final transcript each require their own approval and produce exactly one click. For UI validation, check the amber pointer after opting in, the label and window in the prompt, and the return to read-only mode on the next selection.
-
-For window questions, use an isolated session and Cua Driver. Open an accessible test window titled `Test Calendar` with a label containing `RoomKit fixture text`. Run `OSKV_TEST_WINDOW_TITLE="Test Calendar" cargo test --locked read_fixture_window -- --ignored`. This checks a typed request and a final transcript with real Cua and a mock OpenAI transport. Repeat with `OSKV_TEST_SCREENSHOT=1` on X11. On compositors without verified window capture, expect the screenshot request to stop before model access. Verify that closing or renaming the window cancels the request and that Esc clears any pending attachment.
+For a manual test, use an isolated desktop. Open `./oskv settings` with a test account. Refuse sharing and check that a typed request stays in the bar. Grant both access types under General and repeat. Ask OSKV to click a button and type in a disposable document. Repeat by voice with the [Linux model](models.md#speech-on-linux). Verify the approval prompt with **Review every gesture**, interrupt a gesture with Esc and stop sharing in GNOME. Verify that the next request points back to permissions. The offline demo must never request access.
 
 ## Pointer and reply checks
 

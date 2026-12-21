@@ -17,9 +17,9 @@ impl App {
             ui,
             tr("Providers and keys"),
             if platform::DESKTOP_CONTROL {
-                tr("OpenAI receives text and screen images. Audio stays on this Mac.")
+                tr("OpenAI receives text and screen images. Audio stays local.")
             } else {
-                tr("Audio stays local. OpenAI receives text and any image you attach.")
+                tr("Audio stays on this computer. OpenAI receives text only.")
             },
         );
         section(

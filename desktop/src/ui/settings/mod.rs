@@ -353,6 +353,8 @@ impl App {
         let right = r.right() - 18.;
         let hint = match self.page {
             _ if self.demo() => tr("Local demo. Settings are temporary."),
+            #[cfg(target_os = "linux")]
+            Page::Settings if self.access != (true, true) => tr(platform::access_hint()),
             Page::Settings => tr("Changes take effect immediately."),
             Page::Voice => tr("You can type while voice setup runs."),
             Page::Keys | Page::Edit(_) => tr("Credentials are stored in the system keychain."),

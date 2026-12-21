@@ -13,13 +13,12 @@ use crate::{
 use std::{
     sync::{
         Arc,
-        atomic::Ordering,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
 };
-use tokio_util::sync::CancellationToken;
 
 pub const EXPIRED: &str = "Timed out. Gesture cancelled.";
 const STOP: &str = "Command cancelled.";
@@ -61,18 +60,18 @@ pub struct Job {
     pub events: Receiver<Event>,
     updates: Sender<String>,
     commit: Option<Sender<()>>,
-    cancelled: CancellationToken,
+    cancelled: Arc<AtomicBool>,
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        self.cancelled.cancel()
+        self.cancelled.store(true, Ordering::Release)
     }
 }
 impl Job {
     fn spawn(run: impl FnOnce(&Worker) -> Result<Outcome> + Send + 'static) -> Self {
         let (tx, events) = mpsc::channel();
         let (updates, incoming) = mpsc::channel();
-        let cancelled = CancellationToken::new();
+        let cancelled = Arc::new(AtomicBool::new(false));
         let worker = Worker {
             tx,
             incoming,
@@ -100,7 +99,7 @@ impl Job {
         let cancelled = self.cancelled.clone();
         thread::spawn(move || {
             if let Ok(provider) = crate::providers::planner(&model)
-                && !cancelled.is_cancelled()
+                && !cancelled.load(Ordering::Acquire)
                 && Planner::new(provider, command).asks_to_hang_up()
             {
                 let _ = tx.send(());
@@ -116,19 +115,12 @@ impl Job {
             ))
         })
     }
-    // Window actions use the same one-shot approval channel as desktop gestures.
-    pub fn conversation(
-        build: impl FnOnce() -> Result<Planner> + Send + 'static,
-        selection: Option<crate::observation::Selection>,
-    ) -> Self {
+    // Conversation jobs own no frame reader and have no dispatch or approval path.
+    pub fn conversation(build: impl FnOnce() -> Result<Planner> + Send + 'static) -> Self {
         Self::spawn(move |worker| {
             let model = build()?;
             worker.check()?;
-            let observation = selection
-                .map(|selected| crate::runtime().block_on(selected.read(&worker.cancelled)))
-                .transpose()?;
-            worker.check()?;
-            let reply = model.converse(observation.as_ref(), |text| {
+            let reply = model.converse(|text| {
                 worker.check()?;
                 worker
                     .tx
@@ -138,14 +130,6 @@ impl Job {
             match reply {
                 Decision::Done(text) => Ok(Outcome::Reply(text)),
                 Decision::HangUp => Ok(Outcome::HangUp),
-                Decision::WindowClick(click) => {
-                    worker.check()?;
-                    let window = observation.ok_or("Gesture cancelled.")?;
-                    let reply = window.click(click, &worker.cancelled, &model.trace, |label| {
-                        worker.review(label, None, None)
-                    })?;
-                    Ok(Outcome::Reply(reply))
-                }
                 _ => Err("Unexpected response. Command stopped."),
             }
         })
@@ -241,7 +225,7 @@ impl PendingInput {
 struct Worker {
     tx: Sender<Event>,
     incoming: Receiver<String>,
-    cancelled: CancellationToken,
+    cancelled: Arc<AtomicBool>,
 }
 impl Worker {
     fn incorporate(&self, model: &mut Planner) -> Result<()> {
@@ -254,7 +238,7 @@ impl Worker {
         Ok(())
     }
     fn check(&self) -> Result<()> {
-        if self.cancelled.is_cancelled() {
+        if self.cancelled.load(Ordering::Acquire) {
             Err(STOP)
         } else {
             Ok(())
@@ -540,7 +524,6 @@ impl Worker {
             let (id, actions, request) = match decision {
                 Decision::Done(text) => return Ok(Outcome::Reply(text)),
                 Decision::HangUp => return Ok(Outcome::HangUp),
-                Decision::WindowClick(_) => return Err("Gesture cancelled."),
                 Decision::Act(id, actions) => (id, actions, None),
                 Decision::Confirm(id, action, request) => (id, vec![action], Some(request)),
             };
@@ -1092,6 +1075,6 @@ mod tests {
         let cancelled = job.cancelled.clone();
         drop(job);
         let _ = a.reply.send(());
-        assert!(cancelled.is_cancelled());
+        assert!(cancelled.load(Ordering::Acquire));
     }
 }

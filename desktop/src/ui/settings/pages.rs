@@ -99,15 +99,25 @@ impl App {
         ) {
             self.navigate(Page::Personalize);
         }
-        section(ui, tr("macOS permissions"));
+        section(
+            ui,
+            if cfg!(target_os = "linux") {
+                tr("Linux permissions")
+            } else {
+                tr("macOS permissions")
+            },
+        );
         let [screen, access] = rows(
             ui,
             [
                 (
-                    tr("Screen Recording"),
+                    permissions::permission_name(true),
                     tr("See the screen during a request."),
                 ),
-                (tr("Accessibility"), tr("Move the pointer, click and type.")),
+                (
+                    permissions::permission_name(false),
+                    tr("Move the pointer, click and type."),
+                ),
             ],
         );
         for (r, screen, granted, name) in [
@@ -154,10 +164,14 @@ impl App {
                 self.notice = crate::telemetry::directory()
                     .and_then(|dir| {
                         std::fs::create_dir_all(&dir).map_err(|_| crate::telemetry::ERROR)?;
-                        if std::process::Command::new("/usr/bin/open")
-                            .arg(dir)
-                            .status()
-                            .is_ok_and(|s| s.success())
+                        if std::process::Command::new(if cfg!(target_os = "linux") {
+                            "/usr/bin/xdg-open"
+                        } else {
+                            "/usr/bin/open"
+                        })
+                        .arg(dir)
+                        .status()
+                        .is_ok_and(|s| s.success())
                         {
                             Ok(())
                         } else {
@@ -184,7 +198,7 @@ impl App {
                 ),
                 (
                     tr("Desktop control"),
-                    tr("You can share a window for one question from the bar."),
+                    tr("OSKV cannot see your screen or control your desktop."),
                 ),
             ],
         );

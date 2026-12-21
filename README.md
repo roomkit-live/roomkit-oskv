@@ -4,38 +4,19 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-orange.svg)](desktop/Cargo.toml)
 
-OSKV is a desktop assistant for English and French. On Apple silicon Macs, type or speak a request, watch the pointer and approve actions next to their targets. On [Linux](#linux-conversation), ask questions by keyboard or voice, read replies in a floating bubble and approve a click on a named control in a selected window.
+OSKV is a desktop assistant for English and French on Apple silicon Macs and [Linux](#linux-desktop-control). Type or speak a request, watch the pointer and approve actions next to their targets.
 
 **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · [Release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0) · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Website](https://www.roomkit.live/oskv/)
 
-## Linux conversation
+## Linux desktop control
 
-Build from source with [Rust via rustup](https://rustup.rs/), a C++ compiler, CMake, pkg-config and the ALSA and D-Bus development libraries. On Ubuntu, install `build-essential cmake pkg-config libasound2-dev libdbus-1-dev`. Use a desktop session with a Secret Service keyring for saved credentials.
+Build from source with [Rust via rustup](https://rustup.rs/). On Ubuntu, install `build-essential cmake pkg-config libasound2-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev`. Use a local desktop with a Secret Service keyring, XWayland for the bar, PipeWire and an XDG portal implementing RemoteDesktop and ScreenCast. Tested with GNOME 50 on Wayland. The optional pointer extension is independent of desktop control.
 
-1. Run `./oskv` from the checkout. Choose **Sign in with ChatGPT** or add an OpenAI API key. Select **Conversation model** if your account needs a different model. Click **Done**.
-2. Type a question and press **Enter**. The white bubble shows the reply as it arrives and keeps the latest four lines visible. Press **Esc** in the bar to cancel or dismiss it.
-3. For voice input, click the waveform. If prompted, download the [local speech model](docs/models.md#speech-on-linux), return to the bar and click again. Wait for **Listening** and speak. Pause to send each question. Use the red phone button or **Esc** to stop listening. **Ctrl + Space** also toggles listening where X11 shortcuts are available.
+1. Run `./oskv settings`. In **Providers and keys**, sign in with ChatGPT or add an OpenAI API key.
+2. Under **General → Linux permissions**, click **Allow**. Select the screen with the bar in the system dialog. On GNOME, turn on **Allow Remote Interaction**, leave **Remember This Selection** checked to reuse access and click **Share**. Both rows should show **Allowed**. The desktop can ask again if the grant expires or cannot be restored.
+3. Return to the bar. Type a request and press **Enter**, or click the waveform and speak after **Listening** appears. If prompted, download the [local speech model](docs/models.md#speech-on-linux). Subsequent launches use `./oskv`. **Review every gesture** and the on-screen approval work for both ways of asking.
 
-OpenAI receives your questions, final transcripts, custom instructions and recent voice context. Audio stays local. Ordinary questions have no desktop access. Linux supports one approved accessibility click per request. Keyboard input, coordinate-based gestures and spoken playback are unavailable.
-
-### Ask about a window
-
-Install Cua Driver (tested with 0.82.0) on your `PATH` or in `~/.local/bin`. The driver and an accessible application are required only for this feature.
-
-1. Click the monitor icon in the bar. The list of window titles stays on this computer.
-2. Choose a window. Its accessible text can include information outside the visible area. To include a window image as well, check **Also send a screenshot of this window** before selecting it.
-3. Type a question or start listening and ask it aloud. For example, “What does this error mean?” The cyan monitor marks a pending attachment. Click it to remove the window before asking.
-4. OSKV reads the window when you submit the question. OpenAI receives its accessible text and any requested image. Select it again for a new observation. The answer to a spoken question may remain in the current conversation history.
-
-On GNOME Wayland, some windows expose text through AT-SPI but cannot be captured by Cua. If a capture fails, ask again with the screenshot option off. OSKV never substitutes a full desktop capture.
-
-### Approve a click on Linux
-
-1. Click the monitor icon. Check **Let OSKV propose one click for my approval** and select a window. The amber pointer marks this request. A screenshot is optional.
-2. Type or say a specific request such as “Click Show meetings.” OSKV can propose a click on a single named control that the application exposes through accessibility.
-3. Check the control, window and any sensitive consequence. Click **Tab** in the prompt or press **Tab** with OSKV focused. Use **Esc** or the close button to refuse. Approval expires after 30 seconds.
-
-OSKV rechecks the window after approval. Ambiguous labels, incomplete text and unexpected changes stop the click. After a click, OSKV checks for a change locally. Check the result yourself if it is uncertain. There is no automatic retry. Select the window again for another request.
+**Privacy.** During a request, OpenAI receives screen images of the shared monitor, requests, recent context and custom instructions. Move sensitive information off that screen. Audio stays local. With early planning, partial transcripts can go to OpenAI. The portal session stays open between requests so GNOME may show a sharing indicator. Stop sharing from the system menu to revoke the session.
 
 ### Floating replies
 

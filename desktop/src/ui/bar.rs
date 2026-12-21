@@ -77,23 +77,15 @@ impl App {
                     strong(12.),
                     if self.muted { AMBER } else { CYAN },
                 );
-                let attached = self.selection.is_some();
-                if attached {
-                    self.window_button(ui, tool.translate(vec2(-34., 0.)));
-                }
-                let end = if attached { 201. } else { 236. };
                 if self.muted || warming {
-                    line(ui, pos2(141., y), pos2(end, y), LINE);
+                    line(ui, pos2(141., y), pos2(236., y), LINE);
                 } else {
                     for i in 0..21 {
                         let wave = (0.5 + 0.5 * (i as f32 * 0.62 - t * 6.).sin()) * (0.15 + level);
                         let amp = (i as f32 * std::f32::consts::PI / 20.).sin();
                         let h = 3. + 22. * wave * amp;
                         ui.painter().rect_filled(
-                            Rect::from_center_size(
-                                pos2(131. + i as f32 * (end - 131.) / 20., y),
-                                vec2(2.6, h),
-                            ),
+                            Rect::from_center_size(pos2(131. + i as f32 * 5.4, y), vec2(2.6, h)),
                             2.,
                             if i < 10 { LIGHT } else { CYAN },
                         );
@@ -168,20 +160,9 @@ impl App {
                 172.
             }
         };
-        let input_end = if !platform::DESKTOP_CONTROL && state == Readiness::Ready && !self.demo() {
-            let area = tool.translate(vec2(-34., 0.));
-            self.window_button(ui, area);
-            area.left()
-        } else {
-            tool.left()
-        };
-        let input = rect(left, y - 16., input_end - left - 6., 32.);
+        let input = rect(left, y - 16., tool.left() - left - 6., 32.);
         let placeholder = if self.demo() || state != Readiness::Ready {
             tr("Type…")
-        } else if self.selection.as_ref().is_some_and(|s| s.allow_click) {
-            tr("Ask for a click…")
-        } else if self.selection.is_some() {
-            tr("This window…")
         } else if !platform::DESKTOP_CONTROL {
             tr("Ask a question…")
         } else {
@@ -190,7 +171,7 @@ impl App {
         let response = ui.put(
             input,
             TextEdit::singleline(&mut self.text)
-                .id(Id::new("command"))
+                .id_salt("command")
                 .font(body(15.))
                 .margin(0)
                 .vertical_align(Align::Center)

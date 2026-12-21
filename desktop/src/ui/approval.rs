@@ -92,8 +92,11 @@ impl Prompt {
     // down needs a release and a new stroke before it can grant consent.
     fn arm(&mut self, ctx: &Context, current: Option<&Binding>) {
         if self.request.pid.is_some() {
-            self.approve = Binding::temporary(Code::Tab, current);
-            self.cancel = Binding::temporary(Code::Escape, self.approve.as_ref().or(current));
+            // XWayland grabs cannot intercept Tab in native Wayland apps.
+            if !platform::local_approval() {
+                self.approve = Binding::temporary(Code::Tab, current);
+                self.cancel = Binding::temporary(Code::Escape, self.approve.as_ref().or(current));
+            }
             if self.approve.is_none() || self.cancel.is_none() {
                 timing!("OSKV approval · local shortcut fallback");
                 ctx.send_viewport_cmd(ViewportCommand::Focus);

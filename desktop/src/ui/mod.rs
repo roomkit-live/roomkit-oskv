@@ -6,7 +6,6 @@ mod permissions;
 mod personalize;
 mod settings;
 mod theme;
-mod windows;
 use super::{
     caption::Caption,
     config::{Preferences, Profile, Provider, Result, Secret},
@@ -31,7 +30,6 @@ use theme::*;
 #[derive(Debug, PartialEq, Clone, Copy, Eq, Hash)]
 pub enum Page {
     Bar,
-    Windows,
     Permissions,
     Settings,
     Keys,
@@ -73,22 +71,18 @@ const PAD: f32 = 12.;
 impl Page {
     fn level(self) -> WindowLevel {
         match self {
-            Self::Bar | Self::Windows | Self::Confirm => WindowLevel::AlwaysOnTop,
+            Self::Bar | Self::Confirm => WindowLevel::AlwaysOnTop,
             _ => WindowLevel::Normal,
         }
     }
 
     fn is_settings(self) -> bool {
-        !matches!(
-            self,
-            Self::Bar | Self::Windows | Self::Permissions | Self::Confirm
-        )
+        !matches!(self, Self::Bar | Self::Permissions | Self::Confirm)
     }
 }
 pub fn size(page: Page) -> Vec2 {
     match page {
         Page::Bar => vec2(337., 70.),
-        Page::Windows => vec2(486., 366.),
         Page::Permissions => vec2(568., 258.),
         Page::Confirm => vec2(224., 60.),
         _ => vec2(972., 666.),
@@ -131,8 +125,6 @@ pub struct App {
     profile: Option<Profile>,
     page: Page,
     settings: settings::State,
-    picker: Option<windows::Picker>,
-    selection: Option<crate::observation::Selection>,
     speech_setup: settings::VoiceSetup,
     previous_size: Vec2,
     previous_target: Option<Pos2>,
@@ -186,6 +178,11 @@ impl App {
         let mut app = Self::initialize(profile, page, front, None);
         app.cursor = overlay::Cursor::new(cc);
         if !app.demo() {
+            #[cfg(target_os = "linux")]
+            {
+                platform::register(cc);
+                platform::resume();
+            }
             app.hotkey = Binding::register(app.preferences.shortcut, None);
         }
         app
@@ -204,8 +201,6 @@ impl App {
             profile,
             page,
             settings: settings::State::default(),
-            picker: None,
-            selection: None,
             speech_setup: Default::default(),
             previous_size: Vec2::ZERO,
             previous_target: None,
@@ -298,8 +293,6 @@ impl App {
         }
     }
     fn navigate(&mut self, page: Page) {
-        self.picker = None;
-        self.selection = None;
         if page != Page::Bar {
             self.caption.clear();
         }
@@ -521,10 +514,9 @@ impl App {
         } else if !self.controls_desktop() {
             let preferences = self.preferences.clone();
             let trace = command.trace();
-            let mut job = Job::conversation(
-                move || crate::planner::Planner::configured(command, preferences),
-                self.selection.take(),
-            );
+            let mut job = Job::conversation(move || {
+                crate::planner::Planner::configured(command, preferences)
+            });
             job.trace = trace;
             job
         } else {
@@ -951,7 +943,7 @@ impl App {
         let result = if !self.controls_desktop() || self.page != Page::Bar || intervening(ctx) {
             Err("Gesture interrupted by desktop activity.")
         } else if let crate::action::Action::Press { key } = &request.action
-            && key.parse::<HotKey>().ok() == Some(self.preferences.shortcut)
+            && platform::shortcut_matches(key, self.preferences.shortcut)
         {
             Err("This shortcut is reserved for the OSKV microphone.")
         } else if platform::front() != Some(request.pid) {
@@ -1155,7 +1147,6 @@ impl eframe::App for App {
                 Page::Feedback => self.navigate(Page::About),
                 Page::Bar if self.job.is_none() && !self.in_call() => {
                     self.caption.clear();
-                    self.selection = None;
                     self.text.clear()
                 }
                 _ => self.cancel(),
@@ -1195,7 +1186,6 @@ impl eframe::App for App {
             }
             match self.page {
                 Page::Bar => self.bar(&mut inner, time),
-                Page::Windows => self.choose_window(&mut inner, bounds),
                 Page::Permissions => self.permissions(&mut inner),
                 Page::Confirm => self.confirm(&mut inner, bounds),
                 _ => self.settings_panel(&mut inner, bounds),

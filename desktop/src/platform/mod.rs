@@ -1,5 +1,9 @@
-/// Only the native macOS backend supports the complete capture and input loop.
-pub const DESKTOP_CONTROL: bool = cfg!(target_os = "macos");
+pub const DESKTOP_CONTROL: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -22,9 +26,7 @@ pub fn configure_window_backend(builder: &mut eframe::EventLoopBuilder<eframe::U
     }
 }
 
-// The shell and vault are portable. Do not dispatch on an unverified
-// backend until capture, focus restoration and DPI mapping are tested.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod preview {
     pub struct PointerHold;
     impl PointerHold {
@@ -59,7 +61,7 @@ mod preview {
         None
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use preview::*;
 
 #[cfg(target_os = "macos")]
@@ -101,7 +103,7 @@ pub use hit_test::{
 pub fn menu_bar_item(_: (u32, u32)) -> Option<u64> {
     None
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn focused_pid() -> Option<i32> {
     None
 }
@@ -128,12 +130,32 @@ pub fn has_modal_dialog(_: i32) -> bool {
 pub fn close_owner(_: (u32, u32)) -> Option<i32> {
     None
 }
+pub fn local_approval() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"))
+}
+
 mod shortcut;
-pub use shortcut::Binding;
+pub use shortcut::{Binding, shortcut_matches};
 
 #[cfg(target_os = "macos")]
 pub use hit_test::panel_hit;
 #[cfg(not(target_os = "macos"))]
 pub fn panel_hit(_: (u32, u32)) -> Option<(i32, Option<u64>)> {
     None
+}
+
+/// Construct the reader on the frame thread. PipeWire callbacks and their
+/// event loop must stay on that thread for the duration of the request.
+pub fn capture_source() -> impl FnMut(i32) -> crate::config::Result<crate::action::Screen> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut reader = linux::Capture::default();
+        move |pid| reader.capture(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        capture
+    }
 }

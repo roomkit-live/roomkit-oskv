@@ -1,0 +1,96 @@
+//! A portal session belongs to the app. Its frame reader belongs to one
+//! active request. Revocation invalidates pending input as well as capture.
+mod focus;
+mod input;
+mod inspect;
+mod portal;
+mod video;
+
+use crate::config::Result;
+pub use focus::{focused_pid, front, register, restore};
+use futures_util::StreamExt;
+pub use input::{PointerHold, Travel, send};
+pub(crate) use inspect::{button_labels, focused_labels};
+use portal::Portal;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+pub use video::Capture;
+
+enum Access {
+    Missing,
+    Pending,
+    Granted(Arc<Portal>),
+    Failed(&'static str),
+}
+static ACCESS: Mutex<Access> = Mutex::new(Access::Missing);
+
+fn current() -> Result<Arc<Portal>> {
+    match &*ACCESS.lock().unwrap() {
+        Access::Granted(desktop) => Ok(desktop.clone()),
+        _ => Err("No recent image. Check screen access."),
+    }
+}
+
+pub fn access() -> (bool, bool) {
+    let granted = current().is_ok();
+    (granted, granted)
+}
+
+pub fn access_hint() -> &'static str {
+    match *ACCESS.lock().unwrap() {
+        Access::Pending => "Confirm sharing in the system dialog.",
+        Access::Failed(error) => error,
+        _ => "Choose a screen, turn on remote interaction and click Share.",
+    }
+}
+
+pub fn resume() {
+    if !focus::available() {
+        *ACCESS.lock().unwrap() =
+            Access::Failed("Desktop control requires a local X11 or XWayland bar.");
+        return;
+    }
+    if portal::saved_token().is_some() {
+        request(true);
+    }
+}
+
+pub fn request(_: bool) {
+    if !focus::available() {
+        return;
+    }
+    let mut state = ACCESS.lock().unwrap();
+    if matches!(*state, Access::Granted(_) | Access::Pending) {
+        return;
+    }
+    *state = Access::Pending;
+    crate::runtime().spawn(async {
+        let pending = Portal::connect(portal::saved_token());
+        let result = tokio::time::timeout(Duration::from_secs(120), pending)
+            .await
+            .unwrap_or(Err("Desktop sharing timed out."));
+        let (desktop, mut closed) = match result {
+            Ok(session) => session,
+            Err(reason) => {
+                *ACCESS.lock().unwrap() = Access::Failed(reason);
+                return;
+            }
+        };
+        *ACCESS.lock().unwrap() = Access::Granted(Arc::new(desktop));
+        tokio::select! {
+            _=closed.next()=>{},
+            _=inspect::observe()=> {closed.next().await;}
+        }
+        inspect::reset();
+        *ACCESS.lock().unwrap() = Access::Missing;
+    });
+}
+
+pub fn restore_desktop() -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests;

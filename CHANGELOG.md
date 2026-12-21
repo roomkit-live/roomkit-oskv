@@ -2,12 +2,11 @@
 
 ## Unreleased
 
-- Linux can propose one click on a named control in a selected window. Each click requires local approval and a fresh accessibility check.
-- On Linux, select a window for one typed or spoken question. OSKV shares its accessible text with OpenAI and includes a window screenshot on request.
+- Linux desktop control uses the same typed and spoken requests and gesture approvals as macOS. Grant access in General settings through the system portal.
 - The optional OSKV Pointer extension for GNOME Shell 50 keeps the halo aligned over native Wayland windows.
 - Route macOS mouse and keyboard input through the embedded Rust Cua Driver 0.82.0 adapter in RoomKit Tools. Voice and typed commands share the same gesture definitions, bounds and delivery path.
 - Fixed hovering over context menus such as **Options** in the Dock when the window behind the menu is scrolling.
-- Linux now supports typed and spoken questions with streamed replies. RoomKit transcribes speech locally using Cohere Transcribe 2.0 Nano. Full desktop control remains exclusive to macOS.
+- Linux now supports typed and spoken questions with streamed replies. RoomKit transcribes speech locally using Cohere Transcribe 2.0 Nano.
 - With X11 or XWayland, the Linux bar opens at the top center of the screen and stays above other windows.
 - Linux and macOS share the white reply bubble, pointer badge and automatic scrolling. Floating replies that would cover the input appear in the middle of the screen. On native Wayland or without X11 compositing, replies appear below the bar.
 - On macOS and Linux, the halo follows the mouse independently of the reply. If XWayland stops reporting the mouse position, the halo disappears until tracking resumes.

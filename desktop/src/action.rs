@@ -15,6 +15,7 @@ pub enum Delivery {
 }
 
 pub(crate) const INVALID: &str = "This gesture is unsupported. No input sent.";
+#[cfg(not(target_os = "linux"))]
 const INPUT: &str = "Input interrupted. Check desktop access.";
 #[cfg(target_os = "macos")]
 const KEYBOARD_INTERRUPTED: &str =
@@ -26,7 +27,7 @@ pub const STALE: &str = "Target changed. Remaining gestures cancelled.";
 #[cfg(target_os = "macos")]
 pub use roomkit_tools_computer_use::DesktopWindow as Window;
 
-// Synthetic geometry for the portable preview. The native type belongs to
+// Geometry for portable checks and tests. The native type belongs to
 // RoomKit's macOS capture API and is unavailable on other platforms.
 #[cfg(not(target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -463,7 +464,10 @@ impl ActionExt for Action {
         })?;
         Ok(match hold {
             Some(hold) => Delivery::Holding(hold),
-            None if quit => Delivery::Complete(InputReceipt::QuitRequested),
+            // Only the Mac backend can verify that a process exited.
+            None if quit && cfg!(target_os = "macos") => {
+                Delivery::Complete(InputReceipt::QuitRequested)
+            }
             None => Delivery::Complete(InputReceipt::Sent),
         })
     }
@@ -541,7 +545,12 @@ impl ActionExt for Action {
                 })
             })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            check()?;
+            crate::platform::send(self, check)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         check().and(Err(INPUT))
     }
 }

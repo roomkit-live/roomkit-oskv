@@ -1,12 +1,25 @@
 use super::*;
 
+pub(super) fn permission_name(screen: bool) -> &'static str {
+    match (cfg!(target_os = "linux"), screen) {
+        (true, true) => tr("Screen sharing"),
+        (true, false) => tr("Keyboard and pointer"),
+        (false, true) => tr("Screen Recording"),
+        (false, false) => tr("Accessibility"),
+    }
+}
+
 impl App {
     pub(super) fn permissions(&mut self, ui: &mut Ui) {
         mark(ui, pos2(48., 46.), 24.);
         label(
             ui,
             pos2(73., 46.),
-            tr("Access to your Mac"),
+            if cfg!(target_os = "linux") {
+                tr("Desktop access")
+            } else {
+                tr("Access to your Mac")
+            },
             title(20.),
             INK,
         );
@@ -31,6 +44,9 @@ impl App {
         }
         card(ui, rect(37., 76., 494., 116.), 14, RAIL, LINE);
         self.permission_rows(ui, 106.);
+        #[cfg(target_os = "linux")]
+        let hint = tr(platform::access_hint());
+        #[cfg(not(target_os = "linux"))]
         let hint = if self.text.is_empty() {
             tr("Enable access in macOS, then retry the command.")
         } else {
@@ -46,14 +62,14 @@ impl App {
                 self.access.0,
                 first,
                 Icon::Screen,
-                tr("Screen Recording"),
+                permission_name(true),
             ),
             (
                 false,
                 self.access.1,
                 first + 56.,
                 Icon::Pointer,
-                tr("Accessibility"),
+                permission_name(false),
             ),
         ] {
             if !granted {

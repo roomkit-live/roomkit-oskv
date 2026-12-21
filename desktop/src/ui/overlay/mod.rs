@@ -59,6 +59,16 @@ impl App {
 
     pub(super) fn update_overlay(&mut self, ctx: &Context, reduced: bool) -> Option<paint::Inline> {
         let phase = self.phase();
+        // A portal image includes the overlay. Painting a halo over the
+        // proposed click before validation would change its target pixels.
+        #[cfg(target_os = "linux")]
+        if phase == Phase::Approaching
+            && self.pending.is_none()
+            && let Some(cursor) = &mut self.cursor
+        {
+            cursor.host.hide();
+            return None;
+        }
         let bar = self.input_bounds(ctx);
         if let Some(cursor) = &mut self.cursor
             && !cursor.tick(ctx, phase, &self.caption, reduced, bar)

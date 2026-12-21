@@ -11,10 +11,11 @@ The desktop application owns the user experience, the current task and consent. 
 | Browser sign-in, token rotation, plan catalog and revocation | RoomKit Auth `ChatGpt` via `desktop/src/chatgpt.rs` |
 | HTTP, bearer credentials, streaming events and function schemas on the wire | RoomKit Providers `OpenAi` via `DynAiProvider` |
 | Instructions, streaming checks, consent fields and evidence | OSKV `planner.rs` and `prompt.txt` |
-| Main display pixels, window geometry and read-only control inspection | RoomKit Tools `desktop` with the `macos-desktop` feature |
+| macOS main display pixels, window geometry and read-only control inspection | RoomKit Tools `desktop` with the `macos-desktop` feature |
 | Gesture definitions, argument decoding, display bounds and shortcut validation | RoomKit Tools `roomkit_tools_cua::gestures` |
-| Foreground checks, pointer travel and hold cancellation | RoomKit Tools `ForegroundInput::check_ready`, `PointerTravel` and `PointerHold` |
-| Mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
+| macOS foreground checks, pointer travel and hold cancellation | RoomKit Tools `ForegroundInput::check_ready`, `PointerTravel` and `PointerHold` |
+| Linux permissions, monitor stream, focus and input | OSKV `platform/linux/` with the XDG desktop portal, PipeWire, XWayland and AT-SPI |
+| macOS mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session.rs`, `session/progress.rs` and `confirmation.rs` |
 | [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
@@ -27,17 +28,15 @@ The shared scene uses logical points and clips text to the newest four lines. If
 
 The `Host` adapter reports the mouse position and manages separate nonactivating windows for the pointer and reply. Each `Canvas` draws the shared scene with native glyph metrics. AppKit uses the rounded system font. The X11 host verifies that each transparent egui viewport has an empty input region before mapping it. On rootless XWayland the last coordinates can be stale when the pointer leaves all X11 windows. An optional GNOME Shell extension samples the pointer on request and converts its logical position to X11 pixels with Mutter’s X11 scaling factor. The X11 host reads at most one sample at a time, expires samples after 90 ms and converts them to egui points. Without a valid source the host reports no position. The shared cursor pauses the halo and centers new replies until the next valid position. On native Wayland, without a compositor or if the host fails, egui draws the same bubble under the bar. Neither adapter can dispatch a gesture.
 
-## Linux conversation
+## Linux desktop access
 
-The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. There is no continuous frame reader or foreground input loop. Ordinary spoken questions can use the end-listening tool. The explicit `demo` command still uses simulated approvals on both platforms.
+Text and voice use the same planner, RoomKit Cua gesture catalogue, approval policy and writer as macOS. The portal replaces the platform-specific capture and input functions. GNOME Shell 50 does not support Cua Driver 0.82.0's WinRects extension. OSKV uses neither a shell extension for control nor a private compositor API.
 
-The optional window picker uses RoomKit Tools to list local Cua windows on demand. The UI transfers its selection to one conversation job. The worker rechecks the handle, application and title, then asks for text and optionally a window image. The same cancellation token covers both operations. A missing or invalid attachment stops the request. The planner labels the bounded text and image as untrusted data, sends the actual question last and defaults to read-only access. Raw observations never enter the voice history.
+The first **Allow** in Settings requests one RemoteDesktop session with keyboard, pointer and a ScreenCast monitor. Only a complete grant enables control. When available, a single-use restore token allows the portal to restore the grant at launch. The application keeps this session open. Each active `LiveScreen` opens its own restricted PipeWire connection and drops the reader at the end of the request. The offline demo opens neither.
 
-A separate opt-in for that same turn exposes only `propose_window_click`. The model supplies an accessibility row, exact label and immediate consequence. OSKV binds the window and Cua backend locally. It checks the named action against the original tree and uses the same consequence checks, approval prompt and single-use reply channel as the Mac. Neither a speculative transcript nor a follow-up inherits this capability.
+PipeWire pixels are sampled in the monitor's logical coordinate space. The writer sends gestures through the same portal session. OSKV returns focus using the window manager's stack and checks X focus and available AT-SPI window events. Native Wayland applications can share an X focus ID. When accessibility is unavailable, the writer relies on the composited display and local pixel checks. There is no macOS-style window geometry or sheet tracking. The primary shortcut modifier maps to Control on Linux.
 
-After approval OSKV checks the window identity and complete accessibility text again. RoomKit Tools resolves the row and name to a fresh element token and sends a single background `ClickElement`. It reads the resulting tree with the same driver session. That observation stays local. A change alone cannot prove the intended outcome. No automatic retry or fallback to pointer coordinates is allowed.
-
-## From speech to a desktop decision on macOS
+## From speech to a desktop decision
 
 1. The UI warms the local recognizer before opening the microphone. Each utterance has a separate stream. OSKV uses Earshot to time the start, pauses and endpoint. A new hypothesis replaces the previous one.
 2. Dictation can prepare a proposal against the latest image. With full review turned off, ordinary pointer actions may run early through the same UI writer. Preparation during another task cannot send input. A new stop or redirection takes priority over a queued proposal.

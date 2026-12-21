@@ -39,26 +39,35 @@ pub struct Reader(Arc<Slot>);
 
 impl LiveScreen {
     pub fn start(trace: crate::telemetry::Trace) -> Self {
-        let mut previous = "active";
-        Self::produce(move || {
-            let _capture = trace.stage("capture");
-            let (state, result) = match platform::front() {
-                None => ("no_foreground", Ok(None)),
-                Some(pid) => match platform::capture(pid) {
-                    Err(error) => ("capture_failed", Err(error)),
-                    Ok(_) if platform::front() != Some(pid) => ("foreground_changed", Ok(None)),
-                    Ok(screen) => ("active", Ok(Some((pid, screen)))),
-                },
-            };
-            if state != previous {
-                timing!("OSKV video · state={state}");
-                previous = state;
+        Self::spawn(move || {
+            let mut capture = platform::capture_source();
+            let mut previous = "active";
+            move || {
+                let _capture = trace.stage("capture");
+                let (state, result) = match platform::front() {
+                    None => ("no_foreground", Ok(None)),
+                    Some(pid) => match capture(pid) {
+                        Err(error) => ("capture_failed", Err(error)),
+                        Ok(_) if platform::front() != Some(pid) => ("foreground_changed", Ok(None)),
+                        Ok(screen) => ("active", Ok(Some((pid, screen)))),
+                    },
+                };
+                if state != previous {
+                    timing!("OSKV video · state={state}");
+                    previous = state;
+                }
+                result
             }
-            result
         })
     }
+    #[cfg(test)]
     pub(crate) fn produce(
-        mut capture: impl FnMut() -> Result<Option<(i32, Screen)>> + Send + 'static,
+        capture: impl FnMut() -> Result<Option<(i32, Screen)>> + Send + 'static,
+    ) -> Self {
+        Self::spawn(move || capture)
+    }
+    fn spawn<F: FnMut() -> Result<Option<(i32, Screen)>>>(
+        init: impl FnOnce() -> F + Send + 'static,
     ) -> Self {
         let slot = Arc::new(Slot {
             latest: Mutex::new(None),
@@ -67,6 +76,7 @@ impl LiveScreen {
         });
         let reader = Reader(slot.clone());
         thread::spawn(move || {
+            let mut capture = init();
             let mut number = 0;
             let mut last_report = Instant::now();
             while !slot.stopped.load(Ordering::Acquire) {
