@@ -1,7 +1,8 @@
 //! Composition of the RoomKit providers used by the desktop.
 use crate::{
     chatgpt,
-    config::{Provider, Result},
+    config::{Compatible, Preferences, Provider, Result, Secret, validate_compatible_model},
+    usage::Access,
 };
 use roomkit::voice::{
     AudioCaptureSource, CaptureOptions, StreamingSttAdapter, StreamingSttAdapterOptions,
@@ -16,7 +17,10 @@ use roomkit_providers_openai::{OpenAi, OpenAiApi, OpenAiConfig, TokenSource, set
 #[cfg(target_os = "linux")]
 use roomkit_providers_transcribe_cpp::{TranscribeCppSttOptions, TranscribeCppSttProvider};
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 pub const DEFAULT_MODEL: &str = "gpt-6.1-terra";
 
@@ -33,15 +37,104 @@ pub fn model_name(saved: &str) -> Result<String> {
     Ok(id)
 }
 
-pub fn planner(saved: &str) -> Result<(Arc<dyn DynAiProvider>, crate::usage::Access)> {
-    let model = model_name(saved)?;
-    let account = chatgpt::account()?;
-    let access = if account.is_some() {
-        crate::usage::Access::ChatGpt
-    } else {
-        crate::usage::Access::Api
+type Client = (Arc<dyn DynAiProvider>, Access);
+
+// One immutable connection per voice call or typed command. Resolve it on
+// the first worker, never on the UI thread. Concurrent previews and the final
+// request share even a denied Keychain lookup until the user starts a new call.
+#[derive(Default)]
+pub struct Session {
+    preferences: Preferences,
+    client: OnceLock<Result<Client>>,
+}
+
+impl Session {
+    pub fn new(preferences: &Preferences) -> Arc<Self> {
+        Arc::new(Self {
+            preferences: preferences.clone(),
+            client: OnceLock::new(),
+        })
+    }
+
+    pub fn preferences(&self) -> &Preferences {
+        &self.preferences
+    }
+
+    pub fn planner(&self) -> Result<Client> {
+        self.connect_with(connect)
+    }
+
+    fn connect_with(&self, open: impl FnOnce(&Preferences) -> Result<Client>) -> Result<Client> {
+        self.client.get_or_init(|| open(&self.preferences)).clone()
+    }
+}
+
+fn connect(prefs: &Preferences) -> Result<Client> {
+    let (client, access) = match prefs.selected()? {
+        Some(profile) => (
+            client(compatible_config(profile, &profile.load()?)?)?,
+            Access::Api,
+        ),
+        None => {
+            let model = model_name(&prefs.model)?;
+            let account = chatgpt::account()?;
+            let access = if account.is_some() {
+                Access::ChatGpt
+            } else {
+                Access::Api
+            };
+            (openai(&model, account.as_ref())?, access)
+        }
     };
-    Ok((Arc::new(openai(&model, account.as_ref())?), access))
+    Ok((Arc::new(client), access))
+}
+
+fn compatible_config(profile: &Compatible, token: &str) -> Result<OpenAiConfig> {
+    let config = OpenAiConfig {
+        base_url: Some(profile.endpoint()?),
+        ..OpenAiConfig::new(token, &profile.model)
+    };
+    Ok(desktop_config(config, OpenAiApi::ChatCompletions))
+}
+
+fn client(config: OpenAiConfig) -> Result<OpenAi> {
+    let _enter = crate::runtime().enter();
+    OpenAi::new(config).map_err(error)
+}
+
+// The editor can query a public catalogue before saving a token. Resolve a
+// saved credential on the worker only for its original connection.
+pub fn list_compatible(profile: &Compatible, token: Option<Secret>) -> Result<Vec<Model>> {
+    let token = match token {
+        Some(value) => value,
+        None => profile.load()?,
+    };
+    let client = client(compatible_config(profile, &token)?)?;
+    crate::runtime().block_on(async {
+        let models = tokio::time::timeout(Duration::from_secs(15), client.list_models())
+            .await
+            .map_err(|_| "Model list timed out. Enter the ID manually.")?
+            .map_err(error)?;
+        Ok(compatible_models(models, crate::platform::DESKTOP_CONTROL))
+    })
+}
+
+fn compatible_models(models: Vec<ModelInfo>, require_vision: bool) -> Vec<Model> {
+    let mut models: Vec<_> = models
+        .into_iter()
+        .filter(|m| !m.deprecated && (!require_vision || m.supports_vision != Some(false)))
+        .filter(|m| validate_compatible_model(&m.id).is_ok())
+        .map(|m| Model {
+            name: m
+                .display_name
+                .filter(|n| !n.chars().any(char::is_control) && n.len() <= 256)
+                .unwrap_or_else(|| m.id.clone()),
+            id: m.id,
+        })
+        .collect();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    models
 }
 
 // Only an explicit click requests account metadata. A listing does not prove
@@ -88,9 +181,7 @@ fn openai(model: &str, account: Option<&roomkit_auth::Account>) -> Result<OpenAi
     let source = account
         .map(|a| chatgpt::token_source(chatgpt::active(a)?))
         .transpose()?;
-    let config = configuration(model, source, || Provider::OpenAI.load())?;
-    let _enter = crate::runtime().enter();
-    OpenAi::new(config).map_err(error)
+    client(configuration(model, source, || Provider::OpenAI.load())?)
 }
 
 fn configuration(
@@ -98,7 +189,7 @@ fn configuration(
     source: Option<Arc<dyn TokenSource>>,
     key: impl FnOnce() -> Result<crate::config::Secret>,
 ) -> Result<OpenAiConfig> {
-    let mut config = match source {
+    let config = match source {
         Some(source) => OpenAiConfig {
             base_url: Some(roomkit_auth::CHATGPT_API_ROOT.into()),
             token_source: Some(source),
@@ -107,7 +198,11 @@ fn configuration(
         },
         None => OpenAiConfig::new(key()?.as_str(), model),
     };
-    config.api = OpenAiApi::Responses;
+    Ok(desktop_config(config, OpenAiApi::Responses))
+}
+
+fn desktop_config(mut config: OpenAiConfig, api: OpenAiApi) -> OpenAiConfig {
+    config.api = api;
     config.vision = true;
     config.timeout = Duration::from_secs(35);
     config.max_retries = 0;
@@ -116,7 +211,7 @@ fn configuration(
             .into_iter()
             .collect(),
     );
-    Ok(config)
+    config
 }
 
 pub fn constrain(context: &mut AiContext) {
@@ -124,7 +219,7 @@ pub fn constrain(context: &mut AiContext) {
 }
 pub fn error(error: ProviderError) -> &'static str {
     match error.status_code {
-        Some(401) => "OpenAI authentication failed. Check Settings.",
+        Some(401) => "Provider authentication failed. Check Settings.",
         Some(403 | 404) => "This account cannot access the selected model.",
         Some(400) => "Request rejected. Check model compatibility in Settings.",
         Some(429) => "Request limit reached. Check your quota.",

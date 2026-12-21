@@ -17,19 +17,20 @@ impl App {
             ui,
             tr("Providers and keys"),
             if platform::DESKTOP_CONTROL {
-                tr("OpenAI receives text and screen images. Audio stays local.")
+                tr("The selected provider receives text and screen images. Audio stays local.")
             } else {
-                tr("Audio stays on this computer. OpenAI receives text only.")
+                tr("Audio stays on this computer. The selected provider receives text only.")
             },
         );
-        section(
-            ui,
-            if platform::DESKTOP_CONTROL {
-                tr("Desktop control")
-            } else {
-                tr("Conversation")
-            },
-        );
+        self.connection_rows(ui);
+        if self.page != Page::Keys {
+            return;
+        }
+        if self.preferences.connections.active.is_some() {
+            self.voice_card(ui);
+            return;
+        }
+        section(ui, "OpenAI");
         let override_active = !self.demo() && providers::model_override().is_some();
         let model = if override_active {
             providers::model_name(&self.preferences.model)
@@ -138,17 +139,10 @@ impl App {
         if self.demo() {
             return;
         }
-        if let Some(rx) = self.settings.listing.as_ref() {
-            match rx.try_recv() {
-                Err(TryRecvError::Empty) => {
-                    value(ui, actions, tr("Loading models…"), ACCENT);
-                    return;
-                }
-                Ok(Ok(ids)) if !ids.is_empty() => self.settings.models = ids,
-                Ok(Err(error)) => self.notice = Some(error),
-                _ => self.notice = Some("No models listed. Enter an ID manually."),
-            }
-            self.settings.listing = None;
+        self.poll_catalogue();
+        if self.settings.listing.is_some() {
+            value(ui, actions, tr("Loading models…"), ACCENT);
+            return;
         }
         if button(
             ui,

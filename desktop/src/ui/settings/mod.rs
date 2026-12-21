@@ -1,5 +1,6 @@
 //! OSKV settings. Only the centre column scrolls.
 mod account;
+mod compatible;
 mod controls;
 mod models;
 mod pages;
@@ -16,6 +17,8 @@ use controls::*;
 pub(super) struct State {
     pub query: String,
     pub license_open: bool,
+    connection: crate::config::Compatible,
+    filter: String,
     period: crate::usage::Period,
     erase_history: bool,
     models: Vec<roomkit_auth::Model>,
@@ -57,7 +60,7 @@ const SECTIONS: [Section; 7] = [
         title: "Providers and keys",
         group: WORKSPACE,
         glyph: Icon::Key,
-        keywords: "api openai chatgpt sign in keychain model",
+        keywords: "api openai compatible openrouter chatgpt sign in keychain model token url",
     },
     Section {
         page: Page::Voice,
@@ -92,7 +95,8 @@ const SECTIONS: [Section; 7] = [
 impl Section {
     fn current(&self, page: Page) -> bool {
         page == self.page
-            || (self.page == Page::Keys && matches!(page, Page::Edit(_) | Page::Model))
+            || (self.page == Page::Keys
+                && matches!(page, Page::Edit(_) | Page::Model | Page::Compatible))
     }
     fn matches(&self, query: &str) -> bool {
         if query.is_empty() {
@@ -108,6 +112,24 @@ impl Section {
             tr(self.keywords)
         ));
         query.split_whitespace().all(|word| text.contains(word))
+    }
+}
+
+fn drag_header(ctx: &Context, header: Rect, desktop: Option<(Pos2, Rect)>) {
+    let Some((mouse, area)) = desktop else {
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        return;
+    };
+    if let Some(grab) = ctx.input(|i| i.pointer.press_origin()) {
+        let zoom = ctx.zoom_factor();
+        let mut pos = mouse / zoom - grab.to_vec2();
+        // Keep the header reachable above the Dock and below the menu bar.
+        let top = area.top() / zoom - header.top();
+        let bottom = area.bottom() / zoom - header.bottom();
+        pos.y = pos.y.clamp(top, bottom.max(top));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
     }
 }
 
@@ -150,22 +172,33 @@ impl App {
         if self.page == Page::Personalize {
             self.capture_shortcut(ui);
         }
-        // Start the native move on mouse-down while AppKit still has the
-        // original event. The whole header is draggable, including the logo.
         let header = bounds.with_max_y(bounds.top() + HEADER);
         let handle = ui
             .interact(header, Id::new("settings_move"), Sense::drag())
             .on_hover_cursor(CursorIcon::Grab);
-        if handle.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        let color = if handle.hovered() { TEXT } else { OUTLINE };
+        if handle.dragged_by(PointerButton::Primary) {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            // AppKit may no longer have the original mouse-down event when
+            // egui renders. Track the grab point directly on macOS.
+            let desktop = if cfg!(target_os = "macos") {
+                self.cursor
+                    .as_ref()
+                    .and_then(overlay::Cursor::mouse_and_work_area)
+            } else {
+                None
+            };
+            drag_header(ui.ctx(), header, desktop);
+        } else if handle
+            .hover_pos()
+            .is_some_and(|p| p.x >= header.right() - HEADER)
+        {
+            handle.on_hover_text(tr("Drag to move the window"));
         }
-        for dx in [0., 5., 10.] {
+        for dx in [-5., 0., 5.] {
             for dy in [-2.5, 2.5] {
-                ui.painter().circle_filled(
-                    header.right_center() + vec2(dx - 35., dy),
-                    1.3,
-                    if handle.hovered() { TEXT } else { OUTLINE },
-                );
+                ui.painter()
+                    .circle_filled(header.right_center() + vec2(dx - 30., dy), 1.3, color);
             }
         }
         self.sidebar(ui, rail);
@@ -214,6 +247,7 @@ impl App {
                             Page::Settings => self.general(ui),
                             Page::Keys => self.providers(ui),
                             Page::Model => self.model_editor(ui),
+                            Page::Compatible => self.compatible_editor(ui),
                             Page::Voice => self.voice_settings(ui),
                             Page::Usage => self.usage_page(ui),
                             Page::Personalize => self.personalization(ui),
@@ -367,15 +401,23 @@ impl App {
             Page::Settings => tr("Changes take effect immediately."),
             Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
             Page::Voice => tr("You can type while voice setup runs."),
-            Page::Keys | Page::Edit(_) => tr("Credentials are stored in the system keychain."),
+            Page::Keys | Page::Edit(_) | Page::Compatible => {
+                tr("Credentials are stored in the system keychain.")
+            }
             Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
             Page::Feedback => tr("Nothing is sent automatically."),
             _ => "OSKV  ·  © 2026 Sylvain Boily",
         };
-        let editing = matches!(self.page, Page::Edit(_) | Page::Model)
+        let editing = matches!(self.page, Page::Edit(_) | Page::Model | Page::Compatible)
             || (self.page == Page::Personalize
                 && (self.draft != self.preferences || self.recording_shortcut));
-        let width = if editing { 202. } else { 81. };
+        let width = if self.page == Page::Compatible {
+            266.
+        } else if editing {
+            202.
+        } else {
+            81.
+        };
         let hint_area = Rect::from_min_max(
             pos2(r.left() + GUTTER, y - 21.),
             pos2(right - width - 12., y + 21.),
@@ -401,11 +443,11 @@ impl App {
         if editing {
             if button(
                 ui,
-                rect(right - 202., y - 17., 84., 34.),
+                rect(right - width, y - 17., 84., 34.),
                 tr("Cancel"),
                 Kind::Normal,
             ) {
-                if matches!(self.page, Page::Edit(_) | Page::Model) {
+                if matches!(self.page, Page::Edit(_) | Page::Model | Page::Compatible) {
                     self.navigate(Page::Keys);
                 } else {
                     self.navigate(Page::Personalize);
@@ -414,13 +456,21 @@ impl App {
             }
             let (name, kind) = if self.remove {
                 (tr("Delete"), Kind::Danger)
+            } else if self.page == Page::Compatible {
+                (tr("Save and use"), Kind::Primary)
             } else {
                 (tr("Save"), Kind::Primary)
             };
-            if button(ui, rect(right - 110., y - 17., 110., 34.), name, kind) {
+            if button(
+                ui,
+                rect(right - width + 92., y - 17., width - 92., 34.),
+                name,
+                kind,
+            ) {
                 match self.page {
                     Page::Edit(p) => self.save_key(p),
                     Page::Model => self.save_model(),
+                    Page::Compatible => self.save_compatible(),
                     Page::Personalize if self.recording_shortcut => {
                         self.notice = Some("Choose a shortcut or cancel recording.")
                     }
@@ -456,6 +506,7 @@ mod tests {
             Page::Bar,
             Page::Keys,
             Page::Model,
+            Page::Compatible,
             Page::Voice,
             Page::Settings,
             Page::Permissions,
@@ -489,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn pressing_the_settings_header_starts_one_native_drag() {
+    fn without_desktop_coordinates_the_header_starts_one_native_drag() {
         let ctx = Context::default();
         setup(&ctx);
         let mut app = App::initialize(None, Page::Keys, None, None);
@@ -513,7 +564,7 @@ mod tests {
                 .filter(|cmd| matches!(cmd, ViewportCommand::StartDrag))
                 .count()
         };
-        let pos = pos2(660., 35.);
+        let pos = pos2(screen.right() - PAD - 30., PAD + HEADER / 2.);
         assert_eq!(drag(vec![]), 0);
         assert_eq!(
             drag(vec![
@@ -534,6 +585,56 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_frame_preserves_the_grab_point_and_keeps_the_header_reachable() {
+        use eframe::egui::Event;
+        let ctx = Context::default();
+        let header = Rect::from_min_size(pos2(PAD, PAD), vec2(948., HEADER));
+        let grab = header.right_center() - vec2(30., 0.);
+        let area = Rect::from_min_max(pos2(-1440., 32.), pos2(0., 850.));
+        let frame = |events, mouse| {
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    drag_header(ctx, header, Some((mouse, area)));
+                },
+            );
+            output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .find_map(|cmd| {
+                    if let ViewportCommand::OuterPosition(pos) = cmd {
+                        Some(*pos)
+                    } else {
+                        None
+                    }
+                })
+        };
+        let button = |pressed| Event::PointerButton {
+            pos: grab,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mouse = pos2(-50., 200.);
+        assert_eq!(
+            frame(vec![Event::PointerMoved(grab), button(true)], mouse),
+            Some(mouse - grab.to_vec2())
+        );
+        assert_eq!(
+            frame(vec![], pos2(-40., 0.)).unwrap().y,
+            area.top() - header.top()
+        );
+        assert_eq!(
+            frame(vec![], pos2(-40., 900.)).unwrap().y,
+            area.bottom() - header.bottom()
+        );
+        assert_eq!(frame(vec![button(false)], mouse), None);
+    }
+
+    #[test]
     fn search_ignores_french_accents_and_handles_key_editor() {
         let matching = |text: &str| {
             SECTIONS
@@ -543,12 +644,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(matching("API KEYS"), [Page::Keys]);
+        assert_eq!(matching("OpenRouter"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
         assert_eq!(matching("tokens"), [Page::Usage]);
         assert_eq!(matching("telemetry"), [Page::Settings]);
         if crate::i18n::language() == "fr" {
             assert_eq!(matching("cout jetons"), [Page::Usage]);
+            assert_eq!(matching("jeton compatible"), [Page::Keys]);
             assert_eq!(matching("telemetrie"), [Page::Settings]);
         }
         assert_eq!(matching("download cohere"), [Page::Voice]);

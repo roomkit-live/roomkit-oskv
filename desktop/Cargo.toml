@@ -12,6 +12,8 @@ description = "OSKV · Control your desktop by text or voice"
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 sys-locale = "0.3"
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
 unicode-normalization = "0.1"
 roomkit = { version = "=0.5.0", git = "https://github.com/roomkit-live/roomkit-rs", rev = "e6929bc12d29820952a20231c41bccacc52295b8" }
 roomkit-auth = { version = "=0.2.0", git = "https://github.com/roomkit-live/roomkit-auth", rev = "2937aa6e86a175e84866a941c106f5e5e1e9b8a9", features = ["keychain"] }

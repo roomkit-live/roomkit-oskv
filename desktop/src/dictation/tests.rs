@@ -55,7 +55,7 @@ fn discarded_final_cannot_become_the_next_command() {
         .collect();
     let logs = tempfile::tempdir().unwrap();
     let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
-    let mut session = Conversation::start(recording.trace.clone()).unwrap();
+    let mut session = Conversation::start(recording.trace.clone(), Default::default()).unwrap();
     let child = session.decoder.task.as_ref().unwrap().id();
     session.feed(&pcm[..pcm.len() / 2], None, Some(1)).unwrap();
     session.turns[0].receipts.push("discard me".into());
@@ -70,10 +70,7 @@ fn discarded_final_cannot_become_the_next_command() {
     let mut commands = 0;
     while session.pending() {
         assert!(Instant::now() < deadline);
-        match session
-            .poll(None, Mode::Off, false, &Default::default(), |_| false)
-            .unwrap()
-        {
+        match session.poll(None, Mode::Off, false, |_| false).unwrap() {
             None => thread::sleep(Duration::from_millis(10)),
             Some(Event::Final(Command::Transcript { text, receipts, .. }, None)) => {
                 assert!(!text.is_empty() && receipts.is_empty());
@@ -104,13 +101,9 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
     first.ended = Some(Instant::now() - Duration::from_secs(11));
     first.wait = Some(Instant::now() - crate::frames::FRAME_TIMEOUT);
     words.send((true, "Find Calculator".into())).unwrap();
-    let result = session.poll(
-        Some(&video.reader()),
-        Mode::Live,
-        false,
-        &Default::default(),
-        |_| panic!("no input"),
-    );
+    let result = session.poll(Some(&video.reader()), Mode::Live, false, |_| {
+        panic!("no input")
+    });
     assert!(matches!(
         result,
         Ok(Some(Event::Interrupted(NO_POST_INPUT_FRAME)))
@@ -119,13 +112,7 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
     words.send((true, "Earlier follow-up".into())).unwrap();
     session.turns.push_back(Turn::new(Some(5)));
     words.send((true, "Next command".into())).unwrap();
-    let result = session.poll(
-        Some(&video.reader()),
-        Mode::Off,
-        false,
-        &Default::default(),
-        |_| false,
-    );
+    let result = session.poll(Some(&video.reader()), Mode::Off, false, |_| false);
     assert!(
         matches!(result, Ok(Some(Event::Final(Command::Transcript {text, ..}, None))) if text == "Next command")
     );
@@ -251,9 +238,7 @@ fn partial() -> Turn {
 fn closure_takes_over_before_the_next_gesture_even_with_a_queued_followup() {
     let poll = |session: &mut Conversation, busy| {
         session
-            .poll(None, Mode::Off, busy, &Default::default(), |_| {
-                panic!("unexpected input")
-            })
+            .poll(None, Mode::Off, busy, |_| panic!("unexpected input"))
             .unwrap()
     };
     let (mut session, tx) = Conversation::test_input(2);
@@ -296,13 +281,9 @@ fn stop_retires_a_live_sequence_without_waiting_for_its_frame_or_decoder_final()
     first.live.update(true, "Click here".into());
     let mut poll = || {
         session
-            .poll(
-                Some(&screen.reader()),
-                Mode::Live,
-                false,
-                &Default::default(),
-                |_| panic!("late click"),
-            )
+            .poll(Some(&screen.reader()), Mode::Live, false, |_| {
+                panic!("late click")
+            })
             .unwrap()
     };
     tx.send((false, "Can you stop?".into())).unwrap();
@@ -332,13 +313,7 @@ fn a_short_stop_can_turn_into_a_targeted_request_in_the_same_segment() {
     tx.send((true, close.into())).unwrap();
     let mut poll = || {
         session
-            .poll(
-                Some(&screen.reader()),
-                Mode::Prepare,
-                true,
-                &Default::default(),
-                |_| false,
-            )
+            .poll(Some(&screen.reader()), Mode::Prepare, true, |_| false)
             .unwrap()
     };
     assert!(matches!(poll(), Some(Event::Preempt { stop: true, .. })));

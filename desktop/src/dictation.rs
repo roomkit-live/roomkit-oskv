@@ -18,7 +18,7 @@ use crate::{
     frames::{Frame, Reader},
     planner::{Command, Decision, Planner},
     platform,
-    providers::SPEECH_ERROR as ERROR,
+    providers::{SPEECH_ERROR as ERROR, Session},
 };
 use std::{
     collections::VecDeque,
@@ -110,13 +110,7 @@ impl Turn {
         (pending.ticket == self.live.ticket() && pending.text == self.text())
             .then_some(pending.plan)
     }
-    fn plan(
-        &mut self,
-        frame: Arc<Frame>,
-        preferences: &crate::config::Preferences,
-        mode: Mode,
-        dialogue: &Dialogue,
-    ) {
+    fn plan(&mut self, frame: Arc<Frame>, session: &Arc<Session>, mode: Mode, dialogue: &Dialogue) {
         if mode == Mode::Live && self.aim.is_some() {
             return;
         }
@@ -135,7 +129,7 @@ impl Turn {
         let previous = self.live.history.last().and_then(Action::point);
         let receipts = self.receipts.clone();
         let dialogue = dialogue.snapshot();
-        let preferences = preferences.to_owned();
+        let session = session.clone();
         timing!(
             "OSKV voice · plan r={} frame={} sent={} is_final=false mode={mode:?}",
             ticket.revision,
@@ -145,9 +139,13 @@ impl Turn {
         thread::spawn(move || {
             let provider = {
                 let _span = trace.stage("provider");
-                crate::providers::planner(&preferences.model)
+                session.planner()
             };
             let response = provider.and_then(|provider| {
+                // Keychain approval can outlive the preview's entire validity window.
+                if frame.started.elapsed() >= MAX_AGE {
+                    return Err(crate::session::EXPIRED);
+                }
                 let model = Planner::new(
                     provider,
                     Command::Transcript {
@@ -157,7 +155,7 @@ impl Turn {
                         trace: trace.clone(),
                     },
                 )
-                .with_preferences(preferences.instructions);
+                .with_preferences(session.preferences().instructions.clone());
                 model.live_decision(&frame.screen.pixels, MAX_AGE)
             });
             let actions = match response {
@@ -210,7 +208,7 @@ impl Turn {
         &mut self,
         frame: Arc<Frame>,
         mode: Mode,
-        preferences: &crate::config::Preferences,
+        session: &Arc<Session>,
         dialogue: &Dialogue,
         allowed: impl Fn((u32, u32)) -> bool,
     ) -> Result<Option<Event>> {
@@ -241,7 +239,7 @@ impl Turn {
         }
         if mode == Mode::Prepare {
             if !self.live.is_final {
-                self.plan(frame, preferences, mode, dialogue);
+                self.plan(frame, session, mode, dialogue);
             }
             return Ok(None);
         }
@@ -337,7 +335,7 @@ impl Turn {
             self.aim = None;
         }
         if !self.live.is_final {
-            self.plan(frame, preferences, mode, dialogue);
+            self.plan(frame, session, mode, dialogue);
         }
         Ok(None)
     }
@@ -443,6 +441,7 @@ fn priority(turns: &mut VecDeque<Turn>, index: usize, busy: bool) -> Option<Even
 }
 
 pub struct Conversation {
+    pub(crate) provider: Arc<Session>,
     trace: crate::telemetry::Trace,
     decoder: Decoder,
     turns: VecDeque<Turn>,
@@ -460,6 +459,7 @@ impl Conversation {
         let (tx, output) = mpsc::channel();
         let (input, _) = tokio::sync::mpsc::channel(1);
         let session = Self {
+            provider: Default::default(),
             trace: Default::default(),
             decoder: Decoder {
                 input,
@@ -473,10 +473,11 @@ impl Conversation {
         };
         (session, tx)
     }
-    pub fn start(trace: crate::telemetry::Trace) -> Result<Self> {
+    pub fn start(trace: crate::telemetry::Trace, provider: Arc<Session>) -> Result<Self> {
         trace.mark("mic.warmup");
         Ok(Self {
             trace,
+            provider,
             decoder: Decoder::start()?,
             turns: VecDeque::new(),
             sent: 0,
@@ -569,7 +570,6 @@ impl Conversation {
         video: Option<&Reader>,
         mode: Mode,
         busy: bool,
-        preferences: &crate::config::Preferences,
         allowed: impl Fn((u32, u32)) -> bool,
     ) -> Result<Option<Event>> {
         loop {
@@ -626,7 +626,7 @@ impl Conversation {
         // A second microphone segment does not cancel a pointer in flight.
         if mode != Mode::Off && (last || turn.aim.is_some() || turn.wait.is_some()) {
             if let Some(frame) = video.and_then(Reader::current) {
-                match turn.advance(frame, mode, preferences, &self.dialogue, allowed) {
+                match turn.advance(frame, mode, &self.provider, &self.dialogue, allowed) {
                     Ok(Some(event)) => return Ok(Some(event)),
                     Ok(None) => {}
                     Err(reason) => return Ok(Some(Event::Interrupted(reason))),

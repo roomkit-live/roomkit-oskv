@@ -104,6 +104,12 @@ impl Cursor {
         })
     }
 
+    // Window positions can be negative on displays above or left of the main one.
+    pub(super) fn mouse_and_work_area(&self) -> Option<(Pos2, Rect)> {
+        let point = self.host.mouse()?;
+        Some((point, self.host.area(point)?))
+    }
+
     pub(super) fn mouse_point(&self) -> Option<(u32, u32)> {
         self.host.mouse().map(|p| (p.x as u32, p.y as u32))
     }

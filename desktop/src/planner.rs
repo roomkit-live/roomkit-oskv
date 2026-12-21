@@ -45,6 +45,13 @@ const HANG_UP: &str = "end_voice_session";
 const BAD: &str = "Unexpected response. Command stopped.";
 const INTERRUPTED: &str = "Response interrupted. Check the result on screen.";
 const PROMPT: &str = include_str!("prompt.txt");
+pub(crate) const DESKTOP_HINT: &str = if cfg!(target_os = "linux") {
+    " The desktop is Linux. Ignore the OSKV bar and pointer labels. Use cmd in the press tool for the Control modifier, for example cmd+l for Ctrl+L. Use the visible app launcher or Activities to open applications."
+} else if cfg!(target_os = "macos") {
+    " The desktop is macOS. Use cmd for Command and the Dock to open applications."
+} else {
+    ""
+};
 
 #[derive(Clone)]
 pub struct Planner {
@@ -83,9 +90,15 @@ impl Planner {
             preferences: String::new(),
         }
     }
-    pub fn configured(command: Command, preferences: crate::config::Preferences) -> Result<Self> {
-        Ok(Self::new(providers::planner(&preferences.model)?, command)
-            .with_preferences(preferences.instructions))
+    pub fn configured(command: Command, session: &providers::Session) -> Result<Self> {
+        let provider = session.planner()?;
+        let preferences = session.preferences();
+        timing!(
+            "OSKV planner · model={} compatible={}",
+            provider.0.dyn_model_name(),
+            preferences.connections.active.is_some()
+        );
+        Ok(Self::new(provider, command).with_preferences(preferences.instructions.clone()))
     }
     pub fn with_preferences(mut self, preferences: String) -> Self {
         self.preferences = preferences;
@@ -104,10 +117,22 @@ impl Planner {
         Ok(true)
     }
     pub fn record(&mut self, action: &Action) {
-        let entry = action.description();
+        let entry = match action {
+            Action::Scroll { x, y, lines } => {
+                let direction = if *lines > 0 { "down" } else { "up" };
+                format!("Sent scroll {direction} ({lines:+} lines) at ({x}, {y}).")
+            }
+            _ => action.description(),
+        };
         if *action != Action::Observe || self.history.last() != Some(&entry) {
             self.history.push(entry);
         }
+    }
+    pub fn record_rejected_scroll(&mut self) {
+        self.history.push("Scroll rejected before delivery. No input sent. Choose a point inside the visible content and a nonzero distance within the scroll tool's limits.".into());
+    }
+    pub fn record_scroll_reversal(&mut self) {
+        self.history.push("Another scroll reversal was withheld. No input sent. Check the current image. Do not reverse again in this pane without a new instruction. Use the visible target, finish if done, or ask the user which way to scroll.".into());
     }
     pub fn record_confirmation(&mut self, label: &str) {
         self.history.push(format!("User approved {label:?}. Input sent once. Never repeat it. If this opened a new confirmation dialog for the requested action, propose that step separately for approval. Report only the action and visible effect. A click alone cannot prove permanent deletion or delivery."));
@@ -229,14 +254,8 @@ impl Planner {
             ],
         ));
         let mut prompt = format!(
-            "{PROMPT}\nResponse language code is {}.",
+            "{PROMPT}\nResponse language code is {}.{DESKTOP_HINT}",
             crate::i18n::language()
-        );
-        #[cfg(target_os="linux")]
-        prompt.push_str(" The desktop is Linux. Ignore the OSKV bar and pointer labels. Use cmd in the press tool for the Control modifier, for example cmd+l for Ctrl+L. Use the visible app launcher or Activities to open applications.");
-        #[cfg(target_os = "macos")]
-        prompt.push_str(
-            " The desktop is macOS. Use cmd for Command and the Dock to open applications.",
         );
         if partial {
             prompt.push_str(" Dictation is in progress. This transcript replaces earlier revisions. Prepare only the next clear step, respecting corrections and negations. Return a dash if no step is ready.");
@@ -613,6 +632,18 @@ mod tests {
         model.record_quit_dialog();
         model.record_confirmation("Discard game");
         model.record_sheet_result(SheetResult::WindowGone);
+        model.record_rejected_scroll();
+        model.record(&Action::Scroll {
+            x: 8,
+            y: 7,
+            lines: 6,
+        });
+        model.record(&Action::Scroll {
+            x: 8,
+            y: 7,
+            lines: -2,
+        });
+        model.record_scroll_reversal();
         let screen = RgbImage::new(16, 16);
         for partial in [false, true] {
             let request = model.context(&screen, partial).unwrap();
@@ -623,6 +654,10 @@ mod tests {
                 "Continue",
                 "Use the last tab",
                 "Tab opened",
+                "Scroll rejected before delivery. No input sent.",
+                "Sent scroll down (+6 lines) at (8, 7).",
+                "Sent scroll up (-2 lines) at (8, 7).",
+                "Another scroll reversal was withheld. No input sent.",
                 "still open with a modal dialog",
                 "Discard game",
                 "separately for approval",

@@ -1,4 +1,6 @@
 //! Secrets never enter the preferences file, CLI arguments or diagnostics.
+mod compatible;
+pub use compatible::{Compatible, ConnectionId, validate_compatible_model};
 use directories::ProjectDirs;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use keyring::{Entry, Error};
@@ -115,6 +117,14 @@ pub fn validate_model(id: &str) -> Result<()> {
 }
 
 pub const INSTRUCTION_LIMIT: usize = 1500;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Connections {
+    pub compatible: Vec<Compatible>,
+    pub active: Option<ConnectionId>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -122,6 +132,12 @@ pub struct Preferences {
     pub instructions: String,
     pub model: String,
     pub telemetry: bool,
+    // Older OSKV builds rewrite preferences.json and drop fields they
+    // don't know. Read the original inline format but save profiles separately.
+    #[serde(flatten, skip_serializing)]
+    pub connections: Connections,
+    #[serde(flatten)]
+    pub(crate) extra: serde_json::Map<String, serde_json::Value>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -130,12 +146,15 @@ impl Default for Preferences {
             instructions: String::new(),
             model: crate::providers::DEFAULT_MODEL.into(),
             telemetry: false,
+            connections: Connections::default(),
+            extra: Default::default(),
         }
     }
 }
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
         validate_model(&self.model)?;
+        self.validate_connections()?;
         let mods = self.shortcut.mods;
         if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
             || mods == Modifiers::SUPER
@@ -163,29 +182,47 @@ impl Preferences {
     }
 
     fn read(dir: &std::path::Path) -> Result<Self> {
-        let bytes = match fs::read(dir.join("preferences.json")) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            _ => return Err("Cannot read preferences."),
-        };
-        let prefs: Self = serde_json::from_slice(&bytes).map_err(|_| "Invalid preferences.")?;
+        let mut prefs: Self = read_settings(dir, "preferences.json")?.unwrap_or_default();
+        if let Some(connections) = read_settings(dir, "providers.json")? {
+            prefs.connections = connections;
+        }
         prefs.validate()?;
         Ok(prefs)
     }
 
     fn write(&self, dir: &std::path::Path) -> Result<()> {
         self.validate()?;
-        let tmp = dir.join("preferences.tmp");
-        let bytes = serde_json::to_vec(self).map_err(|_| FILE_ERROR)?;
-        let mut options = File::options();
-        options.write(true).truncate(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&tmp).map_err(|_| FILE_ERROR)?;
-        std::io::Write::write_all(&mut file, &bytes).map_err(|_| FILE_ERROR)?;
-        file.sync_all().map_err(|_| FILE_ERROR)?;
-        fs::rename(tmp, dir.join("preferences.json")).map_err(|_| FILE_ERROR)
+        if !self.connections.compatible.is_empty() && !dir.join("providers.json").exists() {
+            write_settings(dir, "providers.json", &self.connections)?;
+        }
+        write_settings(dir, "preferences.json", self)
     }
+}
+
+fn read_settings<T: serde::de::DeserializeOwned>(
+    dir: &std::path::Path,
+    name: &str,
+) -> Result<Option<T>> {
+    match fs::read(dir.join(name)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| "Invalid preferences."),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("Cannot read preferences."),
+    }
+}
+
+fn write_settings(dir: &std::path::Path, name: &str, settings: &impl Serialize) -> Result<()> {
+    let tmp = dir.join(name).with_extension("tmp");
+    let bytes = serde_json::to_vec(settings).map_err(|_| FILE_ERROR)?;
+    let mut options = File::options();
+    options.write(true).truncate(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&tmp).map_err(|_| FILE_ERROR)?;
+    std::io::Write::write_all(&mut file, &bytes).map_err(|_| FILE_ERROR)?;
+    file.sync_all().map_err(|_| FILE_ERROR)?;
+    fs::rename(tmp, dir.join(name)).map_err(|_| FILE_ERROR)
 }
 
 pub struct Profile {
@@ -217,6 +254,10 @@ impl Profile {
     pub fn save_preferences(&self, preferences: &Preferences) -> Result<()> {
         preferences.write(&self.dir)
     }
+    pub fn save_connections(&self, preferences: &Preferences) -> Result<()> {
+        preferences.validate()?;
+        write_settings(&self.dir, "providers.json", &preferences.connections)
+    }
     pub fn review(&self) -> bool {
         // A missing or corrupt file always selects explicit approval.
         fs::read(self.dir.join("review")).as_deref().ok() != Some(b"automatic")
@@ -242,6 +283,7 @@ mod tests {
             model: "another-model".into(),
             telemetry: true,
             instructions: "Be brief.\nUse an informal tone.".into(),
+            ..Preferences::default()
         };
         prefs.write(&dir).unwrap();
         assert_eq!(Preferences::read(&dir).unwrap(), prefs);

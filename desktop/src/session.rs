@@ -94,11 +94,15 @@ impl Job {
         // If it already finished, the ordinary next-turn path owns it.
         let _ = self.updates.send(text.to_owned());
     }
-    pub fn check_hang_up(&self, command: Command, model: String) -> Receiver<()> {
+    pub fn check_hang_up(
+        &self,
+        command: Command,
+        session: Arc<crate::providers::Session>,
+    ) -> Receiver<()> {
         let (tx, rx) = mpsc::channel();
         let cancelled = self.cancelled.clone();
         thread::spawn(move || {
-            if let Ok(provider) = crate::providers::planner(&model)
+            if let Ok(provider) = session.planner()
                 && !cancelled.load(Ordering::Acquire)
                 && Planner::new(provider, command).asks_to_hang_up()
             {
@@ -141,7 +145,7 @@ impl Job {
         command: Command,
         review: bool,
         initial: Option<Prepared>,
-        preferences: crate::config::Preferences,
+        session: Arc<crate::providers::Session>,
         video: Reader,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
@@ -151,7 +155,7 @@ impl Job {
         let mut job = Self::spawn(move |worker| {
             let mut model = {
                 let _span = task.stage("provider");
-                Planner::configured(command, preferences)?
+                Planner::configured(command, &session)?
             };
             worker.run(&mut model, review, rx, initial, video)
         });
@@ -206,6 +210,19 @@ struct PendingInput {
     needs_confirmation: bool,
 }
 impl PendingInput {
+    // Only a single rejected scroll can be replanned, before any input.
+    // Share the stale-frame budget and never retry a delivery error.
+    fn replan_invalid_scroll(&mut self, actions: &[Action]) -> Result<()> {
+        if !matches!(actions, [Action::Scroll { .. }]) {
+            return Err(crate::action::INVALID);
+        }
+        if self.refreshes != 0 {
+            return Err("Invalid scroll position or distance. Scroll cancelled.");
+        }
+        self.refreshes += 1;
+        Ok(())
+    }
+
     fn check(&self, action: &Action, sensitive: bool) -> Result<()> {
         if self.needs_confirmation && !sensitive && action != &Action::Observe {
             return Err(crate::action::STALE);
@@ -228,14 +245,16 @@ struct Worker {
     cancelled: Arc<AtomicBool>,
 }
 impl Worker {
-    fn incorporate(&self, model: &mut Planner) -> Result<()> {
+    fn incorporate(&self, model: &mut Planner) -> Result<bool> {
+        let mut updated = false;
         for text in self.incoming.try_iter() {
             self.check()?;
             if model.follow_up(&text)? {
                 self.tx.send(Event::Incorporated(text)).map_err(|_| STOP)?;
+                updated = true;
             }
         }
-        Ok(())
+        Ok(updated)
     }
     fn check(&self) -> Result<()> {
         if self.cancelled.load(Ordering::Acquire) {
@@ -478,8 +497,8 @@ impl Worker {
             }
             // Keep the original goal, observed effects and progress guard.
             // A speculative first decision still belongs to its own turn.
-            if round > 1 {
-                self.incorporate(model)?;
+            if round > 1 && self.incorporate(model)? {
+                progress.new_instruction();
             }
             // A follow-up can plan against this desktop while we check the
             // result. Any further input invalidates that plan in the UI.
@@ -533,23 +552,54 @@ impl Worker {
             if platform::front() != Some(pid) {
                 return Err(FOCUS);
             }
+            // A spoken correction may have arrived during inference. Discard
+            // the old scroll before moving the pointer or requesting approval.
+            if matches!(actions.as_slice(), [Action::Scroll { .. }]) && self.incorporate(model)? {
+                progress.new_instruction();
+                trace("replan reason=ScrollFollowUp", round);
+                expected = Some(pid);
+                fence = Some(Instant::now());
+                continue 'plan;
+            }
+            let size = screen.pixels.dimensions();
             for action in &actions {
-                action
-                    .validate(screen.pixels.dimensions())
-                    .inspect_err(|_| {
-                        trace(
-                            &format!("invalid kind={} sent={sent}", action.kind()),
-                            round,
-                        );
-                    })
-                    .map_err(|_| crate::action::INVALID)?;
+                if let Action::Scroll { x, y, lines } = action {
+                    trace(
+                        &format!("scroll point=({x}, {y}) lines={lines} display={size:?}"),
+                        round,
+                    );
+                }
+                if action.validate(size).is_err() {
+                    trace(
+                        &format!("invalid kind={} sent={sent}", action.kind()),
+                        round,
+                    );
+                    pending.replan_invalid_scroll(&actions)?;
+                    trace("replan reason=InvalidScroll", round);
+                    model.record_rejected_scroll();
+                    expected = Some(pid);
+                    fence = Some(Instant::now());
+                    continue 'plan;
+                }
             }
             let mut step = if actions == [Action::Observe] {
                 None
             } else {
-                Some(progress.propose(&frame, &actions).inspect_err(|_| {
-                    trace(&format!("pause sent={sent}"), round);
-                })?)
+                match progress.propose(&frame, &actions) {
+                    Ok(step) => Some(step),
+                    Err(progress::SCROLL_LOOP) if pending.refreshes == 0 => {
+                        pending.refreshes += 1;
+                        trace("replan reason=ScrollReversal", round);
+                        model.record_scroll_reversal();
+                        expected = Some(pid);
+                        fence = Some(Instant::now());
+                        continue 'plan;
+                    }
+                    Err(reason) => {
+                        trace(&format!("pause sent={sent} reason={reason}"), round);
+                        return Err(reason);
+                    }
+                }
             };
             let multi = actions.len() > 1;
             for (index, action) in actions.into_iter().enumerate() {
@@ -671,10 +721,12 @@ impl Worker {
                 let now = video.latest(pid, Some(check_after))?;
                 trace(
                     &format!(
-                        "checking frame={} windows={} keyboard={:?} sheet={} panel={} menu_bar={} close={}",
+                        "checking frame={} windows={} keyboard={:?} keyboard_panel={} sheet={} panel={} menu_bar={} close={}",
                         now.number,
                         now.screen.windows.len(),
                         now.screen.keyboard_owner,
+                        matches!(control, Some(Control::Keyboard { .. }))
+                            && now.screen.keyboard_panel().is_some(),
                         matches!(control, Some(Control::Sheet { .. })),
                         matches!(control, Some(Control::Panel { .. })),
                         matches!(control, Some(Control::MenuBar { .. })),
@@ -823,6 +875,34 @@ mod tests {
     use crate::action::{Screen, Window};
     use crate::frames::LiveScreen;
     use image::RgbImage;
+
+    #[test]
+    fn only_one_isolated_invalid_scroll_can_request_a_fresh_plan() {
+        let mut pending = PendingInput::default();
+        let scroll = Action::Scroll {
+            x: 11,
+            y: 8,
+            lines: 0,
+        };
+        let click = Action::Click { x: 11, y: 8 };
+        assert_eq!(
+            pending.replan_invalid_scroll(std::slice::from_ref(&click)),
+            Err(crate::action::INVALID)
+        );
+        assert!(
+            pending
+                .replan_invalid_scroll(&[scroll.clone(), click])
+                .is_err()
+        );
+        let single = std::slice::from_ref(&scroll);
+        pending.replan_invalid_scroll(single).unwrap();
+        assert!(pending.replan_invalid_scroll(single).is_err());
+
+        let mut stale = PendingInput::default();
+        stale.refresh(Change::Target, true).unwrap();
+        assert!(stale.replan_invalid_scroll(single).is_err());
+        assert!(stale.needs_confirmation);
+    }
 
     #[test]
     fn stale_sensitive_proposal_cannot_become_automatic_or_retry_forever() {
@@ -1008,8 +1088,8 @@ mod tests {
                 },
             );
             start.recv().unwrap();
-            worker.incorporate(&mut model)?;
-            worker.incorporate(&mut model)?;
+            assert!(worker.incorporate(&mut model)?);
+            assert!(!worker.incorporate(&mut model)?);
             Ok(Outcome::Reply("OK".into()))
         });
         job.follow_up("One detail");

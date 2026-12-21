@@ -1,9 +1,76 @@
-//! Exercise the actual planner and RoomKit Responses encoding without a network.
+//! Exercise the planner with RoomKit Responses and Chat Completions transports.
 use super::*;
 use crate::planner::{Command, Decision, Planner};
 use roomkit_providers_openai::{HttpTransport, HttpTransportFuture, TokenError, TokenFuture};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn expected_instructions() -> String {
+    let hint = crate::planner::DESKTOP_HINT;
+    #[cfg(target_os = "linux")]
+    assert!(hint.contains("Linux") && hint.contains("Control modifier"));
+    #[cfg(target_os = "macos")]
+    assert!(hint.contains("macOS") && hint.contains("cmd for Command"));
+    format!(
+        "{}\nResponse language code is {}.{hint}",
+        include_str!("../prompt.txt"),
+        crate::i18n::language()
+    )
+}
+
+#[test]
+fn concurrent_voice_workers_share_one_connection_including_denial() {
+    use std::{sync::Barrier, thread};
+    let opens = AtomicUsize::new(0);
+    for denied in [true, false] {
+        let session = Session::new(&Preferences::default());
+        let barrier = Barrier::new(8);
+        let worker = || {
+            barrier.wait();
+            session.connect_with(|_| {
+                opens.fetch_add(1, Ordering::SeqCst);
+                if denied {
+                    return Err("denied");
+                }
+                let _enter = crate::runtime().enter();
+                let client = OpenAi::with_transport(
+                    OpenAiConfig::new("fixture-token", "example/model"),
+                    Arc::new(CompatibleServer::default()),
+                )
+                .unwrap();
+                Ok((Arc::new(client), Access::Api))
+            })
+        };
+        let replies = thread::scope(|scope| {
+            let workers = (0..8).map(|_| scope.spawn(worker)).collect::<Vec<_>>();
+            workers
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(opens.load(Ordering::SeqCst), if denied { 1 } else { 2 });
+        // A later worker in the same call must not retry a refused lookup.
+        let next = session.connect_with(|_| panic!("unexpected second lookup"));
+        if denied {
+            assert!(
+                replies
+                    .iter()
+                    .chain([&next])
+                    .all(|r| matches!(r, Err("denied")))
+            );
+        } else {
+            let Ok((shared, Access::Api)) = next else {
+                panic!()
+            };
+            for reply in replies {
+                let Ok((client, Access::Api)) = reply else {
+                    panic!()
+                };
+                assert!(Arc::ptr_eq(&shared, &client));
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 struct Rotating(AtomicUsize);
@@ -22,19 +89,26 @@ impl TokenSource for Rotating {
 }
 
 #[derive(Default)]
-struct Responses(AtomicUsize);
+struct Responses {
+    calls: AtomicUsize,
+    api_key: bool,
+}
 
 impl HttpTransport for Responses {
     fn send(&self, _: reqwest::Client, request: reqwest::Request) -> HttpTransportFuture<'_> {
         Box::pin(async move {
-            let round = self.0.fetch_add(1, Ordering::Relaxed);
+            let round = self.calls.fetch_add(1, Ordering::Relaxed);
             assert_eq!(
                 request.url().as_str(),
                 "https://api.openai.com/v1/responses"
             );
             assert_eq!(
                 request.headers()["authorization"],
-                format!("Bearer fixture-{round}")
+                if self.api_key {
+                    "Bearer fixture-key".to_owned()
+                } else {
+                    format!("Bearer fixture-{round}")
+                }
             );
             let bytes = request.body().unwrap().as_bytes().unwrap();
             let body: Value = serde_json::from_slice(bytes).unwrap();
@@ -42,24 +116,42 @@ impl HttpTransport for Responses {
             assert_eq!(body["stream"], true);
             assert_eq!(body["store"], false);
             assert_eq!(body["parallel_tool_calls"], false);
-            let tool = &body["tools"][0];
-            assert_eq!(tool["name"], "functions");
+            assert_eq!(body["instructions"], expected_instructions());
+            let tools = if self.api_key {
+                &body["tools"]
+            } else {
+                assert_eq!(body["tools"][0]["name"], "functions");
+                &body["tools"][0]["tools"]
+            };
+            assert!(
+                tools
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|t| t["name"] != "computer_use")
+            );
             let gesture = ["right_click", "long_press"][round];
             assert!(
-                tool["tools"]
+                tools
                     .as_array()
                     .unwrap()
                     .iter()
                     .any(|t| t["name"] == gesture && t["strict"] == true)
             );
             let args = json!({"x":2,"y":3,"effect":"normal","target":""});
-            let event = json!({"type":"response.completed","response":{
+            let mut event = json!({"type":"response.completed","response":{
                 "id":"resp_test","status":"completed","model":DEFAULT_MODEL,
                 "output":[{"type":"function_call","id":"fc_test","call_id":"test",
                     "namespace":"functions","name":gesture,"arguments":args.to_string(),"status":"completed"}],
                 "usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":8},
                     "output_tokens":5,"output_tokens_details":{"reasoning_tokens":2}}
             }});
+            if self.api_key {
+                event["response"]["output"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("namespace");
+            }
             Ok(http::Response::builder()
                 .header("content-type", "text/event-stream")
                 .body(format!("data: {event}\n\n"))
@@ -84,7 +176,7 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
     let logs = tempfile::tempdir().unwrap();
     let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
     let planner = Planner::new(
-        (Arc::new(client), crate::usage::Access::ChatGpt),
+        (Arc::new(client), Access::ChatGpt),
         Command::Text("Open the menu".into(), recording.trace.turn("text")),
     );
     let frame = image::RgbImage::new(12, 12);
@@ -96,7 +188,7 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
         assert_eq!(actions[0].kind(), expected);
     }
     assert!(decide().is_err());
-    assert_eq!(transport.0.load(Ordering::Relaxed), 2);
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
     drop(recording);
     let rows = crate::telemetry::read_test_session(logs.path());
     let events = |name: &str| {
@@ -142,6 +234,214 @@ fn api_key_mode_still_uses_the_same_responses_planner() {
     assert!(config.token_source.is_none());
     assert_eq!(config.api, OpenAiApi::Responses);
     assert!(config.vision);
+    let client = {
+        let _enter = crate::runtime().enter();
+        OpenAi::with_transport(
+            config,
+            Arc::new(Responses {
+                api_key: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap()
+    };
+    let planner = Planner::new(
+        (Arc::new(client), Access::Api),
+        Command::Text("Open the menu".into(), Default::default()),
+    );
+    let frame = image::RgbImage::new(12, 12);
+    assert!(
+        matches!(planner.decide(&frame, |_| Ok(())), Ok(Decision::Act(_, actions)) if actions[0].kind()=="right_click")
+    );
+}
+
+#[test]
+#[ignore = "queries the public OpenRouter catalogue without credentials or images"]
+fn openrouter_public_catalogue() {
+    let profile = Compatible {
+        url: "https://openrouter.ai/api/v1/".into(),
+        ..Default::default()
+    };
+    let models = list_compatible(&profile, Some(Secret::default())).unwrap();
+    assert!(!models.is_empty());
+    assert!(models.windows(2).all(|pair| pair[0].id < pair[1].id));
+}
+
+#[derive(Default)]
+struct CompatibleServer {
+    round: AtomicUsize,
+}
+
+impl HttpTransport for CompatibleServer {
+    fn send(&self, _: reqwest::Client, req: reqwest::Request) -> HttpTransportFuture<'_> {
+        Box::pin(async move {
+            assert_eq!(req.headers()["authorization"], "Bearer test-provider-token");
+            let (mime, body) = match (req.method().as_str(), req.url().as_str()) {
+                ("GET", "https://example.org/prefix/v1/models") => {
+                    assert!(
+                        req.body()
+                            .is_none_or(|body| body.as_bytes().is_some_and(<[u8]>::is_empty))
+                    );
+                    ("application/json", json!({"data":[
+                        {"id":"org/flash:online","name":"Flash","architecture":{"input_modalities":["text","image"]}},
+                        {"id":"org/text","architecture":{"input_modalities":["text"]}},
+                        {"id":"org/old","deprecated":true},
+                        {"id":"~org/other"},
+                        {"id":"sk-private"},
+                        {"id":"org/flash:online","name":"Flash","supports_vision":true}
+                    ]}).to_string())
+                }
+                ("POST", "https://example.org/prefix/v1/chat/completions") => {
+                    let body: Value =
+                        serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+                    assert_eq!(body["model"], "org/flash:online");
+                    assert_eq!(body["stream_options"]["include_usage"], true);
+                    assert_eq!(body["stream"], true);
+                    assert_eq!(body["parallel_tool_calls"], false);
+                    assert_eq!(body["messages"][0]["role"], "system");
+                    assert_eq!(body["messages"][0]["content"], expected_instructions());
+                    let input = body["messages"][1]["content"].as_array().unwrap();
+                    assert!(input.iter().any(|p| {
+                        p["image_url"]["url"]
+                            .as_str()
+                            .is_some_and(|v| v.starts_with("data:image/jpeg;base64,"))
+                    }));
+                    let tools = body["tools"].as_array().unwrap();
+                    assert!(tools.iter().all(
+                        |t| t["type"] == "function" && t["function"]["name"] != "computer_use"
+                    ));
+                    for name in ["press", "type", "double_click"] {
+                        assert!(tools.iter().any(|t| t["function"]["name"] == name));
+                    }
+                    let round = self.round.fetch_add(1, Ordering::Relaxed);
+                    assert_eq!(input[0]["text"], "Open the calculator");
+                    let history = input[1]["text"].as_str().unwrap();
+                    assert!(history.contains("14 × 14"));
+                    assert_eq!(history.contains("cmd+space"), round >= 1);
+                    assert_eq!(history.contains("Calculatrice"), round >= 2);
+                    let (name, mut args) = match round {
+                        0 => ("press", json!({"key":"cmd+space"})),
+                        1 => ("type", json!({"text":"Calculatrice"})),
+                        2 => ("double_click", json!({"x":4,"y":3})),
+                        _ => panic!("unexpected round"),
+                    };
+                    args["effect"] = "normal".into();
+                    args["target"] = "".into();
+                    let call = json!({"index":0,"id":format!("call_{round}"),"type":"function","function":{"name":name,"arguments":args.to_string()}});
+                    let delta = json!({"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[call]},"finish_reason":null}]});
+                    let done =
+                        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]});
+                    // Some compatible servers omit usage even when requested.
+                    let usage = json!({"choices":[],"usage":{
+                        "prompt_tokens":14,"prompt_tokens_details":{"cached_tokens":6},
+                        "completion_tokens":3
+                    }});
+                    let mut stream = format!("data: {delta}\n\ndata: {done}\n\n");
+                    if round != 2 {
+                        stream.push_str(&format!("data: {usage}\n\n"));
+                    }
+                    stream.push_str("data: [DONE]\n\n");
+                    ("text/event-stream", stream)
+                }
+                _ => panic!("unexpected provider route"),
+            };
+            Ok(http::Response::builder()
+                .header("content-type", mime)
+                .body(body)
+                .unwrap()
+                .into())
+        })
+    }
+}
+
+#[test]
+fn compatible_endpoint_lists_models_and_streams_standard_gestures() {
+    let profile = Compatible {
+        url: "https://example.org/prefix/v1/".into(),
+        model: "org/flash:online".into(),
+        ..Default::default()
+    };
+    let config = compatible_config(&profile, "test-provider-token").unwrap();
+    assert_eq!(config.api, OpenAiApi::ChatCompletions);
+    assert!(config.token_source.is_none());
+    let client = {
+        let _enter = crate::runtime().enter();
+        OpenAi::with_transport(config, Arc::new(CompatibleServer::default())).unwrap()
+    };
+    let cards = crate::runtime().block_on(client.list_models()).unwrap();
+    assert!(
+        compatible_models(cards.clone(), false)
+            .iter()
+            .any(|m| m.id == "org/text")
+    );
+    let models = compatible_models(cards, true);
+    assert_eq!(
+        models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["org/flash:online", "~org/other"]
+    );
+    assert_eq!(models[0].name, "Flash");
+    use crate::action::Action;
+    let logs = tempfile::tempdir().unwrap();
+    let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+    let mut planner = Planner::new(
+        (Arc::new(client), Access::Api),
+        Command::Transcript {
+            text: "Open the calculator".into(),
+            trace: recording.trace.turn("speech.start"),
+            receipts: vec![],
+            dialogue: String::new(),
+        },
+    );
+    let frame = image::RgbImage::new(14, 14);
+    for expected in [
+        Action::Press {
+            key: "cmd+space".into(),
+        },
+        Action::Type {
+            text: "Calculatrice".into(),
+        },
+        Action::DoubleClick { x: 4, y: 3 },
+    ] {
+        let Decision::Act(_, actions) = planner.decide(&frame, |_| Ok(())).unwrap() else {
+            panic!()
+        };
+        assert_eq!(actions, [expected]);
+        actions[0].validate(frame.dimensions()).unwrap();
+        planner.record(&actions[0]);
+    }
+    drop(recording);
+    let rows = crate::telemetry::read_test_session(logs.path());
+    let count = |name: &str| rows.iter().filter(|r| r["event"] == name).count();
+    for event in ["llm.full", "llm", "llm.first_tool", "llm.proposal"] {
+        assert_eq!(count(event), 3, "{event}");
+    }
+    assert_eq!(count("input.sent"), 0);
+    let samples = rows
+        .iter()
+        .filter_map(|r| r.get("usage"))
+        .collect::<Vec<_>>();
+    assert_eq!(samples.len(), 3);
+    for sample in &samples {
+        assert_eq!(sample["model"], profile.model);
+        assert_eq!(sample["access"], "api");
+        assert!(sample["estimated_usd"].is_null());
+    }
+    assert_eq!(samples[0]["input_tokens"], 8);
+    assert_eq!(samples[0]["cache_read_input_tokens"], 6);
+    assert_eq!(samples[0]["output_tokens"], 3);
+    assert_eq!(samples[1]["reported"], true);
+    assert_eq!(samples[2]["reported"], false);
+    let data = format!("{rows:?}");
+    for private in [
+        "Open the calculator",
+        "cmd+space",
+        "Calculatrice",
+        "test-provider-token",
+        "example.org",
+        "data:image",
+    ] {
+        assert!(!data.contains(private));
+    }
 }
 
 struct Conversation {
@@ -222,10 +522,8 @@ fn conversation_streams_typed_and_spoken_replies_without_desktop_tools_or_images
             } else {
                 Command::Text(text, Default::default())
             };
-            Ok(
-                Planner::new((Arc::new(client), crate::usage::Access::Api), command)
-                    .with_preferences("Keep it short".into()),
-            )
+            Ok(Planner::new((Arc::new(client), Access::Api), command)
+                .with_preferences("Keep it short".into()))
         });
         let mut streamed = String::new();
         loop {

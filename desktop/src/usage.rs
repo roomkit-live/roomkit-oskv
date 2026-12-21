@@ -58,8 +58,12 @@ impl Counts {
             })
             .and_then(|p| p.cost_for(&self.counters).ok())
             .filter(|cost| cost.is_finite());
+        let valid = match access {
+            Access::Api => crate::config::validate_compatible_model(model),
+            Access::ChatGpt => crate::config::validate_model(model),
+        };
         Sample {
-            model: if crate::config::validate_model(model).is_ok() {
+            model: if valid.is_ok() {
                 model.to_owned()
             } else {
                 String::new()

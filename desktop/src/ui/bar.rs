@@ -138,6 +138,25 @@ impl App {
                 line(ui, pos2(101., y - 9.), pos2(101., y + 9.), LINE);
                 112.
             }
+            Readiness::Ready if let Ok(Some(profile)) = self.preferences.selected() => {
+                let short: String = profile.name.chars().take(12).collect();
+                let badge = if short.len() < profile.name.len() {
+                    format!("{short}…")
+                } else {
+                    short
+                };
+                let bounds =
+                    ui.painter()
+                        .text(pos2(56., y), Align2::LEFT_CENTER, badge, strong(12.), LIGHT);
+                ui.interact(bounds, ui.id().with("active-provider"), Sense::hover())
+                    .on_hover_text(format!(
+                        "{} · {}\n{}",
+                        profile.name, profile.model, profile.url
+                    ));
+                let end = bounds.right() + 10.;
+                line(ui, pos2(end, y - 9.), pos2(end, y + 9.), LINE);
+                end + 11.
+            }
             Readiness::Ready => 60.,
             Readiness::MissingAccess | Readiness::MissingCredentials => {
                 let status = if state == Readiness::MissingAccess {

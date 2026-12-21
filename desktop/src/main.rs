@@ -49,7 +49,11 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 
 fn configured_model() -> String {
     let preferences = config::Profile::saved_preferences().unwrap_or_default();
-    providers::model_name(&preferences.model).unwrap_or_else(|_| "invalid OSKV_MODEL".into())
+    match preferences.selected() {
+        Ok(Some(profile)) => profile.model.clone(),
+        _ => providers::model_name(&preferences.model)
+            .unwrap_or_else(|_| "invalid OSKV_MODEL".into()),
+    }
 }
 
 fn demo_mode(command: Option<&str>) -> bool {
@@ -109,7 +113,7 @@ fn main() -> ExitCode {
         }
         arg => {
             println!(
-                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    OpenAI sign-in, model, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
+                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
             );
             return if matches!(arg, Some("--help" | "-h")) {
                 ExitCode::SUCCESS
@@ -136,7 +140,7 @@ fn main() -> ExitCode {
         timing!("OSKV input · driver={}", roomkit_tools_cua::DRIVER);
     }
     timing!(
-        "OSKV speech · local transcription · {} · desktop control={}",
+        "OSKV speech · local transcription · {} · selected provider · desktop control={}",
         configured_model(),
         !demo && platform::DESKTOP_CONTROL
     );

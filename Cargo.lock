@@ -4044,6 +4044,8 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
+ "uuid",
  "winit",
  "x11rb",
  "xkeysym",

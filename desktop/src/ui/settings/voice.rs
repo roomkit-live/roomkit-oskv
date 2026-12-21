@@ -85,9 +85,9 @@ impl App {
             ui,
             tr("Voice input"),
             if platform::DESKTOP_CONTROL {
-                tr("Speech is transcribed locally. Only text and screen images go to OpenAI.")
+                tr("Speech is transcribed locally. Audio stays on this computer.")
             } else {
-                tr("Audio stays on this computer. OpenAI receives text only.")
+                tr("Audio stays on this computer. The selected provider receives text only.")
             },
         );
         self.voice_card(ui);

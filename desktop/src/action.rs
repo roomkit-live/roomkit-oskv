@@ -93,6 +93,22 @@ impl Screen {
             .chain(&self.background)
             .any(|w| w.id == id)
     }
+    // A non-activating launcher can own the keyboard while another app
+    // owns the menu bar. A PID alone cannot disambiguate several surfaces.
+    pub(crate) fn keyboard_panel(&self) -> Option<&Window> {
+        let owner = self.keyboard_owner?;
+        if self
+            .windows
+            .iter()
+            .chain(&self.background)
+            .any(|w| w.owner == owner)
+        {
+            return None;
+        }
+        let mut candidates = self.panels.iter().filter(|w| w.owner == owner);
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(first)
+    }
     fn panel(&self, owner: i32, (x, y): (u32, u32)) -> Option<Window> {
         let mut hits = self.panels.iter().filter(|w| {
             w.owner == owner && (w.left..w.right).contains(&x) && (w.top..w.bottom).contains(&y)
@@ -298,13 +314,18 @@ impl ActionExt for Action {
         if (w, h) != now.pixels.dimensions() {
             return Some(Change::Display);
         }
-        if let Some(Control::Keyboard { owner }) = control
-            && (owner != before.keyboard_owner || owner != now.keyboard_owner)
-        {
-            return Some(Change::Target);
-        }
         let point = self.point();
-        let target = if let Some(Control::Sheet {
+        let target = if let Some(Control::Keyboard { owner }) = control {
+            if owner != before.keyboard_owner || owner != now.keyboard_owner {
+                return Some(Change::Target);
+            }
+            let panel = before.keyboard_panel();
+            let window = before.target(None);
+            if panel != now.keyboard_panel() || window != now.target(None) {
+                return Some(Change::Window);
+            }
+            panel.copied().or(window)
+        } else if let Some(Control::Sheet {
             point: hit, window, ..
         }) = control
         {
@@ -417,6 +438,7 @@ impl ActionExt for Action {
         // A floating confirmation dialog may lie outside every ordinary
         // window. Its text can change without moving the button.
         let panel = match &control {
+            Some(Control::Keyboard { .. }) => before.keyboard_panel(),
             Some(Control::Panel {
                 window, item: None, ..
             }) => Some(window),
@@ -558,6 +580,99 @@ impl ActionExt for Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn search_panel() -> Screen {
+        Screen {
+            keyboard_owner: Some(42),
+            pixels: RgbImage::new(1512, 982),
+            windows: vec![],
+            background: vec![],
+            panels: vec![Window {
+                owner: 42,
+                id: 22,
+                left: 436,
+                top: 203,
+                right: 1076,
+                bottom: 260,
+            }],
+        }
+    }
+
+    #[test]
+    fn keyboard_checks_the_floating_search_panel_over_a_changing_desktop() {
+        let before = search_panel();
+        let mut now = before.clone();
+        for y in 300..800 {
+            for x in 0..600 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        for action in [
+            Action::Type {
+                text: "Calculator".into(),
+            },
+            Action::Press {
+                key: "return".into(),
+            },
+        ] {
+            let control = action.control(&before);
+            assert_eq!(action.change(&before, &now, None), Some(Change::Desktop));
+            assert_eq!(action.change(&before, &now, control), None);
+            assert_eq!(action.review_change(&before, &now, control), None);
+            let mut edited = now.clone();
+            for y in 211..221 {
+                for x in 511..521 {
+                    edited.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+                }
+            }
+            assert_eq!(
+                action.review_change(&before, &edited, control),
+                Some(Change::Content)
+            );
+            for y in 210..250 {
+                for x in 500..800 {
+                    edited.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+                }
+            }
+            assert_eq!(
+                action.change(&before, &edited, control),
+                Some(Change::Content)
+            );
+        }
+    }
+
+    #[test]
+    fn keyboard_panel_must_remain_unique_visible_and_stationary() {
+        let before = search_panel();
+        let action = Action::Type {
+            text: "Calculator".into(),
+        };
+        let control = action.control(&before);
+        let mut now = before.clone();
+        now.panels[0].top -= 1;
+        assert_eq!(action.change(&before, &now, control), Some(Change::Window));
+        now.panels[0] = Window {
+            id: 23,
+            ..before.panels[0]
+        };
+        assert_eq!(action.change(&before, &now, control), Some(Change::Window));
+        now.panels.push(before.panels[0]);
+        assert_eq!(now.keyboard_panel(), None);
+        assert_eq!(action.change(&before, &now, control), Some(Change::Window));
+        now.panels.clear();
+        assert_eq!(action.change(&before, &now, control), Some(Change::Window));
+        now.panels.push(before.panels[0]);
+        now.keyboard_owner = Some(7);
+        assert_eq!(action.change(&before, &now, control), Some(Change::Target));
+        now.keyboard_owner = Some(42);
+        now.background.push(Window {
+            id: 24,
+            ..before.panels[0]
+        });
+        assert_eq!(now.keyboard_panel(), None);
+        assert_eq!(action.change(&before, &now, control), Some(Change::Window));
+    }
+
     #[test]
     fn keyboard_follows_the_observed_panel_and_stops_if_it_closes() {
         let panel = Screen {
