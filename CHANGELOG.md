@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On Linux, an approved send or deletion no longer goes ahead if the shared screen changed during the prompt, for example the recipient. OSKV cancels it and asks you to try again. A playing video has the same effect.
+- On GNOME, **Tab** and **Esc** now answer the approval prompt. They used to reach the application underneath unless you clicked the prompt first. A Tab already held when the prompt opens approves nothing.
+- On Linux, a click on a control that the application does not name in time now needs your approval.
+- With several monitors on Linux, the bar and the approval prompt stay on the shared one, next to the target.
 - Keep the GNOME voice bar visible when muting or unmuting the microphone. The previous window keeps keyboard focus.
 - Support `./oskv debug` on Linux with private timing logs and the command's exit status.
 - Unreadable preferences no longer fall back to the defaults, which could send requests to OpenAI instead of the selected provider and overwrite saved instructions. OSKV sends and saves nothing until you read the file again or reset it. A reset keeps a copy.

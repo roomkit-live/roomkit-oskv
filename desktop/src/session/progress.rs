@@ -217,7 +217,7 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::action::{Screen, Window};
+    use crate::action::{Screen, Surfaces, Window};
     use image::{Rgb, RgbImage};
 
     fn frame(step: u8) -> Frame {
@@ -232,6 +232,7 @@ mod tests {
                     100,
                     Rgb([step.wrapping_mul(59), step.wrapping_mul(27), 0]),
                 ),
+                surfaces: Surfaces::Listed,
                 windows: vec![Window {
                     owner: 15,
                     id: 1,

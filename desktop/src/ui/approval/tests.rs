@@ -103,6 +103,84 @@ fn queued_shortcuts_are_scoped_to_the_visible_request() {
 }
 
 #[test]
+fn a_tab_held_in_the_application_cannot_approve_the_prompt_that_follows() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let (mut tab, mut up) = (Tab::HeldBeforePrompt, None);
+    // The key repeats, goes up at 300 ms, and the shortcut thread reports it
+    // late. The keyboard state alone would already have made the prompt ready.
+    tab.settle(true, &mut up, at(290));
+    tab.settle(false, &mut up, at(305));
+    tab.update(true);
+    tab.settle(false, &mut up, at(340));
+    tab.update(false);
+    assert!(tab == Tab::Ready);
+    // With no event at all, a quiet key is enough.
+    let (mut tab, mut up) = (Tab::HeldBeforePrompt, None);
+    for (held, ms) in [(false, 0), (false, 100), (true, 110), (false, 150)] {
+        tab.settle(held, &mut up, at(ms));
+        assert!(tab == Tab::HeldBeforePrompt, "{ms} ms");
+    }
+    tab.settle(false, &mut up, at(270));
+    assert!(tab == Tab::Ready);
+    // It never undoes a stroke in progress.
+    tab.update(true);
+    tab.settle(false, &mut up, at(900));
+    assert!(tab == Tab::Pressed);
+}
+
+#[test]
+fn a_prompt_that_takes_the_focus_ignores_the_repeats_of_a_held_tab() {
+    let (mut app, ctx, rx) = prompt("Send an email to Alex", false);
+    frame(&mut app, &ctx, vec![]);
+    let window = Rect::from_min_size(Pos2::ZERO, app.dimensions());
+    let mut run = |focused, events| {
+        let input = RawInput {
+            screen_rect: Some(window),
+            focused,
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            app.poll_approval(ctx, None);
+            if app.page == Page::Confirm {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    app.confirm(ui, window.shrink(PAD));
+                });
+            }
+        });
+    };
+    // egui never saw this key go down. Its first repeat looks like a stroke.
+    run(false, vec![]);
+    run(true, vec![]);
+    run(true, vec![key(Key::Tab, true, false, Modifiers::NONE)]);
+    run(true, vec![key(Key::Tab, false, false, Modifiers::NONE)]);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    // The next stroke is the user's answer.
+    run(true, vec![key(Key::Tab, true, false, Modifiers::NONE)]);
+    run(true, vec![key(Key::Tab, false, false, Modifiers::NONE)]);
+    assert_eq!(rx.try_recv(), Ok(()));
+}
+
+#[test]
+fn a_prompt_without_the_keyboard_is_never_ready_even_if_egui_reports_focus() {
+    let (mut app, ctx, _rx) = prompt("Send an email to Alex", false);
+    frame(&mut app, &ctx, vec![]);
+    let prompt = app.approval.as_mut().unwrap();
+    assert!(prompt.tab == Tab::Ready);
+    ctx.input(|input| {
+        assert!(input.focused);
+        prompt.local_keys(input, false);
+        assert!(prompt.tab == Tab::HeldBeforePrompt);
+        prompt.tab = Tab::Pressed;
+        prompt.local_keys(input, false);
+        assert!(prompt.tab == Tab::HeldBeforePrompt);
+        prompt.local_keys(input, true);
+        assert!(prompt.tab == Tab::HeldBeforePrompt, "it needs a quiet key");
+    });
+}
+
+#[test]
 fn escape_expiry_and_an_app_switch_revoke_even_a_pending_tab() {
     for reason in ["escape", "expired", "switched"] {
         let (mut app, ctx, rx) = prompt("Send an email to Alex", false);
@@ -164,7 +242,8 @@ fn clicking_the_keycap_or_close_control_still_works() {
 
 #[test]
 fn compact_prompt_flips_at_screen_edges_and_preserves_the_target() {
-    let screen = vec2(1440., 900.);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.));
+    let display = Display::test(screen, 1.);
     for call in [false, true] {
         for label in ["Delete · draft", &"W".repeat(120), &"x".repeat(1024)] {
             let (mut app, ctx, _rx) = prompt(label, call);
@@ -179,18 +258,18 @@ fn compact_prompt_flips_at_screen_edges_and_preserves_the_target() {
             );
             let p = app.approval.as_mut().unwrap();
             assert_eq!(p.tip, tip);
-            let position = p.position(screen, size);
+            let position = p.position(&display, size);
             assert!(position.x > tip.x && position.y + size.y < tip.y);
             if label.len() < 20 {
                 assert!(size.x < 300. && size.y <= 60.);
             } else {
                 assert!(size.y < 130. && p.text.rows.len() > 1);
             }
-            for x in [0., screen.x - 1.] {
-                for y in [0., screen.y - 1.] {
+            for x in [0., screen.right() - 1.] {
+                for y in [0., screen.bottom() - 1.] {
                     p.tip = pos2(x, y);
-                    let rect = Rect::from_min_size(p.position(screen, size), size);
-                    assert!(Rect::from_min_size(Pos2::ZERO, screen).contains_rect(rect));
+                    let rect = Rect::from_min_size(p.position(&display, size), size);
+                    assert!(screen.contains_rect(rect));
                     assert!(!rect.expand(4.).contains(p.tip));
                 }
             }

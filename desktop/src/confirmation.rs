@@ -6,6 +6,7 @@ use crate::{
     platform,
 };
 use serde::Deserialize;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +66,9 @@ pub enum Observed {
     Delete,
     Send,
     Shortcut,
+    /// The application did not name the control in time. It could be any of
+    /// the above, so nothing is sent without approval.
+    Unread,
 }
 
 // Only the native sheet that was actually clicked can provide this evidence.
@@ -151,6 +155,32 @@ impl Observed {
         }
     }
 
+    /// Whether the control still matches what was cleared for dispatch.
+    pub fn still_cleared(cleared: Option<Self>, action: &Action) -> bool {
+        if cleared == Some(Self::Unread) {
+            return Self::covers(cleared, Self::detect(action));
+        }
+        Self::covers(cleared, Self::settle(action))
+    }
+
+    // Approving an unread control also covers one that turns out to have no
+    // consequential name. It never covers a button that says “Delete”.
+    fn covers(cleared: Option<Self>, now: Option<Self>) -> bool {
+        now == cleared || (cleared == Some(Self::Unread) && now.is_none())
+    }
+
+    /// Ask again while the application is busy, typically just after a click.
+    pub fn settle(action: &Action) -> Option<Self> {
+        const PATIENCE: Duration = Duration::from_millis(250);
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let observed = Self::detect(action);
+            if observed != Some(Self::Unread) || Instant::now() >= deadline {
+                return observed;
+            }
+        }
+    }
+
     pub fn detect(action: &Action) -> Option<Self> {
         match action {
             Action::Click { x, y } | Action::DoubleClick { x, y } | Action::LongPress { x, y } => {
@@ -195,6 +225,11 @@ pub fn review_label(
         Some(Observed::Delete) => Some(crate::i18n::tr("Confirm deletion").into()),
         Some(Observed::Send) => Some(crate::i18n::tr("Confirm sending").into()),
         Some(Observed::Shortcut) => Some(action.description()),
+        Some(Observed::Unread) => Some(format!(
+            "{} · {}",
+            action.description(),
+            crate::i18n::tr("Unidentified control")
+        )),
         None => all.then(|| action.description()),
     })
 }
@@ -222,6 +257,7 @@ mod tests {
         };
         let screen = Screen {
             keyboard_owner: None,
+            surfaces: crate::action::Surfaces::Listed,
             windows: vec![sheet, document],
             background: vec![],
             panels: vec![],
@@ -335,6 +371,22 @@ mod tests {
         }
         let request = Confirmation::parse(Effect::SendEmail, "Alex").unwrap();
         assert!(review_label(&click, false, request.as_ref(), Some(Observed::Delete)).is_err());
+    }
+
+    #[test]
+    fn an_unread_control_needs_approval_and_never_covers_a_named_command() {
+        use Observed::*;
+        let click = Action::Click { x: 1, y: 2 };
+        let label = review_label(&click, false, None, Some(Unread)).unwrap();
+        assert!(label.unwrap().starts_with(&click.description()));
+        // The answer can arrive between the approval and the click.
+        assert!(Observed::covers(Some(Unread), Some(Unread)));
+        assert!(Observed::covers(Some(Unread), None));
+        assert!(!Observed::covers(Some(Unread), Some(Delete)));
+        // Silence is not the answer that allowed an automatic click.
+        assert!(!Observed::covers(None, Some(Unread)));
+        assert!(!Observed::covers(Some(Delete), Some(Unread)));
+        assert!(!Observed::covers(Some(Delete), None));
     }
 
     #[test]

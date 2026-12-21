@@ -61,7 +61,12 @@ impl Binding {
                 CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, key as u16)
             })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            const TAB: u32 = 0xff09;
+            code == Code::Tab && super::key_held(TAB) == Some(true)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = code;
             false

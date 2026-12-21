@@ -23,6 +23,8 @@ const KEYBOARD_INTERRUPTED: &str =
 #[cfg(target_os = "macos")]
 const INPUT_DENIED: &str = "Allow OSKV to control the Mac in Accessibility settings.";
 pub const STALE: &str = "Target changed. Remaining gestures cancelled.";
+// Pixels that may differ in reviewed content, for a blinking caret.
+const REVIEW_TOLERANCE: u32 = 75;
 
 #[cfg(target_os = "macos")]
 pub use roomkit_tools_computer_use::DesktopWindow as Window;
@@ -40,10 +42,22 @@ pub struct Window {
     pub bottom: u32,
 }
 
+/// What the capture backend can tell about the surfaces in the image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Each platform builds one of them. Tests use both.
+pub enum Surfaces {
+    /// `windows`, `background` and `panels` describe them.
+    Listed,
+    /// A single composited image. Only OSKV's own surfaces have known bounds.
+    /// `windows`, `background` and `panels` are empty and prove nothing.
+    Composited { own: Vec<Window> },
+}
+
 #[derive(Clone)]
 pub struct Screen {
     pub keyboard_owner: Option<i32>,
     pub pixels: RgbImage,
+    pub surfaces: Surfaces,
     pub windows: Vec<Window>,
     pub background: Vec<Window>,
     pub panels: Vec<Window>,
@@ -156,6 +170,28 @@ impl Screen {
             .any(|(a, b)| a.abs_diff(b) > 32)
     }
 
+    pub fn composited(&self) -> bool {
+        matches!(self.surfaces, Surfaces::Composited { .. })
+    }
+    // OSKV's bar and prompt move during a review. The application's pixels
+    // underneath them are unknown in one of the two images.
+    fn covered_by_oskv(&self, x: u32, y: u32) -> bool {
+        matches!(&self.surfaces, Surfaces::Composited { own }
+            if own.iter().any(|w| (w.left..w.right).contains(&x) && (w.top..w.bottom).contains(&y)))
+    }
+    // Any application may hold the recipient or the draft. Without window
+    // bounds, compare every pixel outside OSKV's own surfaces.
+    fn display_changed(&self, now: &Self) -> bool {
+        let (width, height) = self.pixels.dimensions();
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                self.differs(now, x, y) && !self.covered_by_oskv(x, y) && !now.covered_by_oskv(x, y)
+            })
+            .nth(REVIEW_TOLERANCE as usize)
+            .is_some()
+    }
+
     pub fn target(&self, point: Option<(u32, u32)>) -> Option<Window> {
         let mut candidates = self.windows.iter().filter(|w| {
             point.is_none_or(|(x, y)| {
@@ -174,6 +210,7 @@ pub enum Change {
     Target,
     Content,
     Desktop,
+    Shared,
 }
 
 impl Change {
@@ -185,6 +222,9 @@ impl Change {
             Self::Display => "Screen dimensions changed. Gesture cancelled.",
             Self::Desktop => {
                 "The screen changed outside the active window. Target could not be verified."
+            }
+            Self::Shared => {
+                "The shared screen keeps changing. Gesture cancelled. Pause any video and try again."
             }
         }
     }
@@ -424,8 +464,11 @@ impl ActionExt for Action {
         if let Some(reason) = self.change(before, now, control) {
             return Some(reason);
         }
-        // Without window metadata a sensitive click still needs the full
-        // display check, even when its shell button can be verified.
+        if before.composited() || now.composited() {
+            return before.display_changed(now).then_some(Change::Shared);
+        }
+        // Without an open window a sensitive click still needs the full
+        // display check, even when its menu bar item can be verified.
         if before.windows.is_empty()
             && now.windows.is_empty()
             && matches!(control, Some(Control::SystemItem { .. }))
@@ -471,7 +514,7 @@ impl ActionExt for Action {
             for y in top..bottom {
                 for x in left..right {
                     changed += u32::from(before.differs(now, x, y));
-                    if changed > 75 {
+                    if changed > REVIEW_TOLERANCE {
                         return Some(Change::Content);
                     }
                 }
@@ -493,7 +536,7 @@ impl ActionExt for Action {
         // inputs. A newly appeared destructive button has no approval.
         let hold = self.send_checked(pid, control, || {
             (!quit || self.requests_quit(pid))
-                && crate::confirmation::Observed::detect(self) == observed
+                && crate::confirmation::Observed::still_cleared(observed, self)
         })?;
         Ok(match hold {
             Some(hold) => Delivery::Holding(hold),
@@ -595,6 +638,7 @@ mod tests {
         Screen {
             keyboard_owner: Some(42),
             pixels: RgbImage::new(1512, 982),
+            surfaces: Surfaces::Listed,
             windows: vec![],
             background: vec![],
             panels: vec![Window {
@@ -688,6 +732,7 @@ mod tests {
         let panel = Screen {
             keyboard_owner: Some(42),
             pixels: image::RgbImage::new(120, 90),
+            surfaces: Surfaces::Listed,
             windows: vec![],
             panels: vec![],
             background: vec![],
@@ -723,6 +768,7 @@ mod tests {
         let before = Screen {
             keyboard_owner: Some(1),
             pixels: RgbImage::new(420, 240),
+            surfaces: Surfaces::Listed,
             windows: vec![],
             background: vec![],
             panels: vec![],
@@ -770,6 +816,7 @@ mod tests {
         let before = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(1512, 982),
+            surfaces: Surfaces::Listed,
             windows: vec![],
             background: vec![],
             panels: vec![panel],
@@ -838,6 +885,7 @@ mod tests {
         let before = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(480, 320),
+            surfaces: Surfaces::Listed,
             windows: vec![window],
             background: vec![],
             panels: vec![menu],
@@ -889,6 +937,7 @@ mod tests {
         let screen = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(900, 600),
+            surfaces: Surfaces::Listed,
             windows: vec![parent, window],
             background: vec![],
             panels: vec![],
@@ -1006,6 +1055,7 @@ mod tests {
         let before = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(900, 600),
+            surfaces: Surfaces::Listed,
             windows: vec![Window {
                 id: 1,
                 owner: 1,
@@ -1035,6 +1085,95 @@ mod tests {
         assert_eq!(
             click.review_change(&before, &now, None),
             Some(Change::Content)
+        );
+    }
+
+    fn composite(own: &[(u32, u32, u32, u32)]) -> Screen {
+        let own = own
+            .iter()
+            .zip(1..)
+            .map(|(&(left, top, right, bottom), id)| Window {
+                owner: 1,
+                id,
+                left,
+                top,
+                right,
+                bottom,
+            })
+            .collect();
+        Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(900, 600),
+            surfaces: Surfaces::Composited { own },
+            windows: vec![],
+            background: vec![],
+            panels: vec![],
+        }
+    }
+
+    fn paint(screen: &mut Screen, (left, top, right, bottom): (u32, u32, u32, u32)) {
+        for x in left..right {
+            for y in top..bottom {
+                screen.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+    }
+
+    #[test]
+    fn approval_checks_the_recipient_without_any_window_metadata() {
+        let before = composite(&[]);
+        let send = Action::Click { x: 700, y: 500 };
+        let enter = Action::Press {
+            key: "return".into(),
+        };
+        let mut now = before.clone();
+        // A caret can blink during the review.
+        paint(&mut now, (200, 125, 203, 150));
+        for (action, control) in [(&send, None), (&enter, enter.control(&before))] {
+            assert_eq!(action.review_change(&before, &now, control), None);
+        }
+        let item = Some(Control::SystemItem {
+            point: (700, 500),
+            item: 9,
+        });
+        let mut edited = now.clone();
+        paint(&mut edited, (204, 125, 224, 140));
+        for (action, control) in [
+            (&send, None),
+            (&send, item),
+            (&enter, enter.control(&before)),
+        ] {
+            // Too small for the ordinary check of the whole display.
+            assert_eq!(action.change(&before, &edited, control), None);
+            assert_eq!(
+                action.review_change(&before, &edited, control),
+                Some(Change::Shared)
+            );
+        }
+    }
+
+    #[test]
+    fn the_prompt_and_the_bar_do_not_invalidate_their_own_approval() {
+        let send = Action::Click { x: 700, y: 500 };
+        // The bar worked at the top left and comes back at the top center.
+        let (working, idle) = ((10, 10, 110, 40), (400, 10, 520, 40));
+        let mut before = composite(&[working]);
+        paint(&mut before, working);
+        let mut now = composite(&[idle]);
+        paint(&mut now, idle);
+        assert_eq!(send.review_change(&before, &now, None), None);
+        // Pixels next to the bar still count, and so does a surface that
+        // nobody identified.
+        let mut edited = now.clone();
+        paint(&mut edited, (521, 10, 541, 20));
+        assert_eq!(
+            send.review_change(&before, &edited, None),
+            Some(Change::Shared)
+        );
+        now.surfaces = Surfaces::Composited { own: vec![] };
+        assert_eq!(
+            send.review_change(&before, &now, None),
+            Some(Change::Shared)
         );
     }
 
@@ -1082,6 +1221,7 @@ mod tests {
         let old = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(800, 600),
+            surfaces: Surfaces::Listed,
             background: vec![],
             panels: vec![],
             windows: vec![win],
@@ -1131,6 +1271,7 @@ mod tests {
         let old = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(800, 600),
+            surfaces: Surfaces::Listed,
             background: vec![],
             panels: vec![],
             windows: vec![],
@@ -1151,6 +1292,7 @@ mod tests {
         let old = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(200, 200),
+            surfaces: Surfaces::Listed,
             background: vec![],
             panels: vec![],
             windows: vec![Window {
@@ -1190,6 +1332,7 @@ mod tests {
         let old = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(400, 400),
+            surfaces: Surfaces::Listed,
             windows: vec![],
             background: vec![window],
             panels: vec![],
@@ -1224,6 +1367,7 @@ mod tests {
         let old = Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(200, 200),
+            surfaces: Surfaces::Listed,
             background: vec![],
             panels: vec![],
             windows: vec![],

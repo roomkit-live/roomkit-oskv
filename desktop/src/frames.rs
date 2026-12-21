@@ -200,6 +200,7 @@ mod tests {
                 Screen {
                     keyboard_owner: None,
                     pixels: image::RgbImage::new(1, 1),
+                    surfaces: crate::action::Surfaces::Listed,
                     windows: vec![],
                     background: vec![],
                     panels: vec![],
@@ -218,6 +219,7 @@ mod tests {
                 Screen {
                     keyboard_owner: None,
                     pixels: image::RgbImage::new(2, 2),
+                    surfaces: crate::action::Surfaces::Listed,
                     windows: vec![],
                     background: vec![],
                     panels: vec![],

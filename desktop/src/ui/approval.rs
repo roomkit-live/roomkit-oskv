@@ -30,6 +30,17 @@ impl Tab {
         }
     }
 
+    // A stroke that started before the prompt can still be on its way: global
+    // shortcuts arrive up to 50 ms late and X11 repeats a held key.
+    fn settle(&mut self, held: bool, up_since: &mut Option<Instant>, now: Instant) {
+        const QUIET: Duration = Duration::from_millis(120);
+        if held || *self != Self::HeldBeforePrompt {
+            *up_since = None;
+        } else if now.duration_since(*up_since.get_or_insert(now)) >= QUIET {
+            *self = Self::Ready;
+        }
+    }
+
     fn update(&mut self, down: bool) {
         *self = match (*self, down) {
             (Self::HeldBeforePrompt, false) => Self::Ready,
@@ -46,6 +57,7 @@ pub(super) struct Prompt {
     text: Arc<Galley>,
     row: usize,
     tab: Tab,
+    tab_up_since: Option<Instant>,
     approve: Option<Binding>,
     cancel: Option<Binding>,
 }
@@ -71,21 +83,21 @@ impl Prompt {
         vec2(width, (height.ceil() + 16.).max(36.)) + Vec2::splat(2. * PAD)
     }
 
-    pub(super) fn position(&self, screen: Vec2, size: Vec2) -> Pos2 {
-        let limit = (screen - size).max(Vec2::ZERO).to_pos2();
+    pub(super) fn position(&self, display: &Display, size: Vec2) -> Pos2 {
+        let room = display.origins(size);
         let right = self.tip.x + 5.;
         let above = self.tip.y - size.y - 7.;
-        let x = if right <= limit.x {
+        let x = if right <= room.right() {
             right
         } else {
             self.tip.x - size.x - 5.
         };
-        let y = if above >= 28. {
+        let y = if above >= room.top() {
             above
         } else {
             self.tip.y + 23.
         };
-        pos2(x, y).max(pos2(0., 28.)).min(limit)
+        display.clamp(pos2(x, y), size)
     }
 
     // Register only once the resized prompt is on screen. A key already
@@ -99,12 +111,14 @@ impl Prompt {
             }
             if self.approve.is_none() || self.cancel.is_none() {
                 timing!("OSKV approval · local shortcut fallback");
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
+                if !platform::take_focus() {
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
             }
         }
-        self.tab = if ctx.input(|i| i.key_down(Key::Tab))
-            || (self.approve.is_some() && Binding::held(Code::Tab))
-        {
+        // The application under a desktop prompt had the keyboard until now,
+        // so OSKV has not seen whether Tab is already down.
+        self.tab = if self.request.pid.is_some() || ctx.input(|i| i.key_down(Key::Tab)) {
             Tab::HeldBeforePrompt
         } else {
             Tab::Ready
@@ -119,20 +133,26 @@ impl Prompt {
         );
     }
 
-    fn local_keys(&mut self, input: &InputState) {
-        if input.focused && input.key_pressed(Key::Escape) {
+    fn local_keys(&mut self, input: &InputState, focused: bool) {
+        if focused && input.key_pressed(Key::Escape) {
             self.tab = Tab::Cancelled;
             return;
         }
-        if self.tab == Tab::HeldBeforePrompt && self.approve.is_some() && !Binding::held(Code::Tab)
-        {
-            self.tab = Tab::Ready;
-        }
-        if self.approve.is_some() || matches!(self.tab, Tab::Hidden | Tab::Cancelled) {
+        if matches!(self.tab, Tab::Hidden | Tab::Cancelled) {
             return;
         }
-        if !input.focused {
-            self.tab = Tab::Ready;
+        if self.approve.is_none() && !focused {
+            // Without focus nothing tells whether Tab goes down or up.
+            self.tab = Tab::HeldBeforePrompt;
+            self.tab_up_since = None;
+            return;
+        }
+        if self.tab == Tab::HeldBeforePrompt {
+            let held = input.key_down(Key::Tab) || Binding::held(Code::Tab);
+            self.tab
+                .settle(held, &mut self.tab_up_since, Instant::now());
+        }
+        if self.approve.is_some() {
             return;
         }
         for event in &input.events {
@@ -203,26 +223,24 @@ impl Prompt {
 
 impl App {
     pub(super) fn show_approval(&mut self, ctx: &Context, request: Approval) {
-        let point = request
+        let display = Display::controlled(ctx);
+        let tip = request
             .point
-            .or_else(|| self.cursor.as_ref().and_then(overlay::Cursor::mouse_point))
-            .unwrap_or_else(|| {
-                ctx.input(|i| {
-                    let center = i.viewport().monitor_size.unwrap_or(vec2(1024., 768.)) * 0.5;
-                    (center.x as u32, center.y as u32)
-                })
-            });
-        self.aim(point, true);
+            .map(|point| display.point(point))
+            .or_else(|| self.cursor.as_ref().and_then(overlay::Cursor::mouse))
+            .unwrap_or(display.area.center());
+        self.aim(tip, true);
         let label = request
             .label
             .replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ↵ ");
         let text = ctx.fonts_mut(|fonts| fonts.layout(label, strong(13.), INK, 300.));
         self.approval = Some(Prompt {
             request,
-            tip: pos2(point.0 as f32, point.1 as f32),
+            tip,
             text,
             row: 0,
             tab: Tab::Hidden,
+            tab_up_since: None,
             approve: None,
             cancel: None,
         });
@@ -247,8 +265,9 @@ impl App {
             self.finish(Err(crate::session::FOCUS));
             return;
         }
+        let keyboard = platform::has_keyboard();
         let tab = ctx.input(|i| {
-            prompt.local_keys(i);
+            prompt.local_keys(i, keyboard.unwrap_or(i.focused));
             i.key_pressed(Key::Tab)
         });
         if tab {

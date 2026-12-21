@@ -77,6 +77,7 @@ pub fn capture(pid: i32) -> Result<Screen> {
     Ok(Screen {
         keyboard_owner: frame.keyboard_owner,
         pixels: frame.pixels,
+        surfaces: crate::action::Surfaces::Listed,
         windows: frame.windows,
         background: frame.background,
         panels: frame.panels,

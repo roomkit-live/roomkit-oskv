@@ -1,5 +1,6 @@
 mod approval;
 mod bar;
+mod display;
 mod focus;
 mod overlay;
 mod permissions;
@@ -17,6 +18,7 @@ use super::{
     session::{Approval, Event, Job, Outcome},
     voice::Mic,
 };
+use display::Display;
 use eframe::egui::*;
 use global_hotkey::{
     GlobalHotKeyEvent, HotKeyState,
@@ -98,13 +100,6 @@ pub fn size(page: Page) -> Vec2 {
         _ => vec2(972., 666.),
     }
 }
-fn panel_clear(ctx: &Context, point: Option<(u32, u32)>) -> bool {
-    point.is_none_or(|(x, y)| {
-        ctx.input(|i| i.viewport().outer_rect)
-            .is_some_and(|r| !r.expand(4.).contains(pos2(x as f32, y as f32)))
-    })
-}
-
 fn intervening(ctx: &Context) -> bool {
     ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
 }
@@ -812,7 +807,7 @@ impl App {
                 .reader()
         });
         let update = conversation.poll(video.as_ref(), mode, self.job.is_some(), |p| {
-            !intervening(ctx) && panel_clear(ctx, Some(p))
+            !intervening(ctx) && Display::controlled(ctx).panel_clear(ctx, p)
         })?;
         if mode == Mode::Live && !conversation.aiming() {
             self.avoid = None;
@@ -821,10 +816,11 @@ impl App {
             Some(LiveEvent::Preempt { stop, is_final }) => self.preempt(stop, is_final),
             Some(LiveEvent::Interrupted(reason)) => self.finish(Err(reason)),
             Some(LiveEvent::Aim(point)) => {
-                self.avoid = Some(pos2(point.0 as f32, point.1 as f32));
+                let tip = Display::controlled(ctx).point(point);
+                self.avoid = Some(tip);
                 self.previous_size = Vec2::ZERO;
                 if let Some(c) = &mut self.cursor {
-                    c.aim(point, tr("Target"));
+                    c.aim(tip, tr("Target"));
                 }
             }
             Some(LiveEvent::Sent) => {
@@ -1016,7 +1012,7 @@ impl App {
                 }
                 Event::Finished(Ok(Outcome::Reply(text))) => self.finish(Ok(text)),
                 Event::Finished(Err(error)) => self.finish(Err(error)),
-                Event::Aim(point) => self.aim(point, false),
+                Event::Aim(point) => self.aim(Display::controlled(ctx).point(point), false),
                 Event::Approval(request) => self.show_approval(ctx, request),
                 Event::Dispatch(action, control, observed, pid, created, first_in_call, reply) => {
                     self.invalidate_lookahead();
@@ -1039,24 +1035,27 @@ impl App {
             break;
         }
     }
-    fn aim(&mut self, point: (u32, u32), review: bool) {
+    fn aim(&mut self, tip: Pos2, review: bool) {
         self.invalidate_lookahead();
-        self.avoid = Some(pos2(point.0 as f32, point.1 as f32));
+        self.avoid = Some(tip);
         self.previous_size = Vec2::ZERO;
         if let Some(job) = &self.job {
             job.trace
                 .mark(if review { "approval.shown" } else { "aim" });
         }
-        timing!("OSKV pointer · aim · point={point:?} review={review}");
+        timing!("OSKV pointer · aim · point={tip:?} review={review}");
         self.aimed = Some(Instant::now());
         if let Some(c) = self.cursor.as_mut() {
-            c.aim(point, tr("Target"));
+            c.aim(tip, tr("Target"));
         }
     }
 
     fn dispatch(&mut self, ctx: &Context, mut request: Dispatch) {
         use crate::action::{ActionExt, Delivery, InputReceipt};
-        let clear = panel_clear(ctx, request.action.point());
+        let clear = request
+            .action
+            .point()
+            .is_none_or(|p| Display::controlled(ctx).panel_clear(ctx, p));
         let traveling = request.action.point().is_some()
             && self.aimed.is_some_and(|t| t.elapsed() < platform::AIM_TIME);
         let result = if !self.controls_desktop() || self.page != Page::Bar || intervening(ctx) {
@@ -1164,28 +1163,24 @@ impl App {
             _ => size(self.page),
         }
     }
-    fn bar_anchor(&self, screen: Vec2) -> Pos2 {
-        self.bar_pos.map_or(pos2(screen.x * 0.5, 32.), |p| {
-            p + vec2(size(Page::Bar).x * 0.5, 0.)
-        })
+    fn bar_anchor(&self, display: &Display) -> Pos2 {
+        self.bar_pos
+            .map_or(display.anchor(), |p| p + vec2(size(Page::Bar).x * 0.5, 0.))
     }
 
     // Reserve the full input even while the working indicator is compact.
     fn input_bounds(&self, ctx: &Context) -> Rect {
-        let screen = monitor_size(ctx);
+        let display = Display::controlled(ctx);
         let size = size(Page::Bar);
-        Rect::from_min_size(
-            place_panel(screen, size, self.bar_anchor(screen), None),
-            size,
-        )
+        Rect::from_min_size(display.place(size, self.bar_anchor(&display), None), size)
     }
 
     fn layout(&mut self, ctx: &Context, reply_height: f32) {
-        let screen = monitor_size(ctx);
+        let display = Display::controlled(ctx);
         let current = ctx.input(|i| i.viewport().outer_rect);
         let mut next = self.dimensions() + vec2(0., reply_height);
         if self.page.is_settings() {
-            next = next.min((screen - vec2(16., 56.)).max(vec2(820., 535.)));
+            next = next.min((display.area.size() - vec2(16., 56.)).max(vec2(820., 535.)));
         }
         if self.previous_size == next && self.previous_target == self.avoid {
             if self.page == Page::Bar
@@ -1199,49 +1194,21 @@ impl App {
             }
             return;
         }
-        let mut pos = (screen - next) * 0.5;
-        if let Some(prompt) = &self.approval {
-            pos = prompt.position(screen, next).to_vec2();
+        let pos = if let Some(prompt) = &self.approval {
+            prompt.position(&display, next)
         } else if matches!(self.page, Page::Bar | Page::Permissions | Page::Repair) {
-            pos = place_panel(screen, next, self.bar_anchor(screen), self.avoid).to_vec2();
+            display.place(next, self.bar_anchor(&display), self.avoid)
         } else {
-            pos = pos.max(vec2(0., 28.)).min((screen - next).max(Vec2::ZERO));
-        }
+            display.clamp(display.area.center() - next * 0.5, next)
+        };
         // The same native window hosts settings, the bar and approvals.
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(self.page.level()));
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(next));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos.to_pos2()));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
         self.previous_size = next;
         self.previous_target = self.avoid;
         ctx.request_repaint();
     }
-}
-fn monitor_size(ctx: &Context) -> Vec2 {
-    ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1024., 768.)))
-}
-
-// Only a gesture target can displace the bar. Replies avoid the input instead.
-fn place_panel(screen: Vec2, size: Vec2, anchor: Pos2, target: Option<Pos2>) -> Pos2 {
-    let limit = (screen - size).max(Vec2::ZERO).to_pos2();
-    let base = pos2(anchor.x - size.x / 2., anchor.y)
-        .max(pos2(0., 28.))
-        .min(limit);
-    let Some(obstacle) = target else { return base };
-    let candidates = [
-        base,
-        pos2(0., base.y),
-        pos2(limit.x, base.y),
-        pos2(base.x, limit.y),
-        pos2(base.x, 28.),
-    ];
-    candidates
-        .into_iter()
-        .find(|&origin| {
-            !Rect::from_min_size(origin, size)
-                .expand(38.)
-                .contains(obstacle)
-        })
-        .unwrap_or(base)
 }
 impl eframe::App for App {
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
@@ -1764,27 +1731,6 @@ mod tests {
                 .iter()
                 .any(|cmd| matches!(cmd, ViewportCommand::OuterPosition(_)))
         );
-    }
-
-    #[test]
-    fn panels_dodge_the_target_without_changing_the_anchor() {
-        let screen = vec2(1512., 982.);
-        let anchor = pos2(756., 32.);
-        for size in [size(Page::Bar), vec2(176., 60.)] {
-            let usual = place_panel(screen, size, anchor, None);
-            assert_eq!(usual.y, 32.);
-            for point in [pos2(756., 60.), pos2(850., 100.), pos2(345., 840.)] {
-                let origin = place_panel(screen, size, anchor, Some(point));
-                assert!(!Rect::from_min_size(origin, size).expand(4.).contains(point));
-                assert!(
-                    origin.x >= 0.
-                        && origin.y >= 0.
-                        && origin.x + size.x <= screen.x
-                        && origin.y + size.y <= screen.y
-                );
-            }
-            assert_eq!(place_panel(screen, size, anchor, None), usual);
-        }
     }
 
     #[test]

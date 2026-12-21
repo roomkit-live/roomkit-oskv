@@ -1,7 +1,10 @@
 //! One PipeWire reader per active request. The portal owns the consent,
 //! including when there is no reader (idle bar or settings).
-use super::{current, portal::Portal};
-use crate::{action::Screen, config::Result};
+use super::{current, display, portal::Portal};
+use crate::{
+    action::{Screen, Surfaces},
+    config::Result,
+};
 use image::RgbImage;
 use pipewire as pw;
 use pw::{
@@ -46,6 +49,9 @@ impl Capture {
             pixels,
             // The portal exposes composited pixels, never window identities.
             // Keep the whole-display and local pixel checks.
+            surfaces: Surfaces::Composited {
+                own: display::own_surfaces(&portal.monitor),
+            },
             windows: Vec::new(),
             background: Vec::new(),
             panels: Vec::new(),

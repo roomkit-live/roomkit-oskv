@@ -115,12 +115,11 @@ impl Cursor {
         Some((point, self.host.area(point)?))
     }
 
-    pub(super) fn mouse_point(&self) -> Option<(u32, u32)> {
-        self.host.mouse().map(|p| (p.x as u32, p.y as u32))
+    pub(super) fn mouse(&self) -> Option<Pos2> {
+        self.host.mouse()
     }
 
-    pub(super) fn aim(&mut self, (x, y): (u32, u32), label: &'static str) {
-        let end = pos2(x as f32, y as f32);
+    pub(super) fn aim(&mut self, end: Pos2, label: &'static str) {
         let start = self
             .pointer
             .position

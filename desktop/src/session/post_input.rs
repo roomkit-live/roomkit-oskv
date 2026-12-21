@@ -51,7 +51,7 @@ impl PostInput {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use crate::action::Screen;
+    use crate::action::{Screen, Surfaces};
     fn frame(pid: i32, started: Instant) -> Frame {
         Frame {
             number: 1,
@@ -60,6 +60,7 @@ mod tests {
             screen: Screen {
                 keyboard_owner: Some(pid),
                 pixels: Default::default(),
+                surfaces: Surfaces::Listed,
                 windows: vec![],
                 background: vec![],
                 panels: vec![],

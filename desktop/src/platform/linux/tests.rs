@@ -1,16 +1,19 @@
 use super::*;
 use crate::{
-    action::{Action, ActionExt, Change, Control, STALE},
+    action::{Action, ActionExt, Change, Control, STALE, Surfaces},
     confirmation::Observed,
     frames::LiveScreen,
 };
 use std::{thread::sleep, time::Instant};
 use x11rb::{
     connection::Connection,
-    properties::WmHints,
+    properties::{WmHints, WmSizeHints, WmSizeHintsSpecification},
     protocol::{
         Event,
-        xproto::{AtomEnum, ConnectionExt, CreateWindowAux, EventMask, PropMode, WindowClass},
+        xproto::{
+            AtomEnum, ColormapAlloc, ConfigureWindowAux, ConnectionExt, CreateWindowAux, EventMask,
+            PropMode, WindowClass,
+        },
     },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
@@ -28,41 +31,63 @@ fn wait_for(condition: impl Fn() -> bool) {
     }
 }
 
+// Like the real bar, a window with an alpha channel and no title bar. Mutter
+// adds its own shadow or frame to any other kind, and reparents a framed
+// window that becomes a dock.
 fn test_bar() -> (RustConnection, u32) {
     let (x, screen) = x11rb::connect(None).unwrap();
-    let root = x.setup().roots[screen].root;
+    let screen = &x.setup().roots[screen];
+    let argb = screen
+        .allowed_depths
+        .iter()
+        .find(|depth| depth.depth == 32)
+        .unwrap()
+        .visuals[0]
+        .visual_id;
+    let colormap = x.generate_id().unwrap();
+    x.create_colormap(ColormapAlloc::NONE, colormap, screen.root, argb)
+        .unwrap()
+        .check()
+        .unwrap();
     let window = x.generate_id().unwrap();
     x.create_window(
-        x11rb::COPY_DEPTH_FROM_PARENT,
+        32,
         window,
-        root,
+        screen.root,
         200,
         50,
         300,
         60,
         0,
         WindowClass::INPUT_OUTPUT,
-        0,
-        // Give XWayland a painted surface to deliver pointer events to.
+        argb,
+        // XWayland shows nothing before the first pixels.
         &CreateWindowAux::new()
-            .background_pixel(0x332244)
+            .background_pixel(0xff20_4080)
+            .border_pixel(0)
+            .colormap(colormap)
             .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::BUTTON_PRESS),
     )
     .unwrap()
     .check()
     .unwrap();
-    // Match winit's undecorated bar. Otherwise Mutter has to remove a
-    // title bar and reparent this test window when it becomes a dock.
-    let motif = x
+    let hints = x
         .intern_atom(false, b"_MOTIF_WM_HINTS")
         .unwrap()
         .reply()
         .unwrap()
         .atom;
-    x.change_property32(PropMode::REPLACE, window, motif, motif, &[2, 0, 0, 0, 0])
-        .unwrap()
-        .check()
-        .unwrap();
+    const DECORATIONS: u32 = 2;
+    x.change_property32(
+        PropMode::REPLACE,
+        window,
+        hints,
+        hints,
+        &[DECORATIONS, 0, 0, 0, 0],
+    )
+    .unwrap()
+    .check()
+    .unwrap();
     focus::attach(window).unwrap();
     (x, window)
 }
@@ -169,6 +194,70 @@ fn exercise_voice_controls(x: &RustConnection, window: u32, click: &Action) {
         assert_eq!(front(), Some(target), "microphone click changed focus");
     }
     voice_panel(false);
+}
+
+// The entry has the focus and stands for a recipient. Nothing but its pixels
+// can tell that it changed.
+fn exercise_review(x: &RustConnection, bar: u32, reader: &crate::frames::Reader) {
+    let current = || {
+        reader
+            .latest(front().unwrap(), Some(Instant::now()))
+            .unwrap()
+    };
+    let submit = Action::Click { x: 1100, y: 225 };
+    let planned = current();
+    let Surfaces::Composited { own } = &planned.screen.surfaces else {
+        panic!("the portal does not list windows");
+    };
+    assert_eq!(own.len(), 1, "expected the bar alone: {own:?}");
+
+    // OSKV's own window moves out of the way during a review.
+    WmSizeHints {
+        position: Some((WmSizeHintsSpecification::UserSpecified, 700, 500)),
+        ..Default::default()
+    }
+    .set_normal_hints(x, bar)
+    .unwrap()
+    .check()
+    .unwrap();
+    let aux = ConfigureWindowAux::new().x(700).y(500);
+    x.configure_window(bar, &aux).unwrap().check().unwrap();
+    wait_for(|| current().screen.surfaces != planned.screen.surfaces);
+    wait_for(|| {
+        submit
+            .review_change(&planned.screen, &current().screen, None)
+            .is_none()
+    });
+
+    let edit = Action::Type {
+        text: "!!!!".into(),
+    };
+    send(&edit, || Ok(())).unwrap();
+    wait_for(|| {
+        submit.review_change(&planned.screen, &current().screen, None) == Some(Change::Shared)
+    });
+    // The ordinary check allows as much, so it cannot protect a recipient.
+    assert_eq!(
+        submit.change(&planned.screen, &current().screen, None),
+        None
+    );
+}
+
+fn exercise_busy_application(home: &std::path::Path) {
+    let click = Action::Click { x: 550, y: 225 };
+    assert_eq!(Observed::settle(&click), None);
+    std::fs::write(home.join("freeze"), []).unwrap();
+    wait_for(|| !home.join("freeze").exists());
+    assert_eq!(Observed::settle(&click), Some(Observed::Unread));
+    wait_for(|| Observed::detect(&click).is_none());
+}
+
+fn exercise_prompt_focus(x: &RustConnection, window: u32) {
+    assert!(front().is_some());
+    assert_eq!(has_keyboard(), Some(false));
+    assert!(take_focus());
+    wait_for(|| has_keyboard() == Some(true));
+    check_handoff(x, window);
 }
 
 fn exercise_launcher(reader: &crate::frames::Reader, home: &std::path::Path) {
@@ -325,6 +414,9 @@ fn isolated_portal() {
     }
     let events = std::fs::read_to_string(home.join("events")).unwrap();
     assert_eq!(events, "clicked\nBonjour été\nTest\n");
+    exercise_review(&x, window, &reader);
+    exercise_busy_application(&home);
+    exercise_prompt_focus(&x, window);
     if home
         .join(".local/share/applications/fixture-browser.desktop")
         .exists()

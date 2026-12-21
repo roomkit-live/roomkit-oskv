@@ -3,6 +3,7 @@
 //! reader or reading the desktop tree. Only inspect the proposed control.
 mod shell;
 
+use crate::platform::hit_test::Labels;
 use atspi_connection::{
     AccessibilityConnection,
     common::{
@@ -20,7 +21,11 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
+use tokio::time::error::Elapsed;
 use zbus::{Connection, Proxy};
+
+// Time for an application to describe the control under a gesture.
+const ANSWER: Duration = Duration::from_millis(55);
 
 #[derive(Default)]
 struct Active {
@@ -98,36 +103,36 @@ pub(super) fn identity(xid: u32) -> i32 {
     (hash.finish() as i32) | i32::MIN
 }
 
-fn shell_item(point: (u32, u32)) -> Option<shell::Item> {
-    let (bus, stage) = {
-        let active = ACTIVE.lock().ok()?;
-        (active.connection.clone()?, active.shell.clone()?)
-    };
-    let size = super::current().ok()?.monitor.size;
-    crate::runtime().block_on(async {
-        tokio::time::timeout(
-            Duration::from_millis(55),
-            shell::item(&bus, &stage, point, size),
-        )
-        .await
+// `Err` means that the shell did not answer in time.
+fn shell_item(point: (u32, u32)) -> Result<Option<shell::Item>, Elapsed> {
+    let known = ACTIVE
+        .lock()
         .ok()
-        .flatten()
+        .and_then(|active| active.connection.clone().zip(active.shell.clone()))
+        .zip(super::current().ok());
+    let Some(((bus, stage), portal)) = known else {
+        return Ok(None);
+    };
+    let size = portal.monitor.size;
+    crate::runtime().block_on(async {
+        tokio::time::timeout(ANSWER, shell::item(&bus, &stage, point, size)).await
     })
 }
 
 pub(crate) fn system_item(point: (u32, u32)) -> Option<u64> {
-    Some(shell_item(point)?.identity)
+    Some(shell_item(point).ok()??.identity)
 }
 
-pub(crate) fn button_labels(point: (u32, u32)) -> Option<Vec<String>> {
+pub(in crate::platform) fn button_labels(point: (u32, u32)) -> Labels {
     let mut labels = labels(Some(point));
-    if let Some(item) = shell_item(point) {
-        labels.get_or_insert_default().push(item.label);
+    match shell_item(point) {
+        Ok(item) => labels.names.extend(item.map(|item| item.label)),
+        Err(_) => labels.answered = false,
     }
     labels
 }
 
-pub(crate) fn focused_labels() -> Option<Vec<String>> {
+pub(in crate::platform) fn focused_labels() -> Labels {
     labels(None)
 }
 
@@ -162,42 +167,54 @@ async fn name(bus: &Connection, node: &ObjectRef) -> Option<String> {
         .ok()
 }
 
-fn labels(point: Option<(u32, u32)>) -> Option<Vec<String>> {
-    let (bus, mut target) = {
-        let active = ACTIVE.lock().ok()?;
-        let window = active.window.as_ref()?;
-        let item = match point {
-            Some(_) => window,
-            None => active.field.as_ref().filter(|f| f.name == window.name)?,
-        };
-        (active.connection.clone()?, item.clone())
+// The application to ask, and where to start. There is none when no active
+// window is known to accessibility.
+fn target(point: Option<(u32, u32)>) -> Option<(Connection, ObjectRef)> {
+    let active = ACTIVE.lock().ok()?;
+    let window = active.window.as_ref()?;
+    let item = match point {
+        Some(_) => window,
+        None => active.field.as_ref().filter(|f| f.name == window.name)?,
     };
-    crate::runtime().block_on(async {
-        tokio::time::timeout(Duration::from_millis(55), async {
-            let mut labels = Vec::new();
-            // Several toolkits report an inner label instead of the button.
-            for _ in 0..10 {
-                if let Some((x, y)) = point {
-                    let Some(hit) = child_at(&bus, &target, (x, y)).await else {
-                        break;
-                    };
-                    target = hit;
-                }
-                if let Some(label) = name(&bus, &target).await {
-                    labels.push(label);
-                }
-                if point.is_none()
-                    || labels
-                        .last()
-                        .is_some_and(|s| crate::confirmation::Observed::from_label(s).is_some())
-                {
-                    break;
-                }
-            }
-            Some(labels)
+    Some((active.connection.clone()?, item.clone()))
+}
+
+fn labels(point: Option<(u32, u32)>) -> Labels {
+    let mut names = Vec::new();
+    let Some((bus, start)) = target(point) else {
+        return Labels::from(None);
+    };
+    let answered = crate::runtime()
+        .block_on(async {
+            tokio::time::timeout(ANSWER, read_names(&bus, start, point, &mut names)).await
         })
-        .await
-        .ok()
-        .flatten()
-    })
+        .is_ok();
+    Labels { names, answered }
+}
+
+async fn read_names(
+    bus: &Connection,
+    mut target: ObjectRef,
+    point: Option<(u32, u32)>,
+    names: &mut Vec<String>,
+) {
+    // Several toolkits report an inner label instead of the button.
+    for _ in 0..10 {
+        if let Some(point) = point {
+            let Some(hit) = child_at(bus, &target, point).await else {
+                return;
+            };
+            target = hit;
+        }
+        if let Some(label) = name(bus, &target).await {
+            names.push(label);
+        }
+        if point.is_none()
+            || names
+                .last()
+                .is_some_and(|s| crate::confirmation::Observed::from_label(s).is_some())
+        {
+            return;
+        }
+    }
 }

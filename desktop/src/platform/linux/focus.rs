@@ -9,8 +9,8 @@ use x11rb::{
     connection::Connection,
     properties::WmHints,
     protocol::xproto::{
-        AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, MapState,
-        PropMode,
+        AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask,
+        GetKeyboardMappingReply, MapState, PropMode,
     },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
@@ -18,6 +18,7 @@ use x11rb::{
 
 x11rb::atom_manager! {
     Atoms: AtomCookies {
+        _NET_ACTIVE_WINDOW,
         _NET_WM_STATE,
         _NET_WM_STATE_ABOVE,
         _NET_WM_WINDOW_TYPE,
@@ -26,10 +27,10 @@ x11rb::atom_manager! {
     }
 }
 
-struct Bar {
-    connection: RustConnection,
-    window: u32,
-    root: u32,
+pub(super) struct Bar {
+    pub connection: RustConnection,
+    pub window: u32,
+    pub root: u32,
     atoms: Atoms,
     handoff: Mutex<Option<Handoff>>,
     panel: Option<Mutex<bool>>,
@@ -41,6 +42,13 @@ struct Handoff {
 }
 
 static BAR: OnceLock<Bar> = OnceLock::new();
+
+// Who asks, in requests to the window manager.
+const APPLICATION: u32 = 1;
+
+pub(super) fn bar() -> Option<&'static Bar> {
+    BAR.get()
+}
 
 pub(super) fn available() -> bool {
     BAR.get().is_some()
@@ -177,13 +185,24 @@ impl Bar {
     // original level without activating the window.
     fn restore_level(&self) -> Option<()> {
         const ADD: u32 = 1;
-        const APPLICATION: u32 = 1;
-        let event = ClientMessageEvent::new(
-            32,
-            self.window,
+        self.ask_window_manager(
             self.atoms._NET_WM_STATE,
             [ADD, self.atoms._NET_WM_STATE_ABOVE, 0, APPLICATION, 0],
-        );
+        )
+    }
+
+    // Winit does not notice that the bar lost the focus when it was remapped,
+    // so eframe drops its own request. The prompt would show Tab and Esc while
+    // both keys still go to the application underneath.
+    fn activate(&self) -> Option<()> {
+        self.ask_window_manager(
+            self.atoms._NET_ACTIVE_WINDOW,
+            [APPLICATION, x11rb::CURRENT_TIME, 0, 0, 0],
+        )
+    }
+
+    fn ask_window_manager(&self, request: u32, data: [u32; 5]) -> Option<()> {
+        let event = ClientMessageEvent::new(32, self.window, request, data);
         self.connection
             .send_event(
                 false,
@@ -231,6 +250,17 @@ pub fn restore(_: Option<i32>) {
     }
 }
 
+/// Give the keyboard to an approval prompt.
+pub fn take_focus() -> bool {
+    BAR.get().and_then(Bar::activate).is_some()
+}
+
+/// Whether the prompt really has the keyboard. See `Bar::activate`.
+pub fn has_keyboard() -> Option<bool> {
+    let bar = BAR.get()?;
+    Some(bar.focus() == Some(bar.window))
+}
+
 pub fn front() -> Option<i32> {
     let bar = BAR.get()?;
     bar.settle()?;
@@ -239,18 +269,37 @@ pub fn front() -> Option<i32> {
     (target != bar.window).then(|| super::inspect::identity(target))
 }
 
-pub(super) fn supports(symbols: &[i32]) -> Option<bool> {
-    let x = &BAR.get()?.connection;
+fn keyboard(x: &RustConnection) -> Option<GetKeyboardMappingReply> {
     let keys = x.setup();
     let count = keys
         .max_keycode
         .checked_sub(keys.min_keycode)?
         .checked_add(1)?;
-    let map = x
-        .get_keyboard_mapping(keys.min_keycode, count)
+    x.get_keyboard_mapping(keys.min_keycode, count)
         .ok()?
         .reply()
-        .ok()?;
+        .ok()
+}
+
+/// Whether X11 sees this key down. XWayland only knows the keyboard while one
+/// of its windows has the focus.
+pub fn key_held(symbol: u32) -> Option<bool> {
+    let x = &BAR.get()?.connection;
+    let map = keyboard(x)?;
+    let down = x.query_keymap().ok()?.reply().ok()?.keys;
+    let width = usize::from(map.keysyms_per_keycode).max(1);
+    Some(
+        map.keysyms
+            .chunks(width)
+            .zip(usize::from(x.setup().min_keycode)..)
+            .any(|(symbols, code)| {
+                symbols.contains(&symbol) && down[code / 8] & (1 << (code % 8)) != 0
+            }),
+    )
+}
+
+pub(super) fn supports(symbols: &[i32]) -> Option<bool> {
+    let map = keyboard(&BAR.get()?.connection)?;
     Some(
         symbols
             .iter()

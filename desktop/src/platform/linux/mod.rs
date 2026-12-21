@@ -1,5 +1,6 @@
 //! A portal session belongs to the app. Its frame reader belongs to one
 //! active request. Revocation invalidates pending input as well as capture.
+mod display;
 mod focus;
 mod input;
 mod inspect;
@@ -8,10 +9,14 @@ mod portal;
 mod video;
 
 use crate::config::Result;
-pub use focus::{focused_pid, front, register, restore, voice_panel};
+pub use display::shared_display;
+pub use focus::{
+    focused_pid, front, has_keyboard, key_held, register, restore, take_focus, voice_panel,
+};
 use futures_util::StreamExt;
 pub use input::{PointerHold, Travel, send};
-pub(crate) use inspect::{button_labels, focused_labels, system_item};
+pub(crate) use inspect::system_item;
+pub(super) use inspect::{button_labels, focused_labels};
 use portal::Portal;
 use std::{
     sync::{Arc, Mutex},

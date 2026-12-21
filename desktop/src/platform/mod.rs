@@ -107,6 +107,22 @@ pub fn system_item(_: (u32, u32)) -> Option<u64> {
 pub fn focused_pid() -> Option<i32> {
     None
 }
+/// Ask the window manager for the keyboard. False if eframe has to do it.
+#[cfg(not(target_os = "linux"))]
+pub fn take_focus() -> bool {
+    false
+}
+/// None if eframe knows whether OSKV has the keyboard.
+#[cfg(not(target_os = "linux"))]
+pub fn has_keyboard() -> Option<bool> {
+    None
+}
+/// Bounds of the controlled monitor on the desktop that holds OSKV's windows,
+/// and the size of one screenshot pixel there. None for the main monitor.
+#[cfg(not(target_os = "linux"))]
+pub fn shared_display() -> Option<(eframe::egui::Rect, f32)> {
+    None
+}
 #[cfg(not(target_os = "macos"))]
 pub fn sheet_button(
     _: (u32, u32),

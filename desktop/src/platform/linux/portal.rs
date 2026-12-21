@@ -31,10 +31,22 @@ pub struct Portal {
 pub struct Monitor {
     pub node: u32,
     pub size: (u32, u32),
+    /// Top-left corner among all monitors, if the desktop reports it.
+    pub position: Option<(i32, i32)>,
     explicit_logical_size: bool,
 }
 
 impl Monitor {
+    #[cfg(test)]
+    pub fn test(size: (u32, u32), position: Option<(i32, i32)>) -> Self {
+        Self {
+            node: 1,
+            size,
+            position,
+            explicit_logical_size: false,
+        }
+    }
+
     fn selected(mut response: Properties) -> Option<Self> {
         let devices = u32::try_from(response.remove("devices")?).ok()?;
         if devices & DEVICES != DEVICES {
@@ -54,6 +66,7 @@ impl Monitor {
         Some(Self {
             node,
             explicit_logical_size,
+            position: info.remove("position").and_then(|p| p.try_into().ok()),
             size: (w as u32, h as u32),
         })
     }
@@ -221,6 +234,7 @@ mod tests {
             Some(Monitor {
                 node: 1,
                 explicit_logical_size: false,
+                position: None,
                 size: (1920, 1080)
             })
         );

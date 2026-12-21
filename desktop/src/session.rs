@@ -631,10 +631,15 @@ impl Worker {
             let multi = actions.len() > 1;
             for (index, action) in actions.into_iter().enumerate() {
                 self.check()?;
-                let observed = Observed::detect(&action);
+                let observed = Observed::settle(&action);
                 let sensitive = request.is_some() || observed.is_some();
+                // An unread control needs an approval for the exact screen it
+                // was read on. It is otherwise an ordinary gesture that the
+                // model may repeat or plan again.
+                let consequential =
+                    request.is_some() || observed.is_some_and(|o| o != Observed::Unread);
                 pending.check(&action, sensitive)?;
-                if sensitive
+                if consequential
                     && (multi
                         || matches!(
                             action,
@@ -723,7 +728,7 @@ impl Worker {
                             round,
                         );
                         telemetry.mark("replan");
-                        pending.refresh(why, sensitive)?;
+                        pending.refresh(why, consequential)?;
                         expected = Some(pid);
                         fence = Some(fresh.started);
                         continue 'plan;
@@ -765,8 +770,10 @@ impl Worker {
                     trace(&format!("retry reason={why:?}"), round);
                     // Returning focus from the approval prompt can temporarily
                     // change selection colors. Only wait for the original
-                    // sheet image to return. Never accept a new baseline.
+                    // image to return. Never accept a new baseline. A Linux
+                    // image also shows the prompt fade and buttons light up.
                     let sheet = matches!(control, Some(Control::Sheet { .. }));
+                    let prompted = review && screen.composited();
                     let deadline = check_after + Duration::from_millis(650);
                     loop {
                         self.check()?;
@@ -774,18 +781,17 @@ impl Worker {
                         let Some(why) = change(&next.screen) else {
                             break;
                         };
-                        if sheet
-                            && why == Change::Content
+                        if (prompted || sheet && why == Change::Content)
                             && Instant::now() < deadline
                             && platform::front() == Some(pid)
                         {
                             continue;
                         }
-                        if sensitive || platform::front() != Some(pid) {
+                        if consequential || platform::front() != Some(pid) {
                             trace(&format!("cancel reason={why:?}"), round);
                             return Err(why.message());
                         }
-                        pending.refresh(why, sensitive).inspect_err(|_| {
+                        pending.refresh(why, consequential).inspect_err(|_| {
                             trace(&format!("cancel reason={why:?}"), round);
                         })?;
                         telemetry.mark("replan");
@@ -907,7 +913,7 @@ fn foreground() -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::action::{Screen, Window};
+    use crate::action::{Screen, Surfaces, Window};
     use crate::frames::LiveScreen;
     use image::RgbImage;
 
@@ -997,6 +1003,7 @@ mod tests {
                         screen: Screen {
                             keyboard_owner: Some(42),
                             pixels: RgbImage::new(100, 100),
+                            surfaces: Surfaces::Listed,
                             windows: if panel { vec![] } else { vec![bounds] },
                             background: vec![],
                             panels: if panel { vec![bounds] } else { vec![] },
@@ -1056,6 +1063,7 @@ mod tests {
         let mut screen = Screen {
             keyboard_owner: Some(42),
             pixels: RgbImage::new(100, 100),
+            surfaces: Surfaces::Listed,
             windows: vec![sheet, document],
             background: vec![],
             panels: vec![],
@@ -1104,6 +1112,7 @@ mod tests {
         let screen = Screen {
             keyboard_owner: Some(42),
             pixels: RgbImage::new(10, 10),
+            surfaces: Surfaces::Listed,
             windows: vec![sheet],
             background: vec![],
             panels: vec![],

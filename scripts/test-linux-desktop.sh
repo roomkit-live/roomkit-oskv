@@ -111,6 +111,7 @@ busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/
 sleep 2
 python3 - <<'PY' &
 from pathlib import Path
+import time
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
@@ -125,6 +126,14 @@ box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 button = Gtk.Button(label="Click here")
 entry = Gtk.Entry()
 
+def freeze():
+    # An application that is too busy to describe its own controls.
+    request = Path.home() / "freeze"
+    if request.exists():
+        request.unlink()
+        time.sleep(1)
+    return True
+
 def refresh():
     if not (Path.home() / "refresh").exists():
         return True
@@ -134,6 +143,7 @@ def refresh():
     return False
 
 GLib.timeout_add(50, refresh)
+GLib.timeout_add(20, freeze)
 button.connect("clicked", lambda _: record("clicked"))
 entry.connect("activate", lambda field: record(field.get_text()))
 for widget in [button, entry]:

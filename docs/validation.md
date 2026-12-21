@@ -18,7 +18,7 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
 
 ## Linux desktop control
 
-Run `./scripts/test-linux-desktop.sh` on Ubuntu with GNOME Shell 50, XWayland, PipeWire, WirePlumber, xdg-desktop-portal-gnome, dbus-run-session, Python PyGObject, AT-SPI and GTK 3. The script runs a private headless compositor, session bus, portal and test app. It handles one consent dialog, restores the grant, checks that returning focus twice keeps the bar on top without a GNOME attention banner, validates live capture, clicks a GTK button, types accented text, uses Control+A and closes the portal. No account or audio hardware is required.
+Run `./scripts/test-linux-desktop.sh` on Ubuntu with GNOME Shell 50, XWayland, PipeWire, WirePlumber, xdg-desktop-portal-gnome, dbus-run-session, Python PyGObject, AT-SPI and GTK 3. The script runs a private headless compositor, session bus, portal and test app. It handles one consent dialog, restores the grant, checks that returning focus twice keeps the bar on top without a GNOME attention banner, validates live capture, clicks a GTK button, types accented text, uses Control+A and closes the portal. It also edits a field after a gesture was planned and checks that the review refuses it, stops the application from answering accessibility requests, and gives the keyboard to the bar as the approval prompt does. No account or audio hardware is required.
 
 With Ubuntu Dock installed, the test also changes a maximized window while targeting a launcher. It checks that a different button identity cancels dispatch and the original button launches the test application. Run `./scripts/test-linux-desktop.sh --chrome` with Google Chrome installed to use a disposable browser profile. The test reads the scroll position from the background color of a focused local page. Only scrolling inside the lower-right pane updates the position. It checks two downward scrolls followed by one upward scroll.
 
@@ -27,6 +27,14 @@ Run `OSKV_TEST_SCALE=2 ./scripts/test-linux-desktop.sh --chrome` with `python3-d
 On GNOME, focus a text editor, start `./oskv debug` and click the waveform. Mute and unmute several times. Check that the bar stays visible, the editor retains keyboard focus and the log shows no remap during those clicks. Hang up, click the command field and verify that it accepts typing. Close OSKV and check the exit status in the log printed at startup.
 
 For a manual test, use an isolated desktop. Open `./oskv settings` with a test account. Refuse sharing and check that a typed request stays in the bar. Grant both access types under General and repeat. Ask OSKV to click a button and type in a disposable document. Repeat by voice with the [Linux model](models.md#speech-on-linux). Verify the approval prompt with **Review every gesture**, interrupt a gesture with Esc and stop sharing in GNOME. Verify that the next request points back to permissions. The offline demo must never request access.
+
+Check the approval prompt on GNOME with a mock form that has a recipient, a draft and a send button. Ask OSKV to send it.
+
+- Press and release Tab without clicking the prompt first. Expect one click on the button. Repeat with Esc and expect none.
+- Hold Tab while the prompt opens, then release it. Nothing should be sent.
+- Change the recipient from a script while the prompt is visible, then press Tab. Expect a cancellation that mentions the shared screen.
+- Play a video next to the form. Expect the same message and no prompt.
+- With two monitors, share the one on the right. The bar and the prompt should appear there, next to the target.
 
 To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` that holds an invalid `oskv/preferences.json`. The panel must show its path and the bar must refuse to send. Correct the file and choose **Read again**. Damage `providers.json` and choose **Reset**. Verify that a copy remains, the other file is unchanged and **Providers and keys** opens.
 

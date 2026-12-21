@@ -1,5 +1,5 @@
 use super::*;
-use crate::action::Screen;
+use crate::action::{Screen, Surfaces};
 use image::RgbImage;
 pub(super) fn frame(number: u64) -> Frame {
     Frame {
@@ -9,6 +9,7 @@ pub(super) fn frame(number: u64) -> Frame {
         screen: Screen {
             keyboard_owner: None,
             pixels: RgbImage::new(120, 120),
+            surfaces: Surfaces::Listed,
             windows: vec![],
             background: vec![],
             panels: vec![],
