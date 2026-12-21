@@ -20,8 +20,9 @@ pub(crate) struct Dialogue {
     active: Option<Exchange>,
 }
 
-// Preserve the initial subject and the latest correction on long turns.
-fn excerpt(text: &str, limit: usize) -> String {
+// Preserve the initial subject and the latest correction on long spoken requests.
+fn request_excerpt(text: &str) -> String {
+    let limit = 512;
     if text.chars().count() <= limit {
         return text.to_owned();
     }
@@ -39,7 +40,7 @@ impl Dialogue {
     pub(crate) fn begin(&mut self, command: &Command) {
         if let Command::Transcript { text, receipts, .. } = command {
             self.active = Some(Exchange {
-                user: excerpt(text, 512),
+                user: request_excerpt(text),
                 sent_inputs: receipts.len(),
                 oskv: None,
             });
@@ -48,7 +49,7 @@ impl Dialogue {
 
     pub(crate) fn incorporate(&mut self, segment: &str) {
         if let Some(turn) = &mut self.active {
-            turn.user = excerpt(&format!("{}\n{segment}", turn.user), 512);
+            turn.user = request_excerpt(&format!("{}\n{segment}", turn.user));
         }
     }
 
@@ -69,16 +70,19 @@ impl Dialogue {
             return;
         };
         if success {
-            turn.oskv = displayed.map(|text| excerpt(text, 192));
+            // The planner already bounds replies to caption::MAX_CHARS. Cutting
+            // out the middle can silently remove or corrupt an exact value.
+            turn.oskv = displayed.map(str::to_owned);
             if self.recent.len() == TURNS {
                 self.recent.pop_front();
             }
             self.recent.push_back(turn);
         }
         timing!(
-            "OSKV voice · dialogue turns={} displayed={}",
+            "OSKV voice · dialogue turns={} displayed={} reply_chars={}",
             self.recent.len(),
-            displayed.is_some()
+            displayed.is_some(),
+            displayed.map_or(0, |reply| reply.chars().count())
         );
     }
 
@@ -126,11 +130,42 @@ mod tests {
     }
 
     #[test]
+    fn a_contact_in_the_middle_of_a_reply_survives_switching_apps() {
+        let mut history = Dialogue::default();
+        let details = "Studio North, 123 Example Street, Suite 500, Montréal. \
+                       The contact for questions about upcoming workshops is Sam Li.\n\
+                       Email: sam+studio@example.org\n\
+                       The studio is open from 9 am to 5 pm Monday through Friday. \
+                       Weekend visits are available by appointment.";
+        history.begin(&command("Read the contact details."));
+        history.finish(true, Some(details));
+        history.begin(&command("Open Mail."));
+        history.sent();
+        let mut queued = Some(command("Draft a message to Sam."));
+        history.refresh(&mut queued);
+        let Some(Command::Transcript { dialogue, .. }) = queued else {
+            panic!()
+        };
+        let turns: Vec<serde_json::Value> = serde_json::from_str(&dialogue).unwrap();
+        assert_eq!(turns[0]["oskv"], details);
+        history.finish(true, None);
+        assert_eq!(history.snapshot(), dialogue);
+        for _ in 2..TURNS {
+            history.begin(&command("Next page."));
+            history.finish(true, None);
+        }
+        assert!(history.snapshot().contains("sam+studio@example.org"));
+        history.begin(&command("One more."));
+        history.finish(true, None);
+        assert!(!history.snapshot().contains("sam+studio@example.org"));
+    }
+
+    #[test]
     fn bounded_context_preserves_the_subject_and_recent_corrections() {
         let mut history = Dialogue::default();
         for i in 0..TURNS {
             history.begin(&command(&format!("Topic {i}")));
-            history.finish(true, Some(&"🔵".repeat(300)));
+            history.finish(true, Some(&"🔵".repeat(crate::caption::MAX_CHARS)));
         }
         history.begin(&command(&format!("Folder “summer” {}", "🖼".repeat(600))));
         history.incorporate("In the last tab.");
@@ -140,7 +175,10 @@ mod tests {
         let turns: Vec<serde_json::Value> = serde_json::from_str(&pending).unwrap();
         assert_eq!(turns.len(), TURNS);
         assert_eq!(turns[0]["user"], "Topic 1");
-        assert_eq!(turns[0]["oskv"].as_str().unwrap().chars().count(), 192);
+        assert_eq!(
+            turns[0]["oskv"].as_str().unwrap().chars().count(),
+            crate::caption::MAX_CHARS
+        );
         let last = turns.last().unwrap();
         let user = last["user"].as_str().unwrap();
         assert_eq!(user.chars().count(), 512);

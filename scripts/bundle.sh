@@ -7,7 +7,7 @@ case "$*" in
   ""|--local) ;;
   *) echo "Usage: $0 [--local]" >&2; exit 2 ;;
 esac
-export OSKV_BUILD_NUMBER=${OSKV_BUILD_NUMBER:-36}
+export OSKV_BUILD_NUMBER=${OSKV_BUILD_NUMBER:-42}
 case "$OSKV_BUILD_NUMBER" in
   0*|*[!0-9]*) echo "Use a positive decimal OSKV_BUILD_NUMBER." >&2; exit 2 ;;
 esac

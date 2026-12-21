@@ -4,6 +4,11 @@
 
 - Add named OpenAI-compatible connections with Keychain tokens, searchable RoomKit model discovery and a model selection per connection.
 - Share the RoomKit client across voice previews and commands in the same call to avoid repeated Keychain prompts.
+- Keep displayed voice replies intact across follow-ups so contact details in the middle of an answer stay available when switching apps.
+- Keep overlapping views when scrolling toward a target. Recheck the page before a second reversal and pause if the same back-and-forth continues.
+- On macOS, the Settings header follows the pointer while you drag it. Hover over the six dots to see how to move the window.
+- Validate typing and key presses against the focused floating panel so unrelated desktop changes do not block Spotlight searches.
+- Request one fresh plan when a scroll is rejected before delivery. Log signed line counts and display bounds to diagnose incorrect proposals.
 - Route macOS mouse and keyboard input through the embedded Rust Cua Driver 0.82.0 adapter in RoomKit Tools. Voice and typed commands share the same gesture definitions, bounds and delivery path.
 - Fixed hovering over context menus such as **Options** in the Dock when the window behind the menu is scrolling.
 - Linux now supports typed and spoken questions with streamed replies. RoomKit transcribes speech locally using Cohere Transcribe 2.0 Nano. Desktop control remains exclusive to macOS.

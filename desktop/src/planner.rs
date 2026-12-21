@@ -110,10 +110,22 @@ impl Planner {
         Ok(true)
     }
     pub fn record(&mut self, action: &Action) {
-        let entry = action.description();
+        let entry = match action {
+            Action::Scroll { x, y, lines } => {
+                let direction = if *lines > 0 { "down" } else { "up" };
+                format!("Sent scroll {direction} ({lines:+} lines) at ({x}, {y}).")
+            }
+            _ => action.description(),
+        };
         if *action != Action::Observe || self.history.last() != Some(&entry) {
             self.history.push(entry);
         }
+    }
+    pub fn record_rejected_scroll(&mut self) {
+        self.history.push("Scroll rejected before delivery. No input sent. Choose a point inside the visible content and a nonzero distance within the scroll tool's limits.".into());
+    }
+    pub fn record_scroll_reversal(&mut self) {
+        self.history.push("Another scroll reversal was withheld. No input sent. Check the current image. Do not reverse again in this pane without a new instruction. Use the visible target, finish if done, or ask the user which way to scroll.".into());
     }
     pub fn record_confirmation(&mut self, label: &str) {
         self.history.push(format!("User approved {label:?}. Input sent once. Never repeat it. If this opened a new confirmation dialog for the requested action, propose that step separately for approval. Report only the action and visible effect. A click alone cannot prove permanent deletion or delivery."));
@@ -613,6 +625,18 @@ mod tests {
         model.record_quit_dialog();
         model.record_confirmation("Discard game");
         model.record_sheet_result(SheetResult::WindowGone);
+        model.record_rejected_scroll();
+        model.record(&Action::Scroll {
+            x: 8,
+            y: 7,
+            lines: 6,
+        });
+        model.record(&Action::Scroll {
+            x: 8,
+            y: 7,
+            lines: -2,
+        });
+        model.record_scroll_reversal();
         let screen = RgbImage::new(16, 16);
         for partial in [false, true] {
             let request = model.context(&screen, partial).unwrap();
@@ -623,6 +647,10 @@ mod tests {
                 "Continue",
                 "Use the last tab",
                 "Tab opened",
+                "Scroll rejected before delivery. No input sent.",
+                "Sent scroll down (+6 lines) at (8, 7).",
+                "Sent scroll up (-2 lines) at (8, 7).",
+                "Another scroll reversal was withheld. No input sent.",
                 "still open with a modal dialog",
                 "Discard game",
                 "separately for approval",

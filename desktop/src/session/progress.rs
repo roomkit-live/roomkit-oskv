@@ -10,6 +10,8 @@ use std::{
 const HISTORY: usize = 16;
 const STALLED: &str = "Paused. Gestures are no longer making progress.";
 const LOOP: &str = "Paused. Repeated gestures return to the same screen.";
+pub(super) const SCROLL_LOOP: &str =
+    "Paused to avoid scrolling back and forth. Which way should I scroll?";
 const IDLE: &str = "Paused. No visible change for 30 seconds.";
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -73,6 +75,15 @@ impl View {
 pub(super) struct Step {
     view: View,
     actions: Vec<Action>,
+    scroll: Option<Scroll>,
+}
+
+// A small overshoot can put every screenshot at a different offset. Track
+// direction within the same window independently of exact pixels and lines.
+struct Scroll {
+    window: Option<u32>,
+    down: bool,
+    corrected: bool,
 }
 impl Step {
     fn matches(&self, other: &Self) -> bool {
@@ -100,10 +111,45 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
+    pub(super) fn new_instruction(&mut self) {
+        // Preserve the general loop and idle checks across spoken updates.
+        if let Some(last) = self.steps.back_mut() {
+            last.scroll = None;
+        }
+    }
+
+    fn next_scroll(&self, frame: &Frame, actions: &[Action]) -> Result<Option<Scroll>> {
+        let [Action::Scroll { x, y, lines }] = actions else {
+            return Ok(None);
+        };
+        let window = frame.screen.target(Some((*x, *y))).map(|w| w.id);
+        let down = *lines > 0;
+        let previous = self
+            .steps
+            .back()
+            .filter(|step| step.view.pid == frame.pid)
+            .and_then(|step| step.scroll.as_ref())
+            .filter(|scroll| scroll.window == window);
+        let mut corrected = false;
+        if let Some(last) = previous {
+            let reversing = last.down != down;
+            if reversing && last.corrected {
+                return Err(SCROLL_LOOP);
+            }
+            corrected = last.corrected || reversing;
+        }
+        Ok(Some(Scroll {
+            window,
+            down,
+            corrected,
+        }))
+    }
+
     // A batch can contain intentional repeats, e.g. digits on a keypad.
     // Check before pointing or showing approval. Only retain successful steps.
     pub(super) fn propose(&self, frame: &Frame, actions: &[Action]) -> Result<Step> {
         let proposed = Step {
+            scroll: self.next_scroll(frame, actions)?,
             view: View::from(frame),
             actions: actions.to_vec(),
         };
@@ -201,6 +247,69 @@ mod tests {
     }
     fn click(x: u32) -> Action {
         Action::Click { x, y: 45 }
+    }
+
+    fn scroll(lines: i32) -> Action {
+        Action::Scroll {
+            x: 60,
+            y: 50,
+            lines,
+        }
+    }
+
+    #[test]
+    fn changing_offsets_and_observations_do_not_hide_scroll_reversals() {
+        let mut track = Progress::default();
+        // The pointer moves between the top and bottom of the same pane.
+        let down = Action::Scroll {
+            x: 85,
+            y: 79,
+            lines: 17,
+        };
+        let up = Action::Scroll {
+            x: 86,
+            y: 39,
+            lines: -12,
+        };
+        let again = Action::Scroll {
+            x: 87,
+            y: 75,
+            lines: 14,
+        };
+        track.input(&frame(1), &[down]).unwrap();
+        track.input(&frame(2), &[up]).unwrap();
+        track.observe(&frame(3)).unwrap();
+        for i in 4..=5 {
+            assert_eq!(
+                track.input(&frame(i), std::slice::from_ref(&again)),
+                Err(SCROLL_LOOP)
+            );
+        }
+        assert_eq!(track.steps.len(), 2);
+        track.new_instruction();
+        track.input(&frame(6), &[again]).unwrap();
+    }
+
+    #[test]
+    fn scroll_direction_tracks_only_delivered_inputs_in_the_same_window() {
+        let mut track = Progress::default();
+        for i in 0..30 {
+            track.input(&frame(i), &[scroll(-6)]).unwrap();
+        }
+        // A proposal discarded before dispatch cannot spend the correction.
+        track.propose(&frame(30), &[scroll(3)]).unwrap();
+        track.input(&frame(31), &[scroll(-4)]).unwrap();
+        track.input(&frame(32), &[scroll(2)]).unwrap();
+        assert_eq!(track.input(&frame(33), &[scroll(-1)]), Err(SCROLL_LOOP));
+        let mut other = frame(34);
+        other.screen.windows[0].id += 1;
+        track.input(&other, &[scroll(-1)]).unwrap();
+        track.input(&other, &[scroll(1)]).unwrap();
+        other.pid += 1;
+        track.input(&other, &[scroll(-1)]).unwrap();
+        track.input(&other, &[scroll(1)]).unwrap();
+        track.input(&other, &[click(55)]).unwrap();
+        track.input(&other, &[scroll(-2)]).unwrap();
     }
 
     #[test]

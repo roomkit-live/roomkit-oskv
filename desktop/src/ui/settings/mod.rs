@@ -115,6 +115,24 @@ impl Section {
     }
 }
 
+fn drag_header(ctx: &Context, header: Rect, desktop: Option<(Pos2, Rect)>) {
+    let Some((mouse, area)) = desktop else {
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        return;
+    };
+    if let Some(grab) = ctx.input(|i| i.pointer.press_origin()) {
+        let zoom = ctx.zoom_factor();
+        let mut pos = mouse / zoom - grab.to_vec2();
+        // Keep the header reachable above the Dock and below the menu bar.
+        let top = area.top() / zoom - header.top();
+        let bottom = area.bottom() / zoom - header.bottom();
+        pos.y = pos.y.clamp(top, bottom.max(top));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+    }
+}
+
 impl App {
     pub(super) fn settings_panel(&mut self, ui: &mut Ui, bounds: Rect) {
         let cut = bounds.left() + RAIL_WIDTH;
@@ -154,22 +172,33 @@ impl App {
         if self.page == Page::Personalize {
             self.capture_shortcut(ui);
         }
-        // Start the native move on mouse-down while AppKit still has the
-        // original event. The whole header is draggable, including the logo.
         let header = bounds.with_max_y(bounds.top() + HEADER);
         let handle = ui
             .interact(header, Id::new("settings_move"), Sense::drag())
             .on_hover_cursor(CursorIcon::Grab);
-        if handle.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        let color = if handle.hovered() { TEXT } else { OUTLINE };
+        if handle.dragged_by(PointerButton::Primary) {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            // AppKit may no longer have the original mouse-down event when
+            // egui renders. Track the grab point directly on macOS.
+            let desktop = if cfg!(target_os = "macos") {
+                self.cursor
+                    .as_ref()
+                    .and_then(overlay::Cursor::mouse_and_work_area)
+            } else {
+                None
+            };
+            drag_header(ui.ctx(), header, desktop);
+        } else if handle
+            .hover_pos()
+            .is_some_and(|p| p.x >= header.right() - HEADER)
+        {
+            handle.on_hover_text(tr("Drag to move the window"));
         }
-        for dx in [0., 5., 10.] {
+        for dx in [-5., 0., 5.] {
             for dy in [-2.5, 2.5] {
-                ui.painter().circle_filled(
-                    header.right_center() + vec2(dx - 35., dy),
-                    1.3,
-                    if handle.hovered() { TEXT } else { OUTLINE },
-                );
+                ui.painter()
+                    .circle_filled(header.right_center() + vec2(dx - 30., dy), 1.3, color);
             }
         }
         self.sidebar(ui, rail);
@@ -511,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn pressing_the_settings_header_starts_one_native_drag() {
+    fn without_desktop_coordinates_the_header_starts_one_native_drag() {
         let ctx = Context::default();
         setup(&ctx);
         let mut app = App::initialize(None, Page::Keys, None, None);
@@ -535,7 +564,7 @@ mod tests {
                 .filter(|cmd| matches!(cmd, ViewportCommand::StartDrag))
                 .count()
         };
-        let pos = pos2(660., 35.);
+        let pos = pos2(screen.right() - PAD - 30., PAD + HEADER / 2.);
         assert_eq!(drag(vec![]), 0);
         assert_eq!(
             drag(vec![
@@ -553,6 +582,56 @@ mod tests {
             drag(vec![eframe::egui::Event::PointerMoved(pos + vec2(15., 0.))]),
             0
         );
+    }
+
+    #[test]
+    fn a_delayed_frame_preserves_the_grab_point_and_keeps_the_header_reachable() {
+        use eframe::egui::Event;
+        let ctx = Context::default();
+        let header = Rect::from_min_size(pos2(PAD, PAD), vec2(948., HEADER));
+        let grab = header.right_center() - vec2(30., 0.);
+        let area = Rect::from_min_max(pos2(-1440., 32.), pos2(0., 850.));
+        let frame = |events, mouse| {
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    drag_header(ctx, header, Some((mouse, area)));
+                },
+            );
+            output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .find_map(|cmd| {
+                    if let ViewportCommand::OuterPosition(pos) = cmd {
+                        Some(*pos)
+                    } else {
+                        None
+                    }
+                })
+        };
+        let button = |pressed| Event::PointerButton {
+            pos: grab,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mouse = pos2(-50., 200.);
+        assert_eq!(
+            frame(vec![Event::PointerMoved(grab), button(true)], mouse),
+            Some(mouse - grab.to_vec2())
+        );
+        assert_eq!(
+            frame(vec![], pos2(-40., 0.)).unwrap().y,
+            area.top() - header.top()
+        );
+        assert_eq!(
+            frame(vec![], pos2(-40., 900.)).unwrap().y,
+            area.bottom() - header.bottom()
+        );
+        assert_eq!(frame(vec![button(false)], mouse), None);
     }
 
     #[test]
