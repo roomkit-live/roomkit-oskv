@@ -34,6 +34,7 @@ mod platform;
 mod providers;
 mod session;
 mod speech_setup;
+mod telemetry;
 mod ui;
 mod voice;
 

@@ -4,7 +4,7 @@ use futures_util::{StreamExt, stream};
 use roomkit::voice::{AudioChunk, SttProvider};
 use tokio::{sync::mpsc as audio, task::JoinHandle};
 
-type Chunk = (bool, Vec<i16>);
+type Chunk = (bool, Vec<i16>, crate::telemetry::Trace);
 pub(super) struct Decoder {
     pub input: audio::Sender<Chunk>,
     pub output: Receiver<(bool, String)>,
@@ -55,19 +55,24 @@ async fn recognize(
 ) {
     // Limit each stream to its own final, even if the next phrase is queued.
     while let Some(first) = rx.recv().await {
+        let trace = first.2.clone();
+        let _stream = trace.stage("stt.stream");
         let source = stream::unfold(
             (Some(first), &mut rx, false),
             |(first, rx, done)| async move {
                 if done {
                     return None;
                 }
-                let (end, pcm) = match first {
+                let (end, pcm, segment) = match first {
                     Some(first) => first,
                     None => rx.recv().await?,
                 };
                 let bytes: Vec<_> = pcm.into_iter().flat_map(i16::to_le_bytes).collect();
                 let mut chunk = AudioChunk::new(bytes.into());
                 chunk.is_final = end;
+                if end {
+                    segment.mark("stt.audio_end");
+                }
                 Some((Ok(chunk), (None, rx, end)))
             },
         )
@@ -77,6 +82,7 @@ async fn recognize(
         while let Some(result) = words.next().await {
             let Ok(result) = result else { return };
             finished = result.is_final;
+            trace.mark(if finished { "stt.ready" } else { "stt.preview" });
             if tx.send((finished, result.text.trim().to_owned())).is_err() {
                 return;
             }

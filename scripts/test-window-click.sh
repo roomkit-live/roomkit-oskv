@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -r --one-file-system -- "$tmp"' EXIT
 cargo test --locked --bin oskv --no-run --message-format=json-render-diagnostics >"$tmp/build"
 bin=$(python3 - "$tmp/build" <<'PY'
 import json, sys
@@ -15,6 +15,7 @@ mkdir -m 700 "$tmp/run"
 unset DISPLAY WAYLAND_DISPLAY XAUTHORITY AT_SPI_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS NO_AT_BRIDGE
 unset OPENAI_API_KEY XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp/run" GSETTINGS_BACKEND=keyfile
+export GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix
 export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 OSKV_TEST_WINDOW_TITLE='OSKV Test Calendar'
 export OSKV_FIXTURE_RESULT="$tmp/clicks"
 timeout 45 dbus-run-session -- xvfb-run -a python3 - "$bin" <<'PY'

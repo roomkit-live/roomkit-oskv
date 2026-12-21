@@ -38,9 +38,10 @@ pub struct LiveScreen(Reader);
 pub struct Reader(Arc<Slot>);
 
 impl LiveScreen {
-    pub fn start() -> Self {
+    pub fn start(trace: crate::telemetry::Trace) -> Self {
         let mut previous = "active";
         Self::produce(move || {
+            let _capture = trace.stage("capture");
             let (state, result) = match platform::front() {
                 None => ("no_foreground", Ok(None)),
                 Some(pid) => match platform::capture(pid) {

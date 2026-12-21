@@ -1,0 +1,38 @@
+# Local response times
+
+Enable **Settings → General → Diagnostics → Local telemetry** in the live app. Try a few spoken requests, including one with several actions. Turn the switch off or quit OSKV to close the file. The switch is saved and each activation or enabled launch creates a separate file. Microphone sessions within that file have their own warmup, listening and close events.
+
+From the checkout, use Python 3 with the standard library.
+
+```sh
+python3 scripts/telemetry.py
+python3 scripts/telemetry.py --timeline
+python3 scripts/telemetry.py /path/to/session.jsonl --timeline
+```
+
+## Where did the wait happen?
+
+The summary uses milliseconds. A negative delay from speech end means OSKV acted while you were speaking. The first target is the first cue requested by the UI, which can be an approval prompt. `input.begin` is an attempt to send input. The first **gesture** is the first successful driver receipt. Applications can still take time to respond. The summary includes approval time in the total and shows the wait separately. A dash means there was no measurement.
+
+| Timeline events | What to check |
+| --- | --- |
+| `speech.start`, `speech.end`, `speech.endpoint` | The first two are estimates from the audio callback, sample positions and voice detector. They exclude pre-roll and trailing silence. The endpoint includes the silence required by the detector and UI scheduling. |
+| `stt.stream`, `stt.audio_end`, `stt.ready`, `stt.final` | The stream spans listening and recognition. Compare last audio consumed, final result ready and final text picked up by the UI. `stt.preview` and `stt.partial` are the corresponding interim events. |
+| `capture`, `frame.wait`, `frame.live` | Captures run independently across commands. A wait can include a deliberate delay for the desktop to settle. The live marker is the accepted post-click frame. |
+| `provider`, `context`, `llm` | Provider setup, preparation of the image and messages, then model streaming. Each model request has a unique ID. `llm.first_tool` includes tool-only responses. RoomKit reports `roomkit.llm.ttfb_ms` for text or reasoning when available. |
+| `decision`, `preview.ready`, `preview.race`, `preview.won`, `full.won` | Time the worker actually waited, including immediate reuse of a prepared answer or a race with a full request. The losing call can finish later. |
+| `aim`, `aim.live`, `approval.shown`, `approval.accepted`, `validate`, `dispatch` | Follow pointer feedback, consent, screen checks and delivery. The worker's approval interval includes UI scheduling. |
+| `input.sent`, `input.live`, `observed`, `hang_up` | Count a gesture only after successful delivery. A multi-click tool counts once at its first successful gesture. Completed observations and voice hang-ups count as tools with no gesture. A model proposal alone never increments the execution count. |
+| `job.ok`, `job.error`, `job.closed` | Check the time after the last gesture. Closing without a result can indicate cancellation. Follow-ups can join an existing command. `queued`, `incorporated`, `merged` and `continued` point to the related turn in `value`. |
+
+With `--timeline`, the indented line after each gesture shows time spent in each phase since the preceding gesture. For the first gesture the window starts at speech end, or at speech start for an early gesture. Typed commands start at submission. The timeline below uses the session clock. A preview used during speech carries its request ID through the gesture. A handoff records which preview won or lost.
+
+Sort intervals by start and compare overlapping work. Adding nested durations overstates latency. The reader counts time with two or more simultaneous model calls only once. It also measures model calls overlapping speech and the final transcription window. A cancelled or incomplete request may have no completed interval.
+
+## File format and privacy
+
+OSKV implements RoomKit's `TelemetryProvider` and binds each model request with `with_telemetry`. Each line is a JSON object. The header gives the schema version, OSKV version and approximate wall-clock origin in Unix microseconds. Event times use a shared monotonic clock. An interval runs from `at_us - duration_us` to `at_us`. Audio events can arrive out of timestamp order. Turn or request ID zero means the event is shared or outside a request.
+
+A bounded queue feeds a local writer. The `closed` line reports dropped rows. Treat an open file, missing footer or nonzero drop count as incomplete. The file is owner-only and remains in `~/Library/Logs/OSKV/telemetry/` until you remove it. Timing and gesture patterns can still reveal activity. The exporter ignores arbitrary provider attributes, raw errors and tool arguments. No telemetry service is contacted.
+
+Run the offline reader checks with `python3 -m unittest discover -s scripts -p 'test_telemetry.py'`.

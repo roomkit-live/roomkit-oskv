@@ -81,7 +81,12 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
         let _enter = crate::runtime().enter();
         OpenAi::with_transport(config, transport.clone()).unwrap()
     };
-    let planner = Planner::new(Arc::new(client), Command::Text("Open the menu".into()));
+    let logs = tempfile::tempdir().unwrap();
+    let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+    let planner = Planner::new(
+        Arc::new(client),
+        Command::Text("Open the menu".into(), recording.trace.turn("text")),
+    );
     let frame = image::RgbImage::new(12, 12);
     let decide = || planner.decide(&frame, |_| Ok(()));
     for expected in ["right_click", "long_press"] {
@@ -92,6 +97,30 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
     }
     assert!(decide().is_err());
     assert_eq!(transport.0.load(Ordering::Relaxed), 2);
+    drop(recording);
+    let rows = crate::telemetry::read_test_session(logs.path());
+    let events = |name: &str| {
+        rows.iter()
+            .filter(|r| r["event"] == name)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let tools = events("llm.first_tool");
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0]["turn"], tools[1]["turn"]);
+    assert_ne!(tools[0]["request"], tools[1]["request"]);
+    assert_eq!(events("llm").len(), 3);
+    assert_eq!(events("llm.error").len(), 1);
+    assert!(events("input.sent").is_empty());
+    for private in [
+        "Open the menu",
+        "fixture-",
+        "resp_test",
+        "fc_test",
+        "error_message",
+    ] {
+        assert!(!format!("{rows:?}").contains(private));
+    }
 }
 
 #[test]
@@ -212,9 +241,10 @@ fn conversation(voice: bool, unsolicited_click: bool, attachment: Attachment) ->
             text,
             receipts: vec!["private receipt".into()],
             dialogue: "Canada".into(),
+            trace: Default::default(),
         }
     } else {
-        Command::Text(text)
+        Command::Text(text, Default::default())
     };
     Planner::new(Arc::new(client), command).with_preferences("Keep it short".into())
 }

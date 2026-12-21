@@ -16,6 +16,7 @@ The desktop application owns the user experience, the current task and consent. 
 | Foreground checks, pointer travel and hold cancellation | RoomKit Tools `ForegroundInput::check_ready`, `PointerTravel` and `PointerHold` |
 | Mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session.rs`, `session/progress.rs` and `confirmation.rs` |
+| [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
 
 ## Pointer and replies

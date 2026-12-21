@@ -5,6 +5,7 @@ use crate::{
     config::Result,
     confirmation::{Confirmation, Observed, consequence_label},
     i18n::tr,
+    telemetry::Trace,
 };
 use roomkit_tools_computer_use::{
     ComputerActInput, ComputerAction, ComputerBackend, ComputerDeliveryMode,
@@ -107,12 +108,16 @@ impl Observation {
         self,
         click: Click,
         cancel: &CancellationToken,
+        trace: &Trace,
         approve: impl FnOnce(String) -> Result<()>,
     ) -> Result<String> {
         let controls = self.controls.ok_or(INVALID)?;
         let label = click.review_label(&controls.window, &self.text)?;
-        approve(label)?;
-        crate::runtime().block_on(controls.apply(click, &self.text, cancel))
+        {
+            let _review = trace.stage("approval");
+            approve(label)?;
+        }
+        crate::runtime().block_on(controls.apply(click, &self.text, cancel, trace))
     }
 }
 
@@ -147,10 +152,13 @@ impl Controls {
         click: Click,
         original: &str,
         cancel: &CancellationToken,
+        trace: &Trace,
     ) -> Result<String> {
+        let check = trace.stage("validate");
         tokio::time::timeout(Duration::from_secs(3), self.recheck(original, cancel))
             .await
             .map_err(|_| CHANGED)??;
+        drop(check);
         if cancel.is_cancelled() {
             return Err("Gesture cancelled.");
         }
@@ -163,6 +171,8 @@ impl Controls {
             },
             observe: Some(ComputerObservation::Tree),
         };
+        let _dispatch = trace.stage("dispatch");
+        trace.mark("input.begin");
         let receipt = self
             .driver
             .act(input, cancel)
@@ -172,6 +182,7 @@ impl Controls {
         if receipt.window_id != self.window.window_id {
             return Err(UNCERTAIN);
         }
+        trace.input("click", true, false);
         let changed = receipt.observation.is_some_and(|after| {
             after.window_id == self.window.window_id
                 && !after.truncated

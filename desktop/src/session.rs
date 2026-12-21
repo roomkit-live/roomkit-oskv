@@ -50,12 +50,14 @@ pub enum Event {
         Option<Observed>,
         i32,
         Instant,
+        bool,
         Sender<Result<InputReceipt>>,
     ),
     Finished(Result<Outcome>),
 }
 
 pub struct Job {
+    pub trace: crate::telemetry::Trace,
     pub events: Receiver<Event>,
     updates: Sender<String>,
     commit: Option<Sender<()>>,
@@ -81,6 +83,7 @@ impl Job {
             let _ = worker.tx.send(Event::Finished(result));
         });
         Self {
+            trace: Default::default(),
             events,
             updates,
             cancelled,
@@ -138,7 +141,7 @@ impl Job {
                 Decision::WindowClick(click) => {
                     worker.check()?;
                     let window = observation.ok_or("Gesture cancelled.")?;
-                    let reply = window.click(click, &worker.cancelled, |label| {
+                    let reply = window.click(click, &worker.cancelled, &model.trace, |label| {
                         worker.review(label, None, None)
                     })?;
                     Ok(Outcome::Reply(reply))
@@ -158,15 +161,23 @@ impl Job {
         video: Reader,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
+        let trace = command.trace();
+        let task = trace.clone();
+        trace.mark(if review { "job.review" } else { "job.auto" });
         let mut job = Self::spawn(move |worker| {
-            let mut model = Planner::configured(command, preferences)?;
+            let mut model = {
+                let _span = task.stage("provider");
+                Planner::configured(command, preferences)?
+            };
             worker.run(&mut model, review, rx, initial, video)
         });
+        job.trace = trace;
         job.commit = Some(tx);
         job
     }
     pub fn commit(mut self) -> Self {
         if let Some(tx) = self.commit.take() {
+            self.trace.mark("job.commit");
             let _ = tx.send(());
         }
         self
@@ -284,6 +295,7 @@ impl Worker {
         point: Option<(u32, u32)>,
         fresh: &Frame,
         change: impl FnOnce(&Screen) -> Option<Change>,
+        telemetry: &crate::telemetry::Trace,
     ) -> Result<Option<Change>> {
         self.check()?;
         if fresh.pid != pid {
@@ -292,6 +304,7 @@ impl Worker {
         if let Some(why) = change(&fresh.screen) {
             return Ok(Some(why));
         }
+        let _approval = telemetry.stage("approval");
         self.review(label, Some(pid), point)?;
         Ok(None)
     }
@@ -389,6 +402,7 @@ impl Worker {
                 platform::front()
             );
         };
+        let telemetry = model.trace.clone();
         let mut guard = GestureTurn::new(1);
         let mut sent = 0u64;
         let mut progress = Progress::default();
@@ -405,6 +419,7 @@ impl Worker {
             self.check()?;
             // A Dock click or window close may switch apps asynchronously.
             // Resolve the next foreground from the post-input frame itself.
+            let frame_wait = telemetry.stage("frame.wait");
             let post = if expected.is_some() {
                 None
             } else if let Some(after) = fence.take() {
@@ -461,6 +476,7 @@ impl Worker {
             } else {
                 frame
             };
+            drop(frame_wait);
             let screen = &frame.screen;
             if let Some((previous, window)) = closing.take() {
                 if window.map_or(previous != pid, |id| !screen.contains(id)) {
@@ -497,12 +513,14 @@ impl Worker {
                 self.tx.send(Event::Text(text.to_owned())).map_err(|_| STOP)
             };
             trace(&format!("planning frame={}", frame.number), round);
+            let decision_wait = telemetry.stage("decision");
             let (frame, decision) = if let Some(plan) = prepared.take() {
                 plan.decide(model, frame, on_text)?
             } else {
                 let d = model.decide(&screen.pixels, on_text)?;
                 (frame, d)
             };
+            drop(decision_wait);
             let screen = &frame.screen;
             // An in-flight response can outlive a voice interruption.
             self.check()?;
@@ -515,6 +533,7 @@ impl Worker {
                 round,
             );
             if round == 1 {
+                let _commit = telemetry.stage("commit.wait");
                 ready.recv().map_err(|_| STOP)?;
             }
             self.check()?;
@@ -582,6 +601,7 @@ impl Worker {
                     action.point()
                 );
                 if action == Action::Observe {
+                    let _observe = telemetry.stage("observe");
                     // Let live video wake the planner immediately on a change.
                     // Revisit a quiet screen periodically without polling the
                     // model for every frame. Audio and capture keep running.
@@ -599,6 +619,7 @@ impl Worker {
                             break;
                         }
                     }
+                    telemetry.mark("observed");
                     trace(&format!("observed sent={sent}"), round);
                     fence = Some(after);
                     expected = Some(pid);
@@ -619,14 +640,21 @@ impl Worker {
                 let button = control.and_then(Control::window);
                 let close = button.is_some() || action.closes_by_key();
                 let aim_started = Instant::now();
+                let mut validate = telemetry.stage("validate");
                 if let Some(label) = &label {
                     let fresh = video.after_input(aim_started)?;
                     if platform::front() != Some(pid) {
                         return Err(FOCUS);
                     }
-                    if let Some(why) =
-                        self.review_if_current(label.clone(), pid, action.point(), &fresh, change)?
-                    {
+                    drop(validate.take());
+                    if let Some(why) = self.review_if_current(
+                        label.clone(),
+                        pid,
+                        action.point(),
+                        &fresh,
+                        change,
+                        &telemetry,
+                    )? {
                         trace(
                             &format!(
                                 "approval_stale reason={why:?} planned={} current={}",
@@ -634,11 +662,13 @@ impl Worker {
                             ),
                             round,
                         );
+                        telemetry.mark("replan");
                         pending.refresh(why, sensitive)?;
                         expected = Some(pid);
                         fence = Some(fresh.started);
                         continue 'plan;
                     }
+                    validate = telemetry.stage("validate");
                 } else if let Some(point) = action.point() {
                     self.tx.send(Event::Aim(point)).map_err(|_| STOP)?;
                 }
@@ -696,6 +726,7 @@ impl Worker {
                         pending.refresh(why, sensitive).inspect_err(|_| {
                             trace(&format!("cancel reason={why:?}"), round);
                         })?;
+                        telemetry.mark("replan");
                         trace(&format!("replan reason={why:?}"), round);
                         expected = Some(pid);
                         fence = Some(next.started);
@@ -710,6 +741,8 @@ impl Worker {
                 if !guard.claim(1, &key, sent + 1, sent + 1) {
                     return Err("Gesture already handled. No further input sent.");
                 }
+                drop(validate);
+                let dispatch = telemetry.stage("dispatch");
                 trace("dispatch", round);
                 let (reply, rx) = mpsc::channel();
                 self.tx
@@ -719,12 +752,14 @@ impl Worker {
                         observed,
                         pid,
                         Instant::now(),
+                        index == 0,
                         reply,
                     ))
                     .map_err(|_| STOP)?;
                 let receipt = rx
                     .recv_timeout(Duration::from_secs(3))
                     .map_err(|_| STOP)??;
+                drop(dispatch);
                 trace("sent", round);
                 if let Some(step) = step.take() {
                     progress.commit(step);
@@ -734,6 +769,7 @@ impl Worker {
                 // target must not inherit stale observations from this one.
                 pending = PendingInput::default();
                 if receipt == InputReceipt::QuitRequested {
+                    let _exit = telemetry.stage("exit.wait");
                     trace("waiting_for_exit", round);
                     model.record(&action);
                     expected = Some(match self.await_exit(pid)? {
@@ -867,6 +903,7 @@ mod tests {
                         click.point(),
                         current,
                         |now| click.review_change(&planned.screen, now, control),
+                        &Default::default(),
                     )
                 };
                 assert_eq!(review(&opening, &stable)?, Some(Change::Window));
@@ -980,6 +1017,7 @@ mod tests {
                 Command::Transcript {
                     text: "Continue".into(),
                     receipts: vec![],
+                    trace: Default::default(),
                     dialogue: String::new(),
                 },
             );

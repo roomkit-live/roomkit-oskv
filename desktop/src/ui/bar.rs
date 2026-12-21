@@ -231,7 +231,10 @@ impl App {
                 && self.available()
             {
                 let text = std::mem::take(&mut self.text);
-                self.submit(Command::Text(text.trim().to_string()));
+                self.submit(Command::Text(
+                    text.trim().to_string(),
+                    self.recording.trace.turn("text"),
+                ));
             }
         }
     }

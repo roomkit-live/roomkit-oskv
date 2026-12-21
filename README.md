@@ -80,6 +80,14 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 - Say “stop” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
 - Voice context covers up to eight recent successful exchanges. Muting or hanging up clears it. Local preferences and the OpenAI connection persist.
 
+## Measure response time
+
+**Settings → General → Diagnostics → Local telemetry** is off by default. Turn it on before a session and turn it off to finish the file. **Open telemetry folder** shows the private JSONL files in `~/Library/Logs/OSKV/telemetry/`. The setting survives a restart. Each launch while enabled starts a new file. Delete old files in Finder when you are done.
+
+Telemetry stays on this Mac. It records timings, gesture types and counts. It excludes audio, screenshots, coordinates, typed text, transcripts and keys. It runs independently of the debug launcher.
+
+From a source checkout, run `python3 scripts/telemetry.py` for the latest session. Add `--timeline` for individual stages or pass a file path to select a session. See [how to read the timings](docs/telemetry.md).
+
 ## Build from source
 
 Install [Rust via rustup](https://rustup.rs/) and, on macOS, Xcode Command Line Tools. Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.

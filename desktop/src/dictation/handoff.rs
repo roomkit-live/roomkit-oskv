@@ -8,17 +8,22 @@ enum Output {
 }
 
 pub struct Prepared {
+    trace: crate::telemetry::Trace,
     frame: Arc<Frame>,
     send: Sender<Output>,
     results: Receiver<Output>,
 }
 
 impl Prepared {
-    pub(super) fn new(frame: Arc<Frame>) -> (Self, impl FnOnce(Decision) + Send + 'static) {
+    pub(super) fn new(
+        frame: Arc<Frame>,
+        trace: crate::telemetry::Trace,
+    ) -> (Self, impl FnOnce(Decision) + Send + 'static) {
         let (send, results) = mpsc::channel();
         let preview = send.clone();
         (
             Self {
+                trace,
                 frame,
                 send,
                 results,
@@ -64,12 +69,14 @@ impl Prepared {
                     self.frame.number,
                     current.number
                 );
+                self.trace.mark("preview.ready");
                 return Ok((self.frame, d));
             }
             return model
                 .decide(&current.screen.pixels, text)
                 .map(|d| (current, d));
         }
+        self.trace.mark("preview.race");
         let model = model.clone();
         let frame = current.clone();
         let tx = self.send.clone();
@@ -104,10 +111,14 @@ impl Prepared {
                         self.frame.number,
                         current.number
                     );
+                    self.trace.mark("preview.won");
                     return Ok((self.frame, d));
                 }
                 Output::Preview(_) => {}
-                Output::Final(result) => return result.map(|d| (current, d)),
+                Output::Final(result) => {
+                    self.trace.mark("full.won");
+                    return result.map(|d| (current, d));
+                }
             }
         }
         Err("Response interrupted.")
@@ -159,7 +170,12 @@ mod tests {
 
     #[test]
     fn pending_gesture_can_win_once_without_leaking_a_later_response() {
-        let (prepared, deliver) = Prepared::new(Arc::new(frame(1)));
+        let logs = tempfile::tempdir().unwrap();
+        let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+        let turn = recording.trace.turn("voice");
+        let preview = turn.request("llm.preview");
+        let (prepared, deliver) = Prepared::new(Arc::new(frame(1)), preview);
+        let _other = turn.request("llm.full");
         deliver(clicks());
         prepared.send.send(Output::Text("late".into())).unwrap();
         prepared
@@ -171,11 +187,22 @@ mod tests {
             .unwrap();
         assert_eq!(source.number, 1);
         assert!(matches!(result, Decision::Act(_, a) if a.len()==2));
+        drop(recording);
+        let rows = crate::telemetry::read_test_session(logs.path());
+        let request =
+            |name: &str| rows.iter().find(|r| r["event"] == name).unwrap()["request"].clone();
+        assert_eq!(request("preview.won"), request("llm.preview"));
+        assert_ne!(request("preview.won"), request("llm.full"));
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r["event"] == "full.won" || r["event"] == "input.sent")
+        );
     }
 
     #[test]
     fn a_preview_cannot_end_listening_or_replace_a_streaming_answer() {
-        let (prepared, deliver) = Prepared::new(Arc::new(frame(1)));
+        let (prepared, deliver) = Prepared::new(Arc::new(frame(1)), Default::default());
         prepared
             .send
             .send(Output::Preview(Decision::HangUp))

@@ -29,11 +29,14 @@ fn roomkit_streams_before_the_endpoint_across_turns() {
         // Hold the end back until the actual RoomKit worker sends a hypothesis.
         worker
             .input
-            .blocking_send((false, prefix.to_vec()))
+            .blocking_send((false, prefix.to_vec(), Default::default()))
             .unwrap();
         let (end, text) = worker.output.recv_timeout(Duration::from_secs(20)).unwrap();
         assert!(!end && !text.is_empty());
-        worker.input.blocking_send((true, tail.to_vec())).unwrap();
+        worker
+            .input
+            .blocking_send((true, tail.to_vec(), Default::default()))
+            .unwrap();
         let (end, text) = worker.output.recv_timeout(Duration::from_secs(20)).unwrap();
         assert!(end && !text.is_empty());
     }
@@ -50,13 +53,19 @@ fn discarded_final_cannot_become_the_next_command() {
         .copied()
         .map(i16::from_le_bytes)
         .collect();
-    let mut session = Conversation::start().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+    let mut session = Conversation::start(recording.trace.clone()).unwrap();
     let child = session.decoder.task.as_ref().unwrap().id();
-    session.feed(&pcm[..pcm.len() / 2], false, Some(1)).unwrap();
+    session.feed(&pcm[..pcm.len() / 2], None, Some(1)).unwrap();
     session.turns[0].receipts.push("discard me".into());
     session.discard_pending();
-    session.feed(&pcm, true, Some(1)).unwrap();
-    session.feed(&pcm, true, Some(2)).unwrap();
+    session
+        .feed(&pcm, Some((Instant::now(), Instant::now())), Some(1))
+        .unwrap();
+    session
+        .feed(&pcm, Some((Instant::now(), Instant::now())), Some(2))
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut commands = 0;
     while session.pending() {
@@ -75,6 +84,16 @@ fn discarded_final_cannot_become_the_next_command() {
     }
     assert_eq!(session.decoder.task.as_ref().unwrap().id(), child);
     assert_eq!(commands, 1);
+    drop(recording);
+    let rows = crate::telemetry::read_test_session(logs.path());
+    let streams = rows
+        .iter()
+        .filter(|r| r["event"] == "stt.stream")
+        .collect::<Vec<_>>();
+    assert_eq!(streams.len(), 2);
+    assert_ne!(streams[0]["turn"], streams[1]["turn"]);
+    let final_text = rows.iter().find(|r| r["event"] == "stt.final").unwrap();
+    assert_eq!(final_text["turn"], streams[1]["turn"]);
 }
 
 #[test]
@@ -118,6 +137,7 @@ fn propose(actions: &[Action]) -> Rolling {
     live.update(false, "Click here".into());
     let ticket = live.reserve(&frame(1)).unwrap();
     live.receive(Reply {
+        trace: Default::default(),
         ticket,
         frame: Arc::new(frame(1)),
         actions: Ok(live_clicks(actions)),
@@ -214,7 +234,7 @@ fn changing_the_next_button_invalidates_the_rest_of_a_sequence() {
 fn partial() -> Turn {
     let mut turn = Turn::new(Some(5));
     turn.live.update(false, "Open folder".into());
-    let (plan, deliver) = Prepared::new(Arc::new(frame(1)));
+    let (plan, deliver) = Prepared::new(Arc::new(frame(1)), Default::default());
     turn.pending = Some(Pending {
         ticket: turn.live.ticket(),
         text: turn.text(),

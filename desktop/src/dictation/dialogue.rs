@@ -103,6 +103,7 @@ mod tests {
         Command::Transcript {
             text: text.into(),
             receipts: vec!["Click at (200, 100)".into()],
+            trace: Default::default(),
             dialogue: String::new(),
         }
     }

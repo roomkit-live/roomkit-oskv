@@ -24,7 +24,33 @@ fn system() -> String {
 fn meta() -> String {
     format!("OSKV {}\n{}", version(), system())
 }
+fn switch(ui: &mut Ui, toggle: Rect, name: &str, on: bool) -> bool {
+    let track = Rect::from_center_size(toggle.right_center() - vec2(40., 0.), vec2(39., 22.));
+    let res = hit(ui, toggle.shrink(2.), name, name);
+    ui.painter()
+        .rect_filled(track, 12, if on { ACCENT } else { OUTLINE });
+    ui.painter().circle_filled(
+        track.center() + vec2(if on { 8.5 } else { -8.5 }, 0.),
+        8.,
+        if on { SELECTED } else { TEXT },
+    );
+    res.clicked()
+}
+
 impl App {
+    fn set_telemetry(&mut self, enabled: bool) -> crate::config::Result<()> {
+        let Some(profile) = &self.profile else {
+            return Ok(());
+        };
+        let recording = crate::telemetry::Recording::open(enabled)?;
+        let mut prefs = self.preferences.clone();
+        prefs.telemetry = enabled;
+        profile.save_preferences(&prefs)?;
+        self.recording = recording;
+        self.preferences = prefs;
+        Ok(())
+    }
+
     pub(super) fn general(&mut self, ui: &mut Ui) {
         if !platform::DESKTOP_CONTROL {
             self.conversation_settings(ui);
@@ -50,16 +76,7 @@ impl App {
                 (tr("Voice shortcut"), tr("Start or end a conversation.")),
             ],
         );
-        let track = Rect::from_center_size(toggle.right_center() - vec2(40., 0.), vec2(39., 22.));
-        let res = hit(ui, toggle.shrink(2.), "review", tr("Review every gesture"));
-        ui.painter()
-            .rect_filled(track, 12, if self.review { ACCENT } else { OUTLINE });
-        ui.painter().circle_filled(
-            track.center() + vec2(if self.review { 8.5 } else { -8.5 }, 0.),
-            8.,
-            if self.review { SELECTED } else { TEXT },
-        );
-        if res.clicked() {
+        if switch(ui, toggle, tr("Review every gesture"), self.review) {
             match self
                 .profile
                 .as_ref()
@@ -109,6 +126,45 @@ impl App {
             } else if link_row(ui, r, name, tr("Allow"), ACCENT, Icon::Arrow) && !self.demo() {
                 platform::request(screen);
                 self.refresh_access();
+            }
+        }
+        if !self.demo() {
+            section(ui, tr("Diagnostics"));
+            let [row] = rows(
+                ui,
+                [(
+                    tr("Local telemetry"),
+                    if self.preferences.telemetry && !self.recording.active() {
+                        tr(crate::telemetry::ERROR)
+                    } else {
+                        tr("Save timings and gesture types only on this Mac.")
+                    },
+                )],
+            );
+            if switch(ui, row, tr("Local telemetry"), self.preferences.telemetry) {
+                self.notice = self.set_telemetry(!self.preferences.telemetry).err();
+            }
+            let r = block(ui, 36.);
+            if button(
+                ui,
+                r.with_max_x(r.left() + 220.),
+                tr("Open telemetry folder"),
+                Kind::Normal,
+            ) {
+                self.notice = crate::telemetry::directory()
+                    .and_then(|dir| {
+                        std::fs::create_dir_all(&dir).map_err(|_| crate::telemetry::ERROR)?;
+                        if std::process::Command::new("/usr/bin/open")
+                            .arg(dir)
+                            .status()
+                            .is_ok_and(|s| s.success())
+                        {
+                            Ok(())
+                        } else {
+                            Err("Cannot open telemetry folder.")
+                        }
+                    })
+                    .err();
             }
         }
     }

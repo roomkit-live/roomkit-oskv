@@ -58,6 +58,7 @@ struct Pending {
 }
 
 struct Turn {
+    trace: crate::telemetry::Trace,
     discarded: bool,
     took_over: bool,
     stopping: bool,
@@ -78,6 +79,7 @@ impl Turn {
     fn new(pid: Option<i32>) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            trace: Default::default(),
             discarded: false,
             took_over: false,
             stopping: false,
@@ -123,7 +125,8 @@ impl Turn {
         };
         let tx = self.tx.clone();
         let text = self.text();
-        let (plan, send) = Prepared::new(frame.clone());
+        let trace = self.trace.request("llm.preview");
+        let (plan, send) = Prepared::new(frame.clone(), trace.clone());
         self.pending = Some(Pending {
             ticket,
             text: text.clone(),
@@ -140,13 +143,18 @@ impl Turn {
             receipts.len()
         );
         thread::spawn(move || {
-            let response = crate::providers::planner(&preferences.model).and_then(|provider| {
+            let provider = {
+                let _span = trace.stage("provider");
+                crate::providers::planner(&preferences.model)
+            };
+            let response = provider.and_then(|provider| {
                 let model = Planner::new(
                     provider,
                     Command::Transcript {
                         text,
                         receipts,
                         dialogue,
+                        trace: trace.clone(),
                     },
                 )
                 .with_preferences(preferences.instructions);
@@ -178,6 +186,7 @@ impl Turn {
                 }
             };
             let _ = tx.send(Reply {
+                trace,
                 ticket,
                 frame,
                 actions,
@@ -193,6 +202,7 @@ impl Turn {
         }
         self.pid = Some(frame.pid);
         self.wait = None;
+        self.trace.mark("frame.live");
         timing!("OSKV voice · post_input frame={}", frame.number);
         true
     }
@@ -267,8 +277,9 @@ impl Turn {
             if self.aim.is_none() {
                 // A proposal can be older than the pointer animation when
                 // another command held the desktop. Start travel only now.
-                if let Some((at, _)) = self.live.aim.as_mut() {
+                if let Some((at, reply)) = self.live.aim.as_mut() {
                     *at = Instant::now();
+                    reply.trace.mark("aim.live");
                 }
                 self.aim = candidate;
                 timing!(
@@ -287,18 +298,22 @@ impl Turn {
                 }
                 // The remaining clicks of an explicit sequence retain the
                 // original planning frame, which predates the first click.
-                if let Some((_, reply)) = self.live.aim.as_mut()
-                    && self.live.sent.is_none_or(|at| reply.frame.started > at)
-                {
+                let (_, reply) = self.live.aim.as_mut().ok_or(crate::action::STALE)?;
+                let first = self.live.sent.is_none_or(|at| reply.frame.started > at);
+                if first {
                     self.progress.input(
                         &reply.frame,
                         reply.actions.as_mut().map_err(|e| *e)?.make_contiguous(),
                     )?;
                 }
+                let dispatch = reply.trace.stage("dispatch");
+                reply.trace.mark("input.begin");
                 let crate::action::Delivery::Complete(_) = action.begin(frame.pid, target, None)?
                 else {
                     return Err(crate::action::STALE);
                 };
+                drop(dispatch);
+                reply.trace.input(action.kind(), first, true);
                 let previous = action.description();
                 self.live.commit(action);
                 self.pending = None;
@@ -366,6 +381,7 @@ fn join_fragment(turns: &mut VecDeque<Turn>, now: Instant) -> Result<bool> {
         }
         let previous = turns.pop_front().ok_or(ERROR)?;
         let next = turns.front_mut().ok_or(ERROR)?;
+        previous.trace.link("continued", &next.trace);
         let prefix = previous.text();
         if prefix.len() > 8192 {
             return Err("Follow-up too long.");
@@ -414,6 +430,7 @@ fn priority(turns: &mut VecDeque<Turn>, index: usize, busy: bool) -> Option<Even
     }
     // Every earlier segment already received its final. Keep later audio
     // and the interrupted segment's own receipts in sync with the decoder.
+    turn.trace.mark(if stop { "stop" } else { "redirect" });
     turn.took_over = true;
     turn.invalidate();
     turn.wait = None;
@@ -426,10 +443,16 @@ fn priority(turns: &mut VecDeque<Turn>, index: usize, busy: bool) -> Option<Even
 }
 
 pub struct Conversation {
+    trace: crate::telemetry::Trace,
     decoder: Decoder,
     turns: VecDeque<Turn>,
     sent: usize,
     pub(crate) dialogue: Dialogue,
+}
+impl Drop for Conversation {
+    fn drop(&mut self) {
+        self.trace.mark("mic.closed");
+    }
 }
 impl Conversation {
     #[cfg(test)]
@@ -437,6 +460,7 @@ impl Conversation {
         let (tx, output) = mpsc::channel();
         let (input, _) = tokio::sync::mpsc::channel(1);
         let session = Self {
+            trace: Default::default(),
             decoder: Decoder {
                 input,
                 output,
@@ -449,8 +473,10 @@ impl Conversation {
         };
         (session, tx)
     }
-    pub fn start() -> Result<Self> {
+    pub fn start(trace: crate::telemetry::Trace) -> Result<Self> {
+        trace.mark("mic.warmup");
         Ok(Self {
+            trace,
             decoder: Decoder::start()?,
             turns: VecDeque::new(),
             sent: 0,
@@ -462,7 +488,10 @@ impl Conversation {
     pub fn ready(&mut self) -> Result<bool> {
         if let Some(rx) = &self.decoder.warming {
             match rx.try_recv() {
-                Ok(Ok(())) => self.decoder.warming = None,
+                Ok(Ok(())) => {
+                    self.trace.mark("mic.ready");
+                    self.decoder.warming = None
+                }
                 Ok(Err(error)) => return Err(error),
                 Err(TryRecvError::Empty) => return Ok(false),
                 Err(TryRecvError::Disconnected) => return Err(ERROR),
@@ -474,6 +503,7 @@ impl Conversation {
         // The decoder replies in order and has no segment IDs. Keep a slot
         // for each outstanding final so it cannot leak into the next turn.
         for turn in &mut self.turns {
+            turn.trace.mark("discarded");
             turn.discarded = true;
             turn.invalidate();
             turn.wait = None;
@@ -494,19 +524,36 @@ impl Conversation {
     pub fn pending(&self) -> bool {
         !self.turns.is_empty()
     }
-    pub fn feed(&mut self, pcm: &[i16], end: bool, pid: Option<i32>) -> Result<()> {
+    pub fn feed(
+        &mut self,
+        pcm: &[i16],
+        speech: Option<(Instant, Instant)>,
+        pid: Option<i32>,
+    ) -> Result<()> {
+        let end = speech.is_some();
         if self.sent == 0 {
             if self.turns.len() >= 4 {
                 return Err("Too many pending utterances.");
             }
-            self.turns.push_back(Turn::new(pid));
+            let mut turn = Turn::new(pid);
+            turn.trace = self.trace.turn("voice");
+            self.turns.push_back(turn);
             timing!("OSKV voice · onset");
         }
         let turn = self.turns.back_mut().ok_or(ERROR)?;
+        if let Some((start, last)) = speech {
+            turn.trace.at("speech.start", start);
+            turn.trace.at("speech.end", last);
+            turn.trace.mark("speech.endpoint");
+        }
         if self.sent != pcm.len() || end {
             self.decoder
                 .input
-                .try_send((end, pcm.get(self.sent..).ok_or(ERROR)?.to_vec()))
+                .try_send((
+                    end,
+                    pcm.get(self.sent..).ok_or(ERROR)?.to_vec(),
+                    turn.trace.clone(),
+                ))
                 .map_err(|_| ERROR)?;
         }
         self.sent = if end {
@@ -538,6 +585,7 @@ impl Conversation {
                         t.live.is_final = end;
                         continue;
                     }
+                    t.trace.mark(if end { "stt.final" } else { "stt.partial" });
                     t.live.update(end, text);
                     timing!(
                         "OSKV voice · transcript r={} is_final={end} chars={}{}",
@@ -610,12 +658,14 @@ impl Conversation {
         }
         let mut turn = self.turns.pop_front().ok_or(ERROR)?;
         if turn.live.text.trim().is_empty() {
+            turn.trace.mark("empty");
             return Ok(None);
         }
         let plan = turn.take_plan();
         Ok(Some(Event::Final(
             Command::Transcript {
                 text: turn.text(),
+                trace: turn.trace,
                 receipts: turn.receipts,
                 dialogue: self.dialogue.snapshot(),
             },

@@ -157,23 +157,30 @@ fn fixture(current: &'static str, count: Arc<AtomicUsize>) -> Observation {
 
 #[test]
 fn refusal_cancellation_and_changes_cannot_dispatch_or_reuse_consent() {
+    let folder = tempfile::tempdir().unwrap();
+    let recording = crate::telemetry::Recording::in_dir(folder.path()).unwrap();
+    let trace = recording.trace.turn("text");
     let counter = Arc::new(AtomicUsize::new(0));
     let cancel = CancellationToken::new();
     let fresh = || fixture(TREE, counter.clone());
     let mut read_only = fresh();
     read_only.controls = None;
-    assert!(read_only.click(click(), &cancel, |_| panic!()).is_err());
+    assert!(
+        read_only
+            .click(click(), &cancel, &trace, |_| panic!())
+            .is_err()
+    );
     assert!(
         fresh()
-            .click(click(), &cancel, |_| Err("declined"))
+            .click(click(), &cancel, &trace, |_| Err("declined"))
             .is_err()
     );
     let changed = fixture("new recipient", counter.clone());
-    assert!(changed.click(click(), &cancel, |_| Ok(())).is_err());
+    assert!(changed.click(click(), &cancel, &trace, |_| Ok(())).is_err());
     let stopped = cancel.child_token();
     assert!(
         fresh()
-            .click(click(), &stopped, |_| {
+            .click(click(), &stopped, &trace, |_| {
                 stopped.cancel();
                 Ok(())
             })
@@ -181,7 +188,7 @@ fn refusal_cancellation_and_changes_cannot_dispatch_or_reuse_consent() {
     );
     assert_eq!(counter.load(Ordering::SeqCst), 0);
     let message = fresh()
-        .click(click(), &cancel, |_| {
+        .click(click(), &cancel, &trace, |_| {
             assert_eq!(counter.load(Ordering::SeqCst), 0);
             Ok(())
         })
@@ -191,4 +198,12 @@ fn refusal_cancellation_and_changes_cannot_dispatch_or_reuse_consent() {
         message,
         tr("Approved click sent once. I couldn't check the result on screen.")
     );
+    drop(recording);
+    let events = crate::telemetry::read_test_session(folder.path());
+    for name in ["input.begin", "input.sent"] {
+        assert_eq!(events.iter().filter(|r| r["event"] == name).count(), 1);
+    }
+    for text in ["Schedule", "Calendar", "Add item", "12:34"] {
+        assert!(!format!("{events:?}").contains(text));
+    }
 }

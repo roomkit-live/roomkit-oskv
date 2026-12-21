@@ -17,15 +17,17 @@ const PREVIEW_SILENCE: usize = 12;
 
 pub struct Utterance {
     pub pcm: Vec<i16>,
+    pub speech: (std::time::Instant, std::time::Instant),
 }
 
 pub struct Mic {
     source: Arc<dyn AudioCaptureSource>,
     subscription: CaptureSubscription,
-    input: Receiver<AudioFrame>,
+    input: Receiver<(AudioFrame, std::time::Instant)>,
     speech: Speech,
     discard_until_pause: bool,
     last_sample: std::time::Instant,
+    captured: std::time::Instant,
     pub level: f32,
 }
 impl Drop for Mic {
@@ -43,7 +45,7 @@ impl Mic {
         let subscription = source
             .subscribe(
                 Arc::new(move |frame| {
-                    let _ = tx.try_send(frame.clone());
+                    let _ = tx.try_send((frame.clone(), std::time::Instant::now()));
                 }),
                 Default::default(),
             )
@@ -55,6 +57,7 @@ impl Mic {
             speech: Speech::default(),
             discard_until_pause: false,
             last_sample: std::time::Instant::now(),
+            captured: std::time::Instant::now(),
             level: 0.,
         };
         mic.source.start().map_err(|_| ERROR)?;
@@ -83,7 +86,10 @@ impl Mic {
         }
         loop {
             let chunk = match self.input.try_recv() {
-                Ok(frame) if !frame.data.is_empty() => frame.data,
+                Ok((frame, captured)) if !frame.data.is_empty() => {
+                    self.captured = captured;
+                    frame.data
+                }
                 Err(TryRecvError::Empty)
                     if self.last_sample.elapsed() < std::time::Duration::from_secs(3) =>
                 {
@@ -111,6 +117,7 @@ impl Mic {
             return None;
         }
         let utterance = Utterance {
+            speech: self.speech.bounds(self.captured),
             pcm: std::mem::take(&mut self.speech.command),
         };
         // Keep the detector and unread samples, never replay the previous
@@ -140,6 +147,18 @@ struct Speech {
     pause: usize,
 }
 impl Speech {
+    // Estimate acoustic boundaries from the callback timestamp and sample
+    // offsets. Exclude pre-roll, trailing silence and unread callback data.
+    fn bounds(&self, captured: std::time::Instant) -> (std::time::Instant, std::time::Instant) {
+        let at = |sample| {
+            captured
+                - std::time::Duration::from_secs_f64(
+                    (self.samples.len() + self.total - sample) as f64 / f64::from(RATE),
+                )
+        };
+        (at(self.onset), at(self.revision()))
+    }
+
     fn progress(&self) -> (usize, usize, &[i16]) {
         let ms = if self.active {
             (self.revision() - self.onset) * 1000 / RATE as usize
@@ -206,6 +225,14 @@ mod tests {
         speech.quiet = 13;
         assert_eq!(speech.progress().0, 1000);
         assert_eq!(speech.progress().2.len(), 8000);
+        speech.samples.extend([0; 32]);
+        let captured = std::time::Instant::now();
+        let (start, end) = speech.bounds(captured);
+        assert_eq!((end - start).as_millis(), 1000);
+        assert_eq!(
+            (captured - end).as_micros(),
+            ((13 * FRAME_SIZE + 32) * 1_000_000 / RATE as usize) as u128
+        );
     }
     #[test]
     fn preview_matches_silence_only() {

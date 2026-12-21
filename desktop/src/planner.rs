@@ -23,8 +23,16 @@ pub enum Command {
         text: String,
         receipts: Vec<String>,
         dialogue: String,
+        trace: crate::telemetry::Trace,
     },
-    Text(String),
+    Text(String, crate::telemetry::Trace),
+}
+impl Command {
+    pub fn trace(&self) -> crate::telemetry::Trace {
+        match self {
+            Self::Transcript { trace, .. } | Self::Text(_, trace) => trace.clone(),
+        }
+    }
 }
 pub enum Decision {
     HangUp,
@@ -42,6 +50,7 @@ const PROMPT: &str = include_str!("prompt.txt");
 
 #[derive(Clone)]
 pub struct Planner {
+    pub trace: crate::telemetry::Trace,
     provider: Arc<dyn DynAiProvider>,
     voice: bool,
     command: String,
@@ -51,15 +60,18 @@ pub struct Planner {
 }
 impl Planner {
     pub fn new(provider: Arc<dyn DynAiProvider>, command: Command) -> Self {
+        let trace = command.trace();
         let (voice, command, history, dialogue) = match command {
             Command::Transcript {
                 text,
                 receipts,
                 dialogue,
+                ..
             } => (true, text, receipts, dialogue),
-            Command::Text(text) => (false, text, vec![], String::new()),
+            Command::Text(text, _) => (false, text, vec![], String::new()),
         };
         Self {
+            trace,
             provider,
             voice,
             command,
@@ -139,7 +151,12 @@ impl Planner {
     pub fn asks_to_hang_up(&self) -> bool {
         self.voice
             && matches!(
-                self.request(self.control_context(), Duration::from_secs(6), |_| Ok(())),
+                self.request(
+                    &self.trace.request("llm.control"),
+                    self.control_context(),
+                    Duration::from_secs(6),
+                    |_| Ok(())
+                ),
                 Ok(Decision::HangUp)
             )
     }
@@ -195,7 +212,8 @@ impl Planner {
             tools,
             ..Default::default()
         };
-        self.request(context, Duration::from_secs(35), on_text)
+        let trace = self.trace.request("llm.full");
+        self.request(&trace, context, Duration::from_secs(35), on_text)
     }
 
     fn context(&self, screen: &RgbImage, partial: bool) -> Result<AiContext> {
@@ -237,33 +255,55 @@ impl Planner {
         })
     }
     pub fn live_decision(&self, screen: &RgbImage, timeout: Duration) -> Result<Decision> {
-        self.request(self.context(screen, true)?, timeout, |_| Ok(()))
+        // The live request is allocated before spawning so both the pointer
+        // writer and the handoff can identify exactly which preview they used.
+        let trace = &self.trace;
+        let context = {
+            let _stage = trace.stage("context");
+            self.context(screen, true)?
+        };
+        self.request(trace, context, timeout, |_| Ok(()))
     }
     pub fn decide(
         &self,
         screen: &RgbImage,
         on_text: impl FnMut(&str) -> Result<()>,
     ) -> Result<Decision> {
-        self.request(
-            self.context(screen, false)?,
-            Duration::from_secs(35),
-            on_text,
-        )
+        let trace = self.trace.request("llm.full");
+        let context = {
+            let _stage = trace.stage("context");
+            self.context(screen, false)?
+        };
+        self.request(&trace, context, Duration::from_secs(35), on_text)
     }
     fn request(
         &self,
+        trace: &crate::telemetry::Trace,
         mut context: AiContext,
         timeout: Duration,
         on_text: impl FnMut(&str) -> Result<()>,
     ) -> Result<Decision> {
         context.reasoning_effort = Some("low".into());
         providers::constrain(&mut context);
-        crate::runtime().block_on(async {
+        let _span = trace.stage("llm");
+        let result = crate::runtime().block_on(trace.scope(async {
             let stream = self.provider.dyn_generate_structured_stream(&context);
-            tokio::time::timeout(timeout, read_decision(stream, &context.tools, on_text))
-                .await
-                .map_err(|_| INTERRUPTED)?
-        })
+            tokio::time::timeout(
+                timeout,
+                read_decision(stream, &context.tools, on_text, trace),
+            )
+            .await
+            .map_err(|_| INTERRUPTED)?
+        }));
+        trace.mark(match &result {
+            Ok(Decision::Act(..) | Decision::Confirm(..) | Decision::WindowClick(_)) => {
+                "llm.proposal"
+            }
+            Ok(Decision::Done(_)) => "llm.reply",
+            Ok(Decision::HangUp) => "llm.hang_up",
+            Err(_) => "llm.error",
+        });
+        result
     }
 }
 
@@ -271,11 +311,23 @@ async fn read_decision(
     mut events: ProviderStream<'_>,
     allowed: &[AiTool],
     mut on_text: impl FnMut(&str) -> Result<()>,
+    trace: &crate::telemetry::Trace,
 ) -> Result<Decision> {
+    let mut first_tool = true;
     let mut action = None;
     let mut text = String::new();
     while let Some(event) = events.next().await {
-        match event.map_err(providers::error)? {
+        let event = event.map_err(providers::error)?;
+        if first_tool
+            && matches!(
+                event,
+                StreamEvent::ToolCallDelta(_) | StreamEvent::ToolCall(_)
+            )
+        {
+            trace.mark("llm.first_tool");
+            first_tool = false;
+        }
+        match event {
             StreamEvent::TextDelta(d) => {
                 on_text(&d.text)?;
                 text.push_str(&d.text);
@@ -485,6 +537,7 @@ mod tests {
             Box::pin(futures_util::stream::iter(events.into_iter().map(Ok))),
             &tools(voice),
             |_| Ok(()),
+            &Default::default(),
         ))
     }
     fn done(reason: FinishReason) -> StreamEvent {
@@ -540,10 +593,11 @@ mod tests {
                 ..Default::default()
             }));
             for command in [
-                Command::Text("Proceed".into()),
+                Command::Text("Proceed".into(), Default::default()),
                 Command::Transcript {
                     text: "Proceed".into(),
                     receipts: vec![],
+                    trace: Default::default(),
                     dialogue: String::new(),
                 },
             ] {
@@ -588,6 +642,7 @@ mod tests {
             Command::Transcript {
                 text: "Continue".into(),
                 receipts: vec!["Tab opened".into()],
+                trace: Default::default(),
                 dialogue: "Prior exchange".into(),
             },
         )
