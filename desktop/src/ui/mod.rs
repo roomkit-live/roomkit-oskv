@@ -102,6 +102,7 @@ fn intervening(ctx: &Context) -> bool {
 struct Dispatch {
     hold: Option<platform::PointerHold>,
     travel: Option<platform::Travel>,
+    first_in_call: bool,
     action: crate::action::Action,
     control: Option<crate::action::Control>,
     observed: Option<crate::confirmation::Observed>,
@@ -133,6 +134,7 @@ pub struct App {
     feedback: String,
     copied: bool,
     review: bool,
+    recording: crate::telemetry::Recording,
     key_saved: bool,
     account: Result<Option<roomkit_auth::Account>>,
     account_task: Option<settings::AccountTask>,
@@ -203,6 +205,7 @@ impl App {
             feedback: String::new(),
             copied: false,
             review,
+            recording: Default::default(),
             key_saved: false,
             account: Ok(None),
             account_task: None,
@@ -240,6 +243,10 @@ impl App {
             app.speech_setup.refresh();
             app.refresh_access();
             app.page = app.readiness().on_launch(page);
+            match crate::telemetry::Recording::open(app.preferences.telemetry) {
+                Ok(recording) => app.recording = recording,
+                Err(error) => app.notice = Some(error),
+            }
         }
         app
     }
@@ -351,6 +358,9 @@ impl App {
     fn clear_turn(&mut self) {
         self.invalidate_lookahead();
         self.hang_up_check = None;
+        if let Some(job) = &self.job {
+            job.trace.mark("job.closed");
+        }
         self.job = None;
         self.pending = None;
         self.avoid = None;
@@ -364,6 +374,13 @@ impl App {
         self.mic.as_ref().is_some_and(Mic::active)
     }
     fn finish(&mut self, outcome: Result<String>) {
+        if let Some(job) = &self.job {
+            job.trace.mark(if outcome.is_ok() {
+                "job.ok"
+            } else {
+                "job.error"
+            });
+        }
         timing!(
             "OSKV turn · success={} queued={} speaking={}",
             outcome.is_ok(),
@@ -473,7 +490,7 @@ impl App {
     }
     fn video(&mut self) -> crate::frames::Reader {
         self.video
-            .get_or_insert_with(crate::frames::LiveScreen::start)
+            .get_or_insert_with(|| crate::frames::LiveScreen::start(self.recording.trace.clone()))
             .reader()
     }
     fn submit(&mut self, command: Command) {
@@ -486,12 +503,17 @@ impl App {
         self.caption.clear();
         self.job = Some(if self.demo() {
             Job::demo(match command {
-                Command::Text(label) => label,
+                Command::Text(label, _) => label,
                 _ => tr("Try approval").into(),
             })
         } else if !self.controls_desktop() {
             let preferences = self.preferences.clone();
-            Job::conversation(move || crate::planner::Planner::configured(command, preferences))
+            let trace = command.trace();
+            let mut job = Job::conversation(move || {
+                crate::planner::Planner::configured(command, preferences)
+            });
+            job.trace = trace;
+            job
         } else {
             // A new spoken command needs the same focus restoration as a
             // typed one. Never undo an app switch initiated by a live click.
@@ -535,7 +557,7 @@ impl App {
             self.simulated = true;
             return;
         }
-        match crate::dictation::Conversation::start() {
+        match crate::dictation::Conversation::start(self.recording.trace.clone()) {
             Ok(session) => {
                 self.dictation = Some(session);
                 platform::restore(self.target);
@@ -593,9 +615,10 @@ impl App {
     fn incorporated(&mut self, segment: &str) {
         // Another final may have arrived since the worker read this one.
         // Only remove the acknowledged prefix, never the next instruction.
-        let Some(Command::Transcript { text, .. }) = self.queued.as_mut() else {
+        let Some(Command::Transcript { text, trace, .. }) = self.queued.as_mut() else {
             return;
         };
+        let previous = trace.clone();
         if text == segment {
             self.queued = None;
         } else if text
@@ -605,6 +628,9 @@ impl App {
             text.drain(..=segment.len());
         } else {
             return;
+        }
+        if let Some(job) = &self.job {
+            previous.link("incorporated", &job.trace);
         }
         if let Some(dictation) = &mut self.dictation {
             dictation.dialogue.incorporate(segment);
@@ -639,6 +665,7 @@ impl App {
                 return Ok(());
             }
             self.mic = Some(Mic::start()?);
+            self.recording.trace.mark("mic.listening");
         }
         let mode = self.dictation_mode();
         let desktop = self.controls_desktop();
@@ -651,20 +678,22 @@ impl App {
             return Ok(());
         };
         if let Some(utterance) = utterance {
-            conversation.feed(&utterance.pcm, true, self.target)?;
+            conversation.feed(&utterance.pcm, Some(utterance.speech), self.target)?;
         } else if mic.active() {
             if !was_active {
                 self.caption.clear();
             }
             let (_, _, audio) = mic.progress();
-            conversation.feed(audio, false, self.target)?;
+            conversation.feed(audio, None, self.target)?;
         }
         if !conversation.pending() {
             return Ok(());
         }
         let video = desktop.then(|| {
             self.video
-                .get_or_insert_with(crate::frames::LiveScreen::start)
+                .get_or_insert_with(|| {
+                    crate::frames::LiveScreen::start(self.recording.trace.clone())
+                })
                 .reader()
         });
         let update = conversation.poll(
@@ -711,8 +740,10 @@ impl App {
         let Command::Transcript { text: extra, .. } = &command else {
             unreachable!()
         };
+        command.trace().link("queued", &job.trace);
         job.follow_up(extra);
-        if let Some(Command::Transcript { text, .. }) = &mut self.queued {
+        if let Some(Command::Transcript { text, trace, .. }) = &mut self.queued {
+            command.trace().link("merged", trace);
             if text.len() + 1 + extra.len() > 8192 {
                 return Err("Follow-up too long.");
             }
@@ -806,6 +837,7 @@ impl App {
                 job.check_hang_up(queued.clone(), self.preferences.model.clone())
             });
             if check.try_recv().is_ok() {
+                queued.trace().mark("hang_up");
                 self.remote_hang_up();
                 return;
             }
@@ -854,16 +886,20 @@ impl App {
                     self.caption.clear();
                     continue;
                 }
-                Event::Finished(Ok(Outcome::HangUp)) => self.remote_hang_up(),
+                Event::Finished(Ok(Outcome::HangUp)) => {
+                    job.trace.mark("hang_up");
+                    self.remote_hang_up()
+                }
                 Event::Finished(Ok(Outcome::Reply(text))) => self.finish(Ok(text)),
                 Event::Finished(Err(error)) => self.finish(Err(error)),
                 Event::Aim(point) => self.aim(point, false),
                 Event::Approval(request) => self.show_approval(ctx, request),
-                Event::Dispatch(action, control, observed, pid, created, reply) => {
+                Event::Dispatch(action, control, observed, pid, created, first_in_call, reply) => {
                     self.invalidate_lookahead();
                     self.dispatch(
                         ctx,
                         Dispatch {
+                            first_in_call,
                             hold: None,
                             travel: None,
                             action,
@@ -883,6 +919,10 @@ impl App {
         self.invalidate_lookahead();
         self.avoid = Some(pos2(point.0 as f32, point.1 as f32));
         self.previous_size = Vec2::ZERO;
+        if let Some(job) = &self.job {
+            job.trace
+                .mark(if review { "approval.shown" } else { "aim" });
+        }
         timing!("OSKV pointer · aim · point={point:?} review={review}");
         self.aimed = Some(Instant::now());
         if let Some(c) = self.cursor.as_mut() {
@@ -937,6 +977,9 @@ impl App {
             ctx.request_repaint();
             return;
         } else {
+            if let Some(job) = &self.job {
+                job.trace.mark("input.begin");
+            }
             request
                 .action
                 .begin(request.pid, request.control, request.observed)
@@ -954,6 +997,12 @@ impl App {
                 Err(error)
             }
         };
+        if result.is_ok()
+            && let Some(job) = &self.job
+        {
+            job.trace
+                .input(request.action.kind(), request.first_in_call, false);
+        }
         if result.is_ok()
             && let Some(session) = &mut self.dictation
         {
@@ -1175,6 +1224,7 @@ mod tests {
                 present(&mut app, a);
             } else {
                 app.pending = Some(Dispatch {
+                    first_in_call: true,
                     action: crate::action::Action::Click { x: 12, y: 34 },
                     pid: 5,
                     control: None,
@@ -1193,6 +1243,7 @@ mod tests {
             app.queued = Some(Command::Transcript {
                 text: "follow-up".into(),
                 receipts: vec![],
+                trace: Default::default(),
                 dialogue: String::new(),
             });
             tx.send((true, "Stop!".into())).unwrap();
@@ -1218,12 +1269,14 @@ mod tests {
         dictation.dialogue.begin(&Command::Transcript {
             text: "Open the page.".into(),
             receipts: vec![],
+            trace: Default::default(),
             dialogue: String::new(),
         });
         app.dictation = Some(dictation);
         app.queued = Some(Command::Transcript {
             text: "First detail. What next?".into(),
             receipts: vec![],
+            trace: Default::default(),
             dialogue: String::new(),
         });
         app.lookahead = Some(Lookahead {
@@ -1256,12 +1309,14 @@ mod tests {
         dictation.dialogue.begin(&Command::Transcript {
             text: "Edit the first video.".into(),
             receipts: vec![],
+            trace: Default::default(),
             dialogue: String::new(),
         });
         app.job = Some(Job::demo("first".into()));
         app.queued = Some(Command::Transcript {
             text: "The title.".into(),
             receipts: vec![],
+            trace: Default::default(),
             dialogue: dictation.dialogue.snapshot(),
         });
         app.dictation = Some(dictation);
@@ -1279,6 +1334,7 @@ mod tests {
         dictation.dialogue.begin(&Command::Transcript {
             text: "The description.".into(),
             receipts: vec![],
+            trace: Default::default(),
             dialogue: String::new(),
         });
         app.dictation = Some(dictation);
@@ -1294,6 +1350,7 @@ mod tests {
         Command::Transcript {
             text: text.to_string(),
             receipts: vec![],
+            trace: Default::default(),
             dialogue: String::new(),
         }
     }
@@ -1378,7 +1435,7 @@ mod tests {
         let mut app = App::initialize(None, Page::Bar, None, None);
         let (mic, _source) = Mic::test_input();
         app.mic = Some(mic);
-        app.submit(Command::Text("first".into()));
+        app.submit(Command::Text("first".into(), Default::default()));
         let Event::Approval(approval) = app.job.as_ref().unwrap().events.recv().unwrap() else {
             panic!();
         };
@@ -1437,7 +1494,7 @@ mod tests {
     fn the_bar_is_ready_while_reading_the_result_or_an_error() {
         for result in [Ok("**Done**".to_owned()), Err("Interrupted")] {
             let mut app = App::initialize(None, Page::Bar, None, None);
-            app.submit(Command::Text("test".into()));
+            app.submit(Command::Text("test".into(), Default::default()));
             app.finish(result);
             app.caption.advance(Instant::now(), true);
             assert!(!app.caption.visible().is_empty());
@@ -1473,7 +1530,7 @@ mod tests {
     fn a_follow_up_waits_for_success_and_is_discarded_on_stop_or_failure() {
         for mode in 0..3 {
             let mut app = App::initialize(None, Page::Bar, None, None);
-            app.submit(Command::Text("first".into()));
+            app.submit(Command::Text("first".into(), Default::default()));
             app.queue_followup(spoken(1), None).unwrap();
             assert!(app.queued.is_some());
             let Ok(Event::Approval(a)) = app.job.as_ref().unwrap().events.recv() else {

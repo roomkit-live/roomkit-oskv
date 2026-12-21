@@ -40,7 +40,7 @@ const SECTIONS: [Section; 6] = [
         title: "General",
         group: WORKSPACE,
         glyph: Icon::Grid,
-        keywords: "general control computer access macos screen accessibility approval gesture permission",
+        keywords: "general control computer access macos screen accessibility approval gesture permission telemetry diagnostics latency",
     },
     Section {
         page: Page::Personalize,
@@ -533,6 +533,10 @@ mod tests {
         assert_eq!(matching("API KEYS"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
+        assert_eq!(matching("telemetry"), [Page::Settings]);
+        if crate::i18n::language() == "fr" {
+            assert_eq!(matching("telemetrie"), [Page::Settings]);
+        }
         assert_eq!(matching("download cohere"), [Page::Voice]);
         assert!(SECTIONS[2].current(Page::Edit(Provider::OpenAI)));
     }

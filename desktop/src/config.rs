@@ -121,6 +121,7 @@ pub struct Preferences {
     pub shortcut: HotKey,
     pub instructions: String,
     pub model: String,
+    pub telemetry: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -128,6 +129,7 @@ impl Default for Preferences {
             shortcut: HotKey::new(Some(Modifiers::CONTROL), Code::Space),
             instructions: String::new(),
             model: crate::providers::DEFAULT_MODEL.into(),
+            telemetry: false,
         }
     }
 }
@@ -238,6 +240,7 @@ mod tests {
         let mut prefs = Preferences {
             shortcut: "control+shift+KeyM".parse().unwrap(),
             model: "another-model".into(),
+            telemetry: true,
             instructions: "Be brief.\nUse an informal tone.".into(),
         };
         prefs.write(&dir).unwrap();
@@ -255,6 +258,7 @@ mod tests {
         let old: Preferences = serde_json::from_str(r#"{"instructions":"Concise"}"#).unwrap();
         assert_eq!(old.model, crate::providers::DEFAULT_MODEL);
         assert_eq!(old.instructions, "Concise");
+        assert!(!old.telemetry);
         for id in ["", "sk-private", "https://host", "wrong model", "a\nb"] {
             assert!(validate_model(id).is_err());
         }

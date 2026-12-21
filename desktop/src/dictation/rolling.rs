@@ -9,6 +9,7 @@ pub(crate) struct Ticket {
     pub(crate) revision: u64,
 }
 pub(crate) struct Reply {
+    pub(crate) trace: crate::telemetry::Trace,
     pub(crate) ticket: Ticket,
     pub(crate) frame: Arc<Frame>,
     pub(crate) actions: crate::config::Result<VecDeque<Action>>,

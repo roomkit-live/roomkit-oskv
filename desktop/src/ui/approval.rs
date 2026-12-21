@@ -273,6 +273,9 @@ impl App {
         if let Some(pid) = request.pid {
             platform::restore(Some(pid));
         }
+        if let Some(job) = &self.job {
+            job.trace.mark("approval.accepted");
+        }
         if request.reply.send(()).is_err() {
             self.finish(Err("Gesture cancelled."));
         } else {
