@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed hovering over context menus such as **Options** in the Dock when the window behind the menu is scrolling.
+
 ## 0.2.0 - 2026-12-20
 
 **OSKV 0.2.0** adds ChatGPT sign-in, guided voice setup and context menus on the Mac.

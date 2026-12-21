@@ -251,22 +251,26 @@ impl Action {
                 | Self::LongPress { .. }
         )
     }
+    // A hover can open a submenu on a panel above a scrolling window.
+    // Resolve and recheck its owner and bounds just as for a click.
+    fn targets_panel(&self) -> bool {
+        self.uses_button() || matches!(self, Self::Move { .. })
+    }
     pub fn control(&self, screen: &Screen) -> Option<Control> {
         if matches!(self, Self::Type { .. } | Self::Press { .. }) {
             return Some(Control::Keyboard {
                 owner: screen.keyboard_owner,
             });
         }
-        if !self.uses_button() {
-            return None;
-        }
         let point = self.point()?;
-        if screen.target(Some(point)).is_none()
+        if self.uses_button()
+            && screen.target(Some(point)).is_none()
             && let Some(item) = crate::platform::menu_bar_item(point)
         {
             return Some(Control::MenuBar { point, item });
         }
-        if !screen.panels.is_empty()
+        if self.targets_panel()
+            && !screen.panels.is_empty()
             && let Some((owner, item)) = crate::platform::panel_hit(point)
             && let Some(window) = screen.panel(owner, point)
         {
@@ -348,7 +352,7 @@ impl Action {
             point: hit, window, ..
         }) = control
         {
-            if !self.uses_button()
+            if !self.targets_panel()
                 || point != Some(hit)
                 || before.panel(window.owner, hit) != Some(window)
                 || now.panel(window.owner, hit) != Some(window)
@@ -751,6 +755,58 @@ mod tests {
                 Some(Change::Target)
             );
         }
+    }
+
+    #[test]
+    fn submenu_hover_checks_the_menu_instead_of_the_window_behind_it() {
+        let window = Window {
+            owner: 1,
+            id: 10,
+            left: 0,
+            top: 0,
+            right: 480,
+            bottom: 320,
+        };
+        let menu = Window {
+            owner: 2,
+            id: 20,
+            left: 240,
+            top: 140,
+            right: 440,
+            bottom: 280,
+        };
+        let before = Screen {
+            keyboard_owner: None,
+            pixels: RgbImage::new(480, 320),
+            windows: vec![window],
+            background: vec![],
+            panels: vec![menu],
+        };
+        let hover = Action::Move { x: 350, y: 180 };
+        let control = Some(Control::Panel {
+            window: menu,
+            point: hover.point().unwrap(),
+            item: None,
+        });
+        let mut now = before.clone();
+        for y in 0..100 {
+            for x in 0..480 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(hover.change(&before, &now, None), Some(Change::Content));
+        assert_eq!(hover.change(&before, &now, control), None);
+        now.panels[0].left += 10;
+        assert_eq!(hover.change(&before, &now, control), Some(Change::Window));
+        now.panels.clear();
+        assert_eq!(hover.change(&before, &now, control), Some(Change::Window));
+        now.panels.push(menu);
+        for y in 175..185 {
+            for x in 345..355 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(hover.change(&before, &now, control), Some(Change::Target));
     }
 
     fn sheet() -> (Screen, Action, Option<Control>) {
