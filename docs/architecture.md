@@ -39,6 +39,10 @@ The [manifest](../desktop/Cargo.toml) pins [RoomKit Core and AI](https://github.
 
 ## Changing the system
 
-Keep model IDs and concrete provider imports in `providers.rs`. A provider change belongs in RoomKit Providers when it concerns request encoding, authentication or streaming. Extend RoomKit Tools for reusable platform capabilities. Keep decisions about which gestures require consent and how to report their results in OSKV.
+The `BACKENDS` registry in `providers.rs` pairs each model with its RoomKit provider factory, request configuration, privacy text and setup action. Account setup exposes key and discovery controls. Local setup exposes installation. Both return `Arc<dyn DynAiProvider>` and use the same `AiContext` and structured stream. The Uzu factory shares one engine across commands and uses the on-device RoomKit adapter.
+
+To add a planning provider, define its `Backend` beside the factory in `desktop/src/providers/`, then register it in `BACKENDS`. Add a unique default model ID and test its request configuration and credential requirements. Bare custom model IDs retain the OpenAI behavior from 0.1.0.
+
+Keep model IDs and concrete provider imports in the `providers` module. A provider change belongs in RoomKit Providers when it concerns request encoding, authentication or streaming. Extend RoomKit Tools for reusable platform capabilities. Keep decisions about which gestures require consent and how to report their results in OSKV.
 
 English UI text is the fallback. Put French translations, spoken control vocabulary, localized test cases and native permission strings in `desktop/i18n/`. Never translate user content by looking it up as a UI label.

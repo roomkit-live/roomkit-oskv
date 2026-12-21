@@ -14,7 +14,7 @@ impl App {
         label(
             ui,
             pos2(341., 46.),
-            tr("OpenAI key detected"),
+            tr("Provider selected"),
             strong(12.5),
             CYAN,
         );

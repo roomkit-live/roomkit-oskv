@@ -7,7 +7,7 @@ mod settings;
 mod theme;
 use super::{
     caption::Caption,
-    config::{Preferences, Profile, Provider, Result, Secret},
+    config::{ApiKey, Preferences, Profile, Result, Secret},
     dictation::Prepared,
     i18n::tr,
     planner::Command,
@@ -35,7 +35,7 @@ pub enum Page {
     Model,
     Personalize,
     About,
-    Edit(Provider),
+    Edit(ApiKey),
     Feedback,
     Confirm,
 }
@@ -48,8 +48,8 @@ enum Readiness {
 }
 
 impl Readiness {
-    fn check(has_openai: bool, access: (bool, bool)) -> Self {
-        match (has_openai, access) {
+    fn check(has_credentials: bool, access: (bool, bool)) -> Self {
+        match (has_credentials, access) {
             (false, _) => Self::MissingKey,
             (true, (true, true)) => Self::Ready,
             _ => Self::MissingAccess,
@@ -114,7 +114,8 @@ pub struct App {
     profile: Option<Profile>,
     page: Page,
     settings: settings::State,
-    speech_setup: settings::VoiceSetup,
+    speech_setup: settings::SetupTask,
+    model_setup: settings::SetupTask,
     previous_size: Vec2,
     previous_caption: Option<Rect>,
     bar_pos: Option<Pos2>,
@@ -182,6 +183,7 @@ impl App {
             page,
             settings: settings::State::default(),
             speech_setup: Default::default(),
+            model_setup: Default::default(),
             previous_size: Vec2::ZERO,
             previous_caption: None,
             bar_pos: None,
@@ -230,7 +232,7 @@ impl App {
     fn demo(&self) -> bool {
         self.profile.is_none()
     }
-    fn configured(&self, p: Provider) -> bool {
+    fn configured(&self, p: ApiKey) -> bool {
         self.key_saved || (!self.demo() && p.environment())
     }
     fn refresh_access(&mut self) {
@@ -239,15 +241,32 @@ impl App {
             self.checked_access = Instant::now();
         }
     }
+    fn active_model(&self) -> Result<(&'static crate::providers::Backend, String)> {
+        match self.demo() {
+            true => crate::providers::selection(self.preferences.model.clone()),
+            false => crate::providers::selected(&self.preferences.model),
+        }
+    }
+    fn credential(&self) -> Result<Option<ApiKey>> {
+        self.active_model().map(|(b, _)| b.credential())
+    }
     fn readiness(&self) -> Readiness {
         if self.demo() {
             Readiness::Ready
         } else {
-            Readiness::check(self.configured(Provider::OpenAI), self.access)
+            Readiness::check(
+                self.credential()
+                    .is_ok_and(|key| key.is_none_or(|p| self.configured(p))),
+                self.access,
+            )
         }
     }
     fn reload(&mut self) {
-        match Provider::OpenAI.saved() {
+        self.key_saved = false;
+        match self
+            .credential()
+            .and_then(|key| key.map_or(Ok(false), ApiKey::saved))
+        {
             Ok(saved) => self.key_saved = saved,
             Err(e) => self.notice = Some(e),
         }
@@ -428,7 +447,11 @@ impl App {
             Readiness::Ready => return true,
             Readiness::MissingKey => {
                 self.navigate(Page::Keys);
-                self.notice = Some("Add an OpenAI key to get started.");
+                self.notice = Some(
+                    self.credential()
+                        .err()
+                        .unwrap_or("Add an API key or choose a local model."),
+                );
             }
             Readiness::MissingAccess => self.navigate(Page::Permissions),
         }
@@ -688,6 +711,7 @@ impl App {
     }
     fn tick(&mut self, ctx: &Context) {
         self.speech_setup.poll();
+        self.model_setup.poll();
         if !self.demo()
             && matches!(self.page, Page::Bar | Page::Permissions | Page::Settings)
             && (self.checked_access.elapsed() >= Duration::from_secs(1)

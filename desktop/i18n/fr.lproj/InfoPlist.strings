@@ -1,2 +1,2 @@
-"NSMicrophoneUsageDescription" = "OSKV transcrit votre voix sur ce Mac et transmet le texte et des images de l’écran à OpenAI.";
-"NSScreenCaptureUsageDescription" = "OSKV envoie des vues de l’écran principal à OpenAI pour exécuter vos demandes.";
+"NSMicrophoneUsageDescription" = "OSKV transcrit votre voix sur ce Mac. Le mode OpenAI transmet le texte et les images à OpenAI. Uzu les traite sur ce Mac.";
+"NSScreenCaptureUsageDescription" = "OSKV lit l’écran principal pour suivre vos demandes. Le mode OpenAI envoie les captures à OpenAI. Uzu les traite sur ce Mac.";

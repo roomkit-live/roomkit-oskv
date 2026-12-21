@@ -1,5 +1,5 @@
 //! Composition of the RoomKit providers used by the desktop.
-use crate::config::{Provider, Result};
+use crate::config::{ApiKey, Result};
 use roomkit::voice::{
     AudioCaptureSource, CaptureOptions, StreamingSttAdapter, StreamingSttAdapterOptions,
     SttProvider,
@@ -11,7 +11,66 @@ use roomkit_providers_openai::{OpenAi, OpenAiApi, OpenAiConfig, set_strict_tools
 
 use std::{sync::Arc, time::Duration};
 
+pub mod uzu;
+
+pub const OPENAI_KEY: ApiKey = ApiKey {
+    name: "OpenAI",
+    variable: "OPENAI_API_KEY",
+};
 pub const DEFAULT_MODEL: &str = "gpt-6.1-terra";
+
+// The same strategy supplies the settings, construction and request policy.
+// RoomKit handles streaming, image encoding on the wire and tool parsing.
+pub struct Backend {
+    pub label: &'static str,
+    pub model: &'static str,
+    pub privacy: &'static str,
+    pub setup: Setup,
+    connect: fn(&str) -> Result<Arc<dyn DynAiProvider>>,
+    pub configure: fn(&mut AiContext),
+    pub error: fn(ProviderError) -> &'static str,
+}
+
+pub enum Setup {
+    Account(ApiKey, fn() -> Result<Vec<String>>),
+    Local {
+        action: &'static str,
+        requirements: &'static str,
+        install: fn() -> Result<()>,
+    },
+}
+
+impl Backend {
+    pub fn credential(&self) -> Option<ApiKey> {
+        match self.setup {
+            Setup::Account(key, _) => Some(key),
+            Setup::Local { .. } => None,
+        }
+    }
+}
+
+pub static OPENAI: Backend = Backend {
+    label: OPENAI_KEY.name,
+    model: DEFAULT_MODEL,
+    privacy: "OpenAI receives text and screen images. Audio stays on this Mac.",
+    setup: Setup::Account(OPENAI_KEY, list_models),
+    connect: |model| openai(model).map(|client| Arc::new(client) as _),
+    error: openai_error,
+    configure: |ctx| {
+        ctx.reasoning_effort = Some("low".into());
+        set_strict_tools(ctx, true);
+    },
+};
+pub static BACKENDS: &[&Backend] = &[&OPENAI, &uzu::BACKEND];
+
+// Older profiles store a bare OpenAI ID. Only registered local IDs may contain
+// a slash, so a misspelled Mirai repository never routes to a cloud provider.
+pub fn backend(id: &str) -> Result<&'static Backend> {
+    match BACKENDS.iter().copied().find(|b| b.model == id) {
+        Some(b) => Ok(b),
+        None => crate::config::validate_model(id).map(|()| &OPENAI),
+    }
+}
 
 pub fn model_override() -> Option<String> {
     std::env::var("OSKV_MODEL")
@@ -20,25 +79,28 @@ pub fn model_override() -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
-pub fn model_name(saved: &str) -> Result<String> {
-    let id = model_override().unwrap_or_else(|| saved.to_owned());
-    crate::config::validate_model(&id)?;
-    Ok(id)
+pub fn selection(id: String) -> Result<(&'static Backend, String)> {
+    Ok((backend(&id)?, id))
+}
+
+pub fn selected(saved: &str) -> Result<(&'static Backend, String)> {
+    selection(model_override().unwrap_or_else(|| saved.to_owned()))
 }
 
 pub fn planner(saved: &str) -> Result<Arc<dyn DynAiProvider>> {
-    openai(&model_name(saved)?).map(|client| Arc::new(client) as _)
+    let (backend, model) = selected(saved)?;
+    (backend.connect)(&model)
 }
 
 // Only an explicit click requests account metadata. A listing does not prove
 // that a model accepts every part of a desktop request.
-pub fn list_models() -> Result<Vec<String>> {
+fn list_models() -> Result<Vec<String>> {
     let client = openai(DEFAULT_MODEL)?;
     let models = crate::runtime().block_on(async {
         tokio::time::timeout(Duration::from_secs(15), client.list_models())
             .await
             .map_err(|_| "Model list timed out. Enter the ID manually.")?
-            .map_err(error)
+            .map_err(openai_error)
     })?;
     Ok(model_ids(models))
 }
@@ -56,7 +118,7 @@ fn model_ids(models: Vec<ModelInfo>) -> Vec<String> {
 }
 
 fn openai(model: &str) -> Result<OpenAi> {
-    let key = Provider::OpenAI.load()?;
+    let key = OPENAI_KEY.load()?;
     let mut config = OpenAiConfig::new(key.as_str(), model);
     config.api = OpenAiApi::Responses;
     config.vision = true;
@@ -68,13 +130,10 @@ fn openai(model: &str) -> Result<OpenAi> {
             .collect(),
     );
     let _enter = crate::runtime().enter();
-    OpenAi::new(config).map_err(error)
+    OpenAi::new(config).map_err(openai_error)
 }
 
-pub fn constrain(context: &mut AiContext) {
-    set_strict_tools(context, true);
-}
-pub fn error(error: ProviderError) -> &'static str {
+fn openai_error(error: ProviderError) -> &'static str {
     match error.status_code {
         Some(401) => "API key rejected. Check Settings.",
         Some(403 | 404) => "This key cannot access the selected model.",
@@ -131,4 +190,23 @@ fn model_listing_keeps_unknown_capabilities_without_guessing_by_name() {
         ]),
         ["a", "z"]
     );
+}
+
+#[test]
+fn strategies_keep_mirai_ids_out_of_cloud_requests() {
+    let cloud = backend("ft:custom:model").unwrap();
+    assert_eq!(cloud.credential(), Some(OPENAI_KEY));
+    let mut context = AiContext::default();
+    (cloud.configure)(&mut context);
+    assert_eq!(context.reasoning_effort.as_deref(), Some("low"));
+    assert!(!context.metadata.is_empty());
+
+    let local = backend(uzu::MODEL).unwrap();
+    assert_eq!(local.credential(), None);
+    let mut context = AiContext::default();
+    (local.configure)(&mut context);
+    assert!(context.reasoning_effort.is_none() && context.metadata.is_empty());
+    assert!(backend("trymirai/unknown").is_err());
+    assert!(backend("https://host").is_err());
+    assert!(backend("sk-private").is_err());
 }

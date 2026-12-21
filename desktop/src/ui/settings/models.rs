@@ -1,34 +1,50 @@
 //! Model discovery and voice installation run only on an explicit user action.
 use super::*;
-use crate::{providers, speech_setup};
+use crate::{
+    providers::{self, Setup},
+    speech_setup,
+};
 use std::sync::mpsc;
 
 #[derive(Default)]
-pub(crate) struct VoiceSetup {
+pub(crate) struct SetupTask {
     task: Option<mpsc::Receiver<SetupEvent>>,
     status: Option<Result<&'static str>>,
 }
 
 enum SetupEvent {
     Progress(&'static str),
-    Complete(Result<()>),
+    Complete(Result<&'static str>),
 }
 
-impl VoiceSetup {
+impl SetupTask {
     pub(crate) fn busy(&self) -> bool {
         self.task.is_some()
     }
 
-    fn start(&mut self, install: bool) {
+    fn start(
+        &mut self,
+        task: impl FnOnce(&dyn Fn(&'static str)) -> Result<&'static str> + Send + 'static,
+    ) {
         let (tx, rx) = mpsc::channel();
         self.task = Some(rx);
         self.status = None;
         std::thread::spawn(move || {
-            let result = speech_setup::check(install, |msg| {
+            let result = task(&|msg| {
                 let _ = tx.send(SetupEvent::Progress(msg));
             });
             let _ = tx.send(SetupEvent::Complete(result));
         });
+    }
+
+    fn message(&self, ui: &mut Ui) {
+        if let Some(status) = self.status {
+            let (message, color) = match status {
+                Ok(msg) => (msg, SUCCESS),
+                Err(error) => (error, WARNING),
+            };
+            ui.add(Label::new(RichText::new(tr(message)).font(body(13.)).color(color)).wrap());
+        }
     }
 
     pub(crate) fn poll(&mut self) {
@@ -36,12 +52,12 @@ impl VoiceSetup {
             match rx.try_recv() {
                 Ok(SetupEvent::Progress(message)) => self.status = Some(Ok(message)),
                 Ok(SetupEvent::Complete(result)) => {
-                    self.status = Some(result.map(|_| "Local transcription ready."));
+                    self.status = Some(result);
                     self.task = None;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    self.status = Some(Err(providers::SPEECH_ERROR));
+                    self.status = Some(Err("Setup interrupted. Try again."));
                     self.task = None;
                 }
             }
@@ -51,43 +67,46 @@ impl VoiceSetup {
 
 impl App {
     pub(super) fn providers(&mut self, ui: &mut Ui) {
-        heading(
-            ui,
-            tr("Providers and keys"),
-            tr("OpenAI receives text and screen images. Audio stays on this Mac."),
-        );
-        section(ui, tr("Desktop control"));
         let override_active = !self.demo() && providers::model_override().is_some();
-        let model = if override_active {
-            providers::model_name(&self.preferences.model)
-                .unwrap_or_else(|_| tr("Invalid model ID").into())
-        } else {
-            self.preferences.model.clone()
+        let Ok((backend, model)) = self.active_model() else {
+            heading(ui, tr("Providers and keys"), tr("Invalid model ID"));
+            return;
         };
+        heading(ui, tr("Providers and keys"), tr(backend.privacy));
+        section(ui, tr("Desktop control"));
         let mut preview: String = model.chars().take(34).collect();
         if model.len() > preview.len() {
             preview.push('…');
         }
-        let [key, selection] = rows(
-            ui,
-            [("OpenAI", tr("API key")), (tr("Planning model"), &preview)],
-        );
-        let (status, color) = if self.key_saved {
-            (tr("Saved"), SUCCESS)
-        } else if self.configured(Provider::OpenAI) {
-            (tr("Environment"), SUCCESS)
-        } else {
-            (tr("Add key"), ACCENT)
-        };
-        let icon = if self.key_saved {
-            Icon::Lock
-        } else {
-            Icon::Chevron
-        };
-        if link_row(ui, key, "OpenAI", status, color, icon) {
-            self.navigate(Page::Edit(Provider::OpenAI));
-            return;
+        match backend.setup {
+            Setup::Account(p, _) => {
+                let [key] = rows(ui, [(p.name, tr("API key"))]);
+                let (status, color, icon) = match (self.key_saved, self.configured(p)) {
+                    (true, _) => (tr("Saved"), SUCCESS, Icon::Lock),
+                    (_, true) => (tr("Environment"), SUCCESS, Icon::Chevron),
+                    _ => (tr("Add key"), ACCENT, Icon::Chevron),
+                };
+                if link_row(ui, key, p.name, status, color, icon) {
+                    self.navigate(Page::Edit(p));
+                    return;
+                }
+            }
+            Setup::Local {
+                action, install, ..
+            } => {
+                let [row] = rows(ui, [(backend.label, tr("On this Mac"))]);
+                let setup = &mut self.model_setup;
+                if self.profile.is_none() {
+                    value(ui, row, tr("Demo"), SECONDARY);
+                } else if setup.busy() {
+                    value(ui, row, tr("Working"), ACCENT);
+                } else if link_row(ui, row, tr(action), tr(action), ACCENT, Icon::Chevron) {
+                    setup.start(move |_| install().map(|()| "Local model ready."));
+                }
+                setup.message(ui);
+            }
         }
+        let [selection] = rows(ui, [(tr("Planning model"), &preview)]);
         if override_active {
             value(ui, selection, "OSKV_MODEL", SECONDARY);
         } else if link_row(
@@ -135,16 +154,12 @@ impl App {
             };
             if link_row(ui, voice, action, action, ACCENT, Icon::Chevron) {
                 self.notice = None;
-                setup.start(!installed);
+                setup.start(move |progress| {
+                    speech_setup::check(!installed, progress).map(|()| "Local transcription ready.")
+                });
             }
         }
-        if let Some(status) = setup.status {
-            let (message, color) = match status {
-                Ok(msg) => (msg, SUCCESS),
-                Err(error) => (error, WARNING),
-            };
-            ui.add(Label::new(RichText::new(tr(message)).font(body(13.)).color(color)).wrap());
-        }
+        setup.message(ui);
         if !installed && !self.demo() {
             ui.add_space(8.);
             ui.hyperlink_to(
@@ -155,12 +170,44 @@ impl App {
     }
 
     pub(super) fn model_editor(&mut self, ui: &mut Ui) {
-        heading(
-            ui,
-            tr("Planning model"),
-            tr("Use a Responses model with vision, strict tools and low reasoning effort."),
-        );
-        section(ui, tr("OpenAI model ID"));
+        let selected = providers::backend(self.draft.model.trim()).unwrap_or(&providers::OPENAI);
+        heading(ui, tr("Planning model"), tr(selected.privacy));
+        let choices = block(ui, 36.);
+        let width = (choices.width() + 10.) / providers::BACKENDS.len() as f32;
+        for (i, &backend) in providers::BACKENDS.iter().enumerate() {
+            let left = choices.left() + i as f32 * width;
+            let r = choices.with_min_x(left).with_max_x(left + width - 10.);
+            let active = selected.label == backend.label;
+            if button(
+                ui,
+                r,
+                backend.label,
+                if active { Kind::Primary } else { Kind::Normal },
+            ) && !active
+            {
+                self.draft.model = backend.model.into();
+                self.settings.listing = None;
+                self.settings.models.clear();
+                self.notice = None;
+                return;
+            }
+        }
+        let list = match selected.setup {
+            Setup::Local { requirements, .. } => {
+                section(ui, selected.model);
+                ui.add(
+                    Label::new(
+                        RichText::new(tr(requirements))
+                            .font(body(14.))
+                            .color(SECONDARY),
+                    )
+                    .wrap(),
+                );
+                return;
+            }
+            Setup::Account(_, list) => list,
+        };
+        section(ui, tr("Model ID"));
         let r = block(ui, 46.);
         card(ui, r, 7, SOFT, OUTLINE);
         let response = ui.place(
@@ -191,7 +238,7 @@ impl App {
             tr("Default"),
             Kind::Normal,
         ) {
-            self.draft.model = providers::DEFAULT_MODEL.into();
+            self.draft.model = selected.model.into();
             self.notice = None;
         }
         if self.demo() {
@@ -215,15 +262,11 @@ impl App {
             tr("Load account models"),
             Kind::Normal,
         ) {
-            if !self.configured(Provider::OpenAI) {
-                self.notice = Some("Add an OpenAI key to get started.");
-                return;
-            }
             let (tx, rx) = mpsc::channel();
             self.notice = None;
             self.settings.listing = Some(rx);
             std::thread::spawn(move || {
-                let _ = tx.send(providers::list_models());
+                let _ = tx.send(list());
             });
         }
         ui.add_space(16.);
@@ -251,6 +294,9 @@ impl App {
             Ok(()) => {
                 self.preferences.model.clone_from(&self.draft.model);
                 self.navigate(Page::Keys);
+                if !self.demo() {
+                    self.reload();
+                }
             }
             Err(message) => self.notice = Some(message),
         }
@@ -264,7 +310,7 @@ mod tests {
     #[test]
     fn a_stalled_setup_cannot_claim_success_after_the_worker_disconnects() {
         let (sender, receiver) = mpsc::channel();
-        let mut setup = VoiceSetup {
+        let mut setup = SetupTask {
             task: Some(receiver),
             status: None,
         };
@@ -274,7 +320,7 @@ mod tests {
         drop(sender);
         setup.poll();
         assert!(!setup.busy());
-        assert_eq!(setup.status, Some(Err(providers::SPEECH_ERROR)));
+        assert_eq!(setup.status, Some(Err("Setup interrupted. Try again.")));
     }
 
     #[test]
@@ -282,10 +328,17 @@ mod tests {
         let ctx = Context::default();
         setup(&ctx);
         let mut app = App::initialize(None, Page::Keys, None, None);
-        for (page, expected) in [
-            (Page::Keys, providers::DEFAULT_MODEL),
-            (Page::Model, tr("OpenAI model ID")),
+        for (model, page, expected) in [
+            (
+                providers::DEFAULT_MODEL,
+                Page::Keys,
+                providers::DEFAULT_MODEL,
+            ),
+            (providers::DEFAULT_MODEL, Page::Model, tr("Model ID")),
+            (providers::uzu::MODEL, Page::Keys, tr("On this Mac")),
+            (providers::uzu::MODEL, Page::Model, "Uzu · Qwen4"),
         ] {
+            app.preferences.model = model.into();
             app.navigate(page);
             let screen = Rect::from_min_size(Pos2::ZERO, size(page));
             let frame = ctx.run(
@@ -307,9 +360,33 @@ mod tests {
             };
             assert!(visible(expected));
             assert!(!visible(tr("Install voice")));
+            assert!(!visible(tr("Install or check · 32 GB")));
+            assert!(!app.model_setup.busy());
             assert!(!visible(tr("Load account models")));
             assert!(!app.speech_setup.busy() && app.settings.listing.is_none());
         }
+    }
+
+    #[test]
+    fn choosing_local_planning_needs_no_key_or_download() {
+        let mut app = App::initialize(None, Page::Keys, None, None);
+        app.navigate(Page::Model);
+        app.draft.model = providers::uzu::MODEL.into();
+        app.save_model();
+        assert_eq!(app.page, Page::Keys);
+        assert_eq!(app.credential(), Ok(None));
+        assert!(!app.model_setup.busy() && !app.speech_setup.busy());
+        let json = serde_json::to_string(&app.preferences).unwrap();
+        let saved: Preferences = serde_json::from_str(&json).unwrap();
+        assert_eq!(saved.model, providers::uzu::MODEL);
+        app.navigate(Page::Model);
+        app.draft.model = "trymirai/misspelled".into();
+        app.save_model();
+        assert_eq!(app.page, Page::Model);
+        assert_eq!(app.credential(), Ok(None));
+        app.draft.model = providers::DEFAULT_MODEL.into();
+        app.save_model();
+        assert_eq!(app.credential(), Ok(Some(crate::providers::OPENAI_KEY)));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 name = "oskv"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.98"
 license = "MIT"
 repository = "https://github.com/roomkit-live/roomkit-oskv"
 readme = "../README.md"
@@ -15,6 +15,7 @@ unicode-normalization = "0.1"
 roomkit = { version = "=0.5.0", git = "https://github.com/roomkit-live/roomkit-rs", rev = "e6929bc12d29820952a20231c41bccacc52295b8" }
 roomkit-ai = { version = "=0.5.0", git = "https://github.com/roomkit-live/roomkit-rs", rev = "e6929bc12d29820952a20231c41bccacc52295b8" }
 roomkit-providers-openai = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
+roomkit-providers-uzu = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
 roomkit-providers-local-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
 roomkit-providers-mlx-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
 roomkit-tools-computer-use = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "f3da5386ef45cc8df2202f6d57315515e5128392", features = ["macos-desktop"] }

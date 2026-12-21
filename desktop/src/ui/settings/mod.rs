@@ -2,7 +2,7 @@
 mod controls;
 mod models;
 mod pages;
-pub(super) use models::VoiceSetup;
+pub(super) use models::SetupTask;
 
 use super::*;
 use crate::i18n::normalize;
@@ -51,7 +51,7 @@ const SECTIONS: [Section; 5] = [
         title: "Providers and keys",
         group: WORKSPACE,
         glyph: Icon::Key,
-        keywords: "api openai keychain model speech mlx cohere",
+        keywords: "api openai uzu qwen4 keychain model speech mlx cohere",
     },
     Section {
         page: Page::Feedback,
@@ -146,7 +146,7 @@ impl App {
             tr(section.title)
         );
         if let Page::Edit(p) = page {
-            crumb.push_str(&format!("  /  {}", p.name()));
+            crumb.push_str(&format!("  /  {}", p.name));
         }
         label(
             ui,
@@ -416,22 +416,23 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(matching("API KEYS"), [Page::Keys]);
+        assert_eq!(matching("Qwen4 Uzu"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
-        assert!(SECTIONS[2].current(Page::Edit(Provider::OpenAI)));
+        assert!(SECTIONS[2].current(Page::Edit(crate::providers::OPENAI_KEY)));
     }
     #[test]
     fn credential_editor_clears_draft_and_removal_only_affects_selected_key() {
         let mut app = App::initialize(None, Page::Bar, None, None);
-        app.navigate(Page::Edit(Provider::OpenAI));
+        app.navigate(Page::Edit(crate::providers::OPENAI_KEY));
         app.secret.push_str("demo-dummy-key-test-123456");
-        app.save_key(Provider::OpenAI);
+        app.save_key(crate::providers::OPENAI_KEY);
         assert_eq!(app.page, Page::Keys);
         assert!(app.secret.is_empty());
         assert!(app.key_saved);
-        app.navigate(Page::Edit(Provider::OpenAI));
+        app.navigate(Page::Edit(crate::providers::OPENAI_KEY));
         app.remove = true;
-        app.save_key(Provider::OpenAI);
+        app.save_key(crate::providers::OPENAI_KEY);
         assert!(!app.key_saved);
     }
 }

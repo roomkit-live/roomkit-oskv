@@ -108,7 +108,7 @@ impl App {
             }
         }
     }
-    pub(super) fn key_editor(&mut self, ui: &mut Ui, p: Provider) {
+    pub(super) fn key_editor(&mut self, ui: &mut Ui, p: ApiKey) {
         let saved = self.key_saved;
         let verb = if self.remove {
             tr("Delete")
@@ -119,7 +119,7 @@ impl App {
         };
         heading(
             ui,
-            &format!("{verb} {} {}", tr("the key"), p.name()),
+            &format!("{verb} {} {}", tr("the key"), p.name),
             if self.remove {
                 tr("The key will be removed from this Mac’s keychain.")
             } else if self.demo() {
@@ -173,7 +173,7 @@ impl App {
             }
         }
     }
-    pub(super) fn save_key(&mut self, p: Provider) {
+    pub(super) fn save_key(&mut self, p: ApiKey) {
         let result = match (self.remove, self.demo()) {
             (true, true) => Ok(()),
             (true, false) => p.remove(),
@@ -236,7 +236,7 @@ impl App {
         label(
             ui,
             note.left_top() + vec2(0., 7.),
-            tr("Included in requests to OpenAI. Avoid sensitive information."),
+            tr("Included in model requests. Avoid sensitive information."),
             body(12.5),
             SECONDARY,
         );

@@ -6,3 +6,7 @@ default-members = ["desktop"]
 [profile.release]
 strip = true
 opt-level = "s"
+
+# Match RoomKit's immutable pin for the transitive Uzu shader bindings.
+[patch."https://github.com/trymirai/slang-rs.git"]
+shader-slang = { git = "https://github.com/FloatyMonkey/slang-rs", rev = "2e6d0c23aa2eadf79ed5ecd8ac5b5bcd57bc30f0" }

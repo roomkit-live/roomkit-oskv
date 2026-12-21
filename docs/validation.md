@@ -16,6 +16,14 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
   --ignored roomkit_streams_before discarded_final_cannot_become synthetic_speech --test-threads=1
 ```
 
+## Local Qwen4 check
+
+On an Apple silicon Mac with macOS 27 or later and the Mirai Qwen4 checkpoint installed, run the optional planner test with a synthetic two-color image. It validates the proposed click and provider reuse without accessing the real display, submitting input or requiring an OpenAI key.
+
+```sh
+env -u OPENAI_API_KEY -u OSKV_MODEL cargo test --locked qwen4_plans -- --ignored
+```
+
 ## First run
 
 Use a clean macOS account with no adjacent RoomKit checkouts. Run `./oskv demo` before adding credentials. Verify that you can approve or cancel a simulated request. Check that typing works without a speech installation. Change the model, restart, verify the saved ID and confirm that a temporary `OSKV_MODEL` takes precedence without replacing the preference.

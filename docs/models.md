@@ -1,10 +1,22 @@
 # Model setup
 
+The effective ID comes from `OSKV_MODEL`, then the saved preference, then the built-in default. An environment override makes the selector read-only. Quit any running instance before launching from a terminal with overrides. Use `./oskv debug --version` to inspect the effective ID. Keep credentials in the key field or `OPENAI_API_KEY`. The model ID can appear in logs.
+
+## Planning locally with RoomKit Uzu
+
+On an Apple silicon Mac with macOS 27 or later, choose **Settings → Providers and keys → Planning model → Uzu · Qwen4** and save. Choose **Install or check · 32 GB** to download or reuse the `trymirai/Qwen4-35B-A3B-M` checkpoint and load it. Allow space for the weights and enough unified memory to run the model alongside your apps. The first load can take time.
+
+For an existing Mirai installation, try the local build temporarily with the following command.
+
+```sh
+OSKV_MODEL=trymirai/Qwen4-35B-A3B-M ./oskv debug
+```
+
+RoomKit manages the Mirai catalogue and cache. Planning never initiates a weights download. A missing or incompatible model stops the request. No key or cloud fallback is used. The loaded model is shared until OSKV quits. Conversation checkpoints on disk are disabled. A model catalogue refresh or an explicit installation can use the network.
+
 ## Planning on OpenAI
 
 Settings → Providers and keys → Planning model stores an ID for the next request. The Default button restores the built-in choice after you save. Use a model available to your account with Responses, vision, strict function calling and low reasoning effort. Account discovery runs only when requested. It filters deprecated models and models explicitly marked as lacking vision. A model may be listed with incomplete metadata.
-
-The effective ID comes from `OSKV_MODEL`, then the saved preference, then the built-in default. An environment override makes the selector read-only. Quit any running instance before launching from a terminal with overrides. Use `./oskv debug --version` to inspect the effective ID. Keep credentials in the key field or `OPENAI_API_KEY`. The model ID can appear in logs.
 
 | Symptom | What to check |
 | --- | --- |
@@ -25,4 +37,4 @@ The voice installer creates a Python 3.12 environment with uv, installs hash-loc
 
 If setup was interrupted, run `./oskv setup-voice` again. Check free space and network access if the download fails. Use `./oskv check-voice` to verify an existing installation. If the checksum fails, check the snapshot and restore a known-good copy before retrying. The cache may also serve other applications. Avoid deleting the whole cache.
 
-A cold start can take time. The app waits for recognition to be ready before opening the microphone. After the model is installed, voice recognition runs locally. Desktop planning still requires an OpenAI connection.
+A cold start can take time. The app waits for recognition to be ready before opening the microphone. After the model is installed, voice recognition runs locally. The planning provider is independent of the speech recognizer.

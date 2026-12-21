@@ -46,7 +46,9 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 
 fn configured_model() -> String {
     let preferences = config::Profile::saved_preferences().unwrap_or_default();
-    providers::model_name(&preferences.model).unwrap_or_else(|_| "invalid OSKV_MODEL".into())
+    providers::selected(&preferences.model)
+        .map(|(_, id)| id)
+        .unwrap_or_else(|_| "invalid OSKV_MODEL".into())
 }
 
 fn main() -> ExitCode {
@@ -107,7 +109,7 @@ fn main() -> ExitCode {
     };
     timing!("OSKV desktop · started · demo={demo}");
     timing!(
-        "OSKV speech · local transcription · {} · text and screenshots sent to OpenAI · real input={}",
+        "OSKV speech · local transcription · {} · real input={}",
         configured_model(),
         !demo
     );

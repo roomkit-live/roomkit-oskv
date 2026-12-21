@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Plan on this Mac with RoomKit Uzu and Qwen4 on macOS 27 or later. Select **Uzu · Qwen4** under **Planning model** to use the same gesture review without an OpenAI key.
+
 ## 0.1.0 - 2026-12-20
 
 **OSKV's first public release for Apple silicon Macs** · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Project website](https://www.roomkit.live/oskv/)

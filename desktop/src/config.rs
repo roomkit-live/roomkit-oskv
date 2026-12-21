@@ -17,36 +17,28 @@ const VAULT_ERROR: &str = "Cannot access Keychain. Check permissions.";
 const FILE_ERROR: &str = "Cannot save preferences.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Provider {
-    OpenAI,
+pub struct ApiKey {
+    pub name: &'static str,
+    pub variable: &'static str,
 }
-impl Provider {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::OpenAI => "OpenAI",
-        }
-    }
-    fn var(self) -> &'static str {
-        match self {
-            Self::OpenAI => "OPENAI_API_KEY",
-        }
-    }
+
+impl ApiKey {
     fn entry(self) -> Result<Entry> {
-        Entry::new(SERVICE, self.var()).map_err(|_| VAULT_ERROR)
+        Entry::new(SERVICE, self.variable).map_err(|_| VAULT_ERROR)
     }
     pub fn saved(self) -> Result<bool> {
         #[cfg(target_os = "macos")]
-        return present(SERVICE, self.var());
+        return present(SERVICE, self.variable);
         #[cfg(not(target_os = "macos"))]
         Ok(read(&self.entry()?)?.is_some())
     }
     pub fn environment(self) -> bool {
-        env::var(self.var()).is_ok_and(|v| !v.trim().is_empty())
+        env::var(self.variable).is_ok_and(|v| !v.trim().is_empty())
     }
     pub fn load(self) -> Result<Secret> {
         let key = read(&self.entry()?)?
-            .or_else(|| env::var(self.var()).ok().map(Zeroizing::new))
-            .ok_or("Add your OpenAI key in Settings.")?;
+            .or_else(|| env::var(self.variable).ok().map(Zeroizing::new))
+            .ok_or("Add your API key in Settings.")?;
         validate(&key)?;
         Ok(key)
     }
@@ -133,7 +125,7 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
-        validate_model(&self.model)?;
+        crate::providers::backend(&self.model)?;
         let mods = self.shortcut.mods;
         if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
             || mods == Modifiers::SUPER

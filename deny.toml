@@ -4,13 +4,21 @@ targets = ["aarch64-apple-darwin"]
 [advisories]
 yanked = "deny"
 # epaint uses ab_glyph with bundled fonts. Remove once it migrates.
-ignore = ["RUSTSEC-2026-0192"]
+ignore = [
+    "RUSTSEC-2026-0192",
+    { id = "RUSTSEC-2024-0436", reason = "Uzu depends on the unmaintained paste macro at build time via tokenizers and rav1e. Remove once both migrate." },
+]
 
 [licenses]
 allow = [
     "Apache-2.0", "MIT", "Zlib",
     "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "OFL-1.1",
     "MPL-2.0", "Ubuntu-font-1.0", "CDLA-Permissive-2.0",
+]
+
+exceptions = [
+    { crate = "tiny-keccak@=2.0.2", allow = ["CC0-1.0"] },
+    { crate = "xxhash-rust@=0.8.21", allow = ["BSL-1.0"] },
 ]
 
 [bans]
@@ -25,4 +33,6 @@ allow-git = [
     "https://github.com/roomkit-live/roomkit-rs",
     "https://github.com/roomkit-live/roomkit-providers",
     "https://github.com/roomkit-live/roomkit-tools",
+    "https://github.com/sboily/uzu",
+    "https://github.com/FloatyMonkey/slang-rs",
 ]

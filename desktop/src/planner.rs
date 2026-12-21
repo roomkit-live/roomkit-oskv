@@ -211,13 +211,16 @@ impl Planner {
         timeout: Duration,
         on_text: impl FnMut(&str) -> Result<()>,
     ) -> Result<Decision> {
-        context.reasoning_effort = Some("low".into());
-        providers::constrain(&mut context);
+        let backend = providers::backend(self.provider.dyn_model_name())?;
+        (backend.configure)(&mut context);
         crate::runtime().block_on(async {
             let stream = self.provider.dyn_generate_structured_stream(&context);
-            tokio::time::timeout(timeout, read_decision(stream, &context.tools, on_text))
-                .await
-                .map_err(|_| INTERRUPTED)?
+            tokio::time::timeout(
+                timeout,
+                read_decision(stream, &context.tools, backend.error, on_text),
+            )
+            .await
+            .map_err(|_| INTERRUPTED)?
         })
     }
 }
@@ -225,12 +228,13 @@ impl Planner {
 async fn read_decision(
     mut events: ProviderStream<'_>,
     allowed: &[AiTool],
+    error: fn(roomkit_ai::ProviderError) -> &'static str,
     mut on_text: impl FnMut(&str) -> Result<()>,
 ) -> Result<Decision> {
     let mut action = None;
     let mut text = String::new();
     while let Some(event) = events.next().await {
-        match event.map_err(providers::error)? {
+        match event.map_err(error)? {
             StreamEvent::TextDelta(d) => {
                 on_text(&d.text)?;
                 text.push_str(&d.text);
@@ -400,6 +404,7 @@ mod tests {
         crate::runtime().block_on(read_decision(
             Box::pin(futures_util::stream::iter(events.into_iter().map(Ok))),
             &tools(voice),
+            |_| BAD,
             |_| Ok(()),
         ))
     }

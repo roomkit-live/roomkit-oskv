@@ -2,11 +2,13 @@
 
 [![CI](https://github.com/roomkit-live/roomkit-oskv/actions/workflows/ci.yml/badge.svg)](https://github.com/roomkit-live/roomkit-oskv/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-orange.svg)](desktop/Cargo.toml)
+[![MSRV: 1.98](https://img.shields.io/badge/MSRV-1.98-orange.svg)](desktop/Cargo.toml)
 
 OSKV is a desktop assistant for Apple silicon Macs. Type or speak a request, watch the pointer and review proposed actions next to their targets. You can interrupt a task or correct it while it runs. The interface supports English and French.
 
-**Before using live control**, move private information off your main display. OpenAI receives screen images, requests, recent context and custom instructions. Voice recognition runs locally. Transcripts, including partial phrases when early planning is enabled, can go to OpenAI. The assistant can use your real mouse and keyboard. Review is enabled by default.
+Choose OpenAI or **Uzu with Qwen4** under **Settings → Providers and keys → Planning model**. The Uzu option is available in this source branch. The 0.1.0 download uses OpenAI.
+
+**Before using live control**, move private information off your main display. The planner sees screen images, requests, recent context and custom instructions. OpenAI receives this data in cloud mode. Uzu processes it on this Mac. Voice recognition runs locally. Transcripts can reach the selected planner before you finish speaking. The assistant can use your real mouse and keyboard. Review is enabled by default.
 
 ## Install OSKV
 
@@ -37,11 +39,12 @@ open dist/local/OSKV.app
 
 The first build also installs cargo-about locally to generate notices. Use the same app bundle for Settings and later runs so macOS can associate permissions with it.
 
-1. Click the RoomKit logo to open Settings. In **Providers and keys**, add your OpenAI API key. OSKV uses the login Keychain first and falls back to `OPENAI_API_KEY`.
-2. Check **Planning model**. The default is `gpt-6.1-terra`. Access depends on your account. Enter an ID or click **Load account models** and save your choice. The list request sends no transcript or screen image. A listed model may lack the required capabilities.
-3. Grant OSKV Screen Recording and Accessibility access in macOS System Settings. Reopen OSKV if macOS requests it. Focus a disposable document and try a short typed command.
+Click the RoomKit logo to open Settings. In **Providers and keys → Planning model**, choose a provider and save.
 
-The model must support the OpenAI Responses API with images, strict function tools and low reasoning effort. API charges may apply. All models use the same planner, input driver and approval rules. See [model setup](docs/models.md) for overrides and troubleshooting.
+- **Uzu · Qwen4** runs locally on Apple silicon with macOS 27 or later. Choose **Install or check · 32 GB** to prepare the model. RoomKit reuses installed Mirai weights. No API key is required.
+- **OpenAI** is the default. Add a key in **Providers and keys**. OSKV uses the login Keychain first and falls back to `OPENAI_API_KEY`. The default model is `gpt-6.1-terra`. Use **Load account models** or enter an ID. The model must support the Responses API with images, strict tools and low reasoning effort. API charges may apply.
+
+Grant OSKV Screen Recording and Accessibility access in macOS System Settings. Reopen OSKV if prompted. Focus a disposable document and try a short typed command. Both providers use the same gesture checks and approval rules. See [model setup](docs/models.md) for temporary overrides and troubleshooting.
 
 ## Add voice when you need it
 
