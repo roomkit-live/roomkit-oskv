@@ -45,7 +45,7 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 
 ## Build from source
 
-Install Xcode Command Line Tools and [Rust via rustup](https://rustup.rs/). Cargo fetches the pinned public dependencies on the first build.
+Install [Rust via rustup](https://rustup.rs/) and, on macOS, Xcode Command Line Tools. Cargo fetches the pinned public dependencies on the first build.
 
 ```sh
 git clone https://github.com/roomkit-live/roomkit-oskv.git
@@ -55,7 +55,9 @@ cd roomkit-oskv
 
 Type a sample request and press Return. Try **Tab** to approve and **Esc** to cancel. The demo simulates approval without a key, model request, microphone or desktop input.
 
-To run live control, build and open the local app.
+Linux supports the demo only. With a local X11 or XWayland display, the bar opens at the top center of the screen and stays above ordinary windows. On native Wayland, the compositor controls placement and stacking.
+
+To run live control on macOS, build and open the local app.
 
 ```sh
 ./scripts/bundle.sh --local

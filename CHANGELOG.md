@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Linux with X11 or XWayland, the demo bar now opens at the top center of the screen and stays above other windows.
+
 ## 0.2.0 - 2026-12-20
 
 **OSKV 0.2.0** adds ChatGPT sign-in, guided voice setup and context menus on the Mac.

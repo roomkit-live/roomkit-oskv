@@ -138,6 +138,8 @@ fn main() -> ExitCode {
             .with_resizable(false)
             .with_inner_size(ui::size(page)),
         centered: true,
+        #[cfg(target_os = "linux")]
+        event_loop_builder: Some(Box::new(platform::configure_window_backend)),
         ..Default::default()
     };
     if let Err(error) = eframe::run_native(

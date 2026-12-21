@@ -926,7 +926,7 @@ impl App {
             }
             Ok(Delivery::Complete(receipt)) => Ok(receipt),
             Err(error) => {
-                drop(request.hold.take());
+                request.hold = None;
                 Err(error)
             }
         };
@@ -1461,6 +1461,48 @@ mod tests {
             assert_eq!(app.job.is_some(), mode == 2);
             assert_ne!(app.page, Page::Confirm);
         }
+    }
+
+    #[test]
+    fn the_bar_starts_at_the_top_center_and_respects_a_manual_move() {
+        let ctx = Context::default();
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let screen = vec2(1920., 1080.);
+        let mut input = RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .monitor_size = Some(screen);
+
+        let initial = ctx.run(input.clone(), |ctx| app.layout(ctx));
+        let commands = &initial.viewport_output[&ViewportId::ROOT].commands;
+        let expected = pos2((screen.x - size(Page::Bar).x) / 2., 32.);
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::OuterPosition(pos) if *pos == expected))
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop)))
+        );
+
+        let moved = pos2(200., 150.);
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .outer_rect = Some(Rect::from_min_size(moved, size(Page::Bar)));
+        let next = ctx.run(input, |ctx| app.layout(ctx));
+        assert_eq!(app.bar_pos, Some(moved));
+        assert!(
+            !next.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::OuterPosition(_)))
+        );
     }
 
     #[test]
