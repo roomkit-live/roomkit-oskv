@@ -117,6 +117,10 @@ fn main() -> ExitCode {
         }
     };
     timing!("OSKV desktop · started · demo={demo}");
+    #[cfg(target_os = "macos")]
+    if !demo {
+        timing!("OSKV input · driver={}", roomkit_tools_cua::DRIVER);
+    }
     timing!(
         "OSKV speech · local transcription · {} · text and screenshots sent to OpenAI · real input={}",
         configured_model(),

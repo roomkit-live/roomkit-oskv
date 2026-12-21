@@ -18,7 +18,7 @@ roomkit-ai = { version = "=0.5.0", git = "https://github.com/roomkit-live/roomki
 roomkit-providers-openai = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
 roomkit-providers-local-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
 roomkit-providers-mlx-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8e92f35a9790e16b84a9a6a3a8acc6b76a31493c" }
-roomkit-tools-computer-use = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "b05feb6c1db3f158af53050f43707e664eea7f69", features = ["macos-desktop"] }
+roomkit-tools-cua = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "27d9d117c44d77a6207c7bd8ed97e380b4c60b22" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "process", "io-util", "fs"] }
 futures-util = "0.3"
 eframe = { version = "0.33.3", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
@@ -39,6 +39,7 @@ directories = "6"
 keyring = { version = "3.6", features = ["apple-native","windows-native","linux-native-sync-persistent","crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+roomkit-tools-computer-use = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "27d9d117c44d77a6207c7bd8ed97e380b4c60b22", features = ["macos-desktop"] }
 security-framework = "3.7"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [

@@ -13,7 +13,7 @@ pub(crate) use handoff::Prepared;
 use rolling::{Reply, Rolling, Ticket};
 
 use crate::{
-    action::{Action, Control},
+    action::{Action, ActionExt, Control},
     config::Result,
     frames::{Frame, Reader},
     planner::{Command, Decision, Planner},

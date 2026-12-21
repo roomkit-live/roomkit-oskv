@@ -10,9 +10,11 @@ The desktop application owns the user experience, the current task and consent. 
 | Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` |
 | Browser sign-in, token rotation, plan catalog and revocation | RoomKit Auth `ChatGpt` via `desktop/src/chatgpt.rs` |
 | HTTP, bearer credentials, streaming events and function schemas on the wire | RoomKit Providers `OpenAi` via `DynAiProvider` |
-| Instructions, tool descriptions, evidence and proposal validation | OSKV `planner.rs` and `prompt.txt` |
+| Instructions, streaming checks, consent fields and evidence | OSKV `planner.rs` and `prompt.txt` |
 | Main display pixels, window geometry and read-only control inspection | RoomKit Tools `desktop` with the `macos-desktop` feature |
-| Pointer travel, clicks, timed holds, scrolling, text and shortcuts | RoomKit Tools `PointerTravel`, `PointerHold` and `ForegroundInput` |
+| Gesture definitions, argument decoding, display bounds and shortcut validation | RoomKit Tools `roomkit_tools_cua::gestures` |
+| Foreground checks, pointer travel and hold cancellation | RoomKit Tools `ForegroundInput::check_ready`, `PointerTravel` and `PointerHold` |
+| Mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session.rs`, `session/progress.rs` and `confirmation.rs` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
 
@@ -24,9 +26,15 @@ The desktop application owns the user experience, the current task and consent. 
 4. A proposal needs one complete allowed tool call and a matching terminal event. An interrupted stream cannot produce a gesture. The planner never calls native input directly.
 5. The writer checks the target and any required approval. The driver rechecks the foreground process and the host's target condition before delivery. A fresh frame records the effect. Progress can continue across many decisions. Repeated cycles or an unchanged wait cause a pause.
 
+## Desktop input
+
+Both voice and typed commands use the [RoomKit Tools Cua adapter](https://github.com/roomkit-live/roomkit-tools/tree/main/adapters/cua). Its portable catalogue pairs each schema with its decoder. OSKV adds the immediate effect and approval target where required and exposes a separate voice-only hang-up tool. The writer validates a complete sequence before sending its first click.
+
+The adapter links the Rust driver into the macOS app. Cua posts foreground events in logical display coordinates. This supports system panels that have no regular window ID. The app starts no MCP process and never retries a rejected input through a second driver.
+
 Context menus use a secondary click. A timed primary press reserves the writer until the RoomKit guard releases the button. The UI polls the guard between frames, so a cancellation drops the guard and releases early. Releasing can activate a control even after cancellation. Both gestures wait for the final transcript. Each subsequent menu selection requires a new image and a separate decision.
 
-The foreground application and the keyboard owner can differ when a system panel is open. RoomKit routes foreground typing and shortcuts through the macOS session. OSKV compares the keyboard owner from the planning frame against the latest frame and rechecks it during dispatch. An input receipt only records submission. If a live click gets no new frame within six seconds, the turn stops and the speech session stays open.
+The foreground application and the keyboard owner can differ when a system panel is open. Cua routes foreground typing and shortcuts through the macOS HID event stream. OSKV compares the keyboard owner from the planning frame against the latest frame and rechecks it during dispatch. An input receipt only records submission. If a live click gets no new frame within six seconds, the turn stops and the speech session stays open.
 
 After Quit, a native modal dialog keeps the original app as the target. The planner receives a fresh image and any discard or deletion still requires approval. A focus change alone cannot confirm exit.
 
@@ -44,6 +52,6 @@ The [manifest](../desktop/Cargo.toml) pins [RoomKit Core and AI](https://github.
 
 ## Changing the system
 
-Keep model IDs and concrete provider imports in `providers.rs`. A provider change belongs in RoomKit Providers when it concerns request encoding, authentication or streaming. Extend RoomKit Tools for reusable platform capabilities. Keep decisions about which gestures require consent and how to report their results in OSKV.
+Keep model IDs and concrete provider imports in `providers.rs`. A provider change belongs in RoomKit Providers when it concerns request encoding, authentication or streaming. For a new gesture, add its typed arguments, definition, decoder, bounds and Cua mapping in RoomKit Tools. Test cancellation and rejected arguments there. Then pin that revision in OSKV and review the consent rules, live voice eligibility, translated labels and planner tests. Keep decisions about which gestures require consent and how to report their results in OSKV.
 
 English UI text is the fallback. Put French translations, spoken control vocabulary, localized test cases and native permission strings in `desktop/i18n/`. Never translate user content by looking it up as a UI label.

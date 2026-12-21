@@ -2,7 +2,7 @@
 //! Dropping a job disconnects every pending approval and dispatch.
 use crate::intent::GestureTurn;
 use crate::{
-    action::{Action, Change, Control, InputReceipt, Screen},
+    action::{Action, ActionExt, Change, Control, InputReceipt, Screen},
     config::Result,
     confirmation::{Observed, SheetResult, SheetWatch, review_label},
     dictation::Prepared,
@@ -503,7 +503,8 @@ impl Worker {
                             &format!("invalid kind={} sent={sent}", action.kind()),
                             round,
                         );
-                    })?;
+                    })
+                    .map_err(|_| crate::action::INVALID)?;
             }
             let mut step = if actions == [Action::Observe] {
                 None

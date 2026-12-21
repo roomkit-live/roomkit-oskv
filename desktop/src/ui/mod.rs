@@ -867,7 +867,7 @@ impl App {
     }
 
     fn dispatch(&mut self, ctx: &Context, mut request: Dispatch) {
-        use crate::action::{Delivery, InputReceipt};
+        use crate::action::{ActionExt, Delivery, InputReceipt};
         let clear = panel_clear(ctx, request.action.point());
         let traveling = request.action.point().is_some()
             && self.aimed.is_some_and(|t| t.elapsed() < platform::AIM_TIME);

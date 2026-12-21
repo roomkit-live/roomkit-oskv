@@ -1,5 +1,5 @@
 //! Concurrent proposals for a changing transcript and a single desktop writer.
-use super::{Action, Control, Frame, MAX_AGE, platform};
+use super::{Action, ActionExt, Control, Frame, MAX_AGE, platform};
 use crate::intent::TranscriptRevision;
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 

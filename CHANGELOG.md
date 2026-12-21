@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Route macOS mouse and keyboard input through the embedded Rust Cua Driver 0.82.0 adapter in RoomKit Tools. Voice and typed commands share the same gesture definitions, bounds and delivery path.
 - Fixed hovering over context menus such as **Options** in the Dock when the window behind the menu is scrolling.
 
 ## 0.2.0 - 2026-12-20

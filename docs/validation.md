@@ -28,6 +28,7 @@ On a clean Apple silicon Mac without uv, start [voice setup](models.md) from **P
 
 Use a disposable document and a local mock form. Real sessions send screenshots to the configured provider and can operate the desktop.
 
+- Launch the local bundle with `./oskv debug`. Check for `OSKV input · driver=cua-driver-rs/0.82.0` and verify that no separate driver process is required.
 - With an empty disposable document focused, ask OSKV to open Spotlight and search for Calculator. Confirm the query appears only in Spotlight. With gesture review enabled, dismiss the panel while a keystroke awaits approval. A change of keyboard owner must invalidate the gesture.
 - Open a disposable browser tab with a shortcut, then enter a test query. Confirm the query appears once and all modifiers are released. If input is interrupted, check `OSKV input · failed` for the rejection reason. The log should omit the typed text.
 - Ask for a right-click on an identifiable Dock icon. Check the menu opens without launching the application. With a window scrolling behind the menu, hover over Options. Check that the move logs `panel=true` and the next image shows the submenu. Dismiss it without changing the Dock. Repeat with an explicit long press. Check that a stop during the hold releases the button and sends no further selection. Confirm that neither gesture executes on partial speech.

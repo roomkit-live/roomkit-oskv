@@ -1,0 +1,3 @@
+[env]
+# Match the app bundle so Cua's Swift dependencies resolve the system runtime.
+MACOSX_DEPLOYMENT_TARGET = "14.0"

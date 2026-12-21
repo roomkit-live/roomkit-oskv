@@ -45,7 +45,9 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 
 ## Build from source
 
-Install Xcode Command Line Tools and [Rust via rustup](https://rustup.rs/). Cargo fetches the pinned public dependencies on the first build.
+Install Xcode Command Line Tools and [Rust via rustup](https://rustup.rs/). Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
+
+On macOS, RoomKit Tools runs [Cua Driver 0.82.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.82.0) inside OSKV for mouse and keyboard input. There is no separate driver installation or service to start. The optional local speech runtime has its own setup.
 
 ```sh
 git clone https://github.com/roomkit-live/roomkit-oskv.git

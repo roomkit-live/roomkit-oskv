@@ -1,7 +1,7 @@
 //! Consequences belong to a single proposed input. Nothing in the model
 //! response, a transcript, or a previous turn can provide the user's consent.
 use crate::{
-    action::{Action, Screen, Window},
+    action::{Action, ActionExt, Screen, Window},
     config::Result,
     platform,
 };

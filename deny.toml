@@ -4,11 +4,18 @@ targets = ["aarch64-apple-darwin"]
 [advisories]
 yanked = "deny"
 # epaint uses ab_glyph with bundled fonts. Remove once it migrates.
-ignore = ["RUSTSEC-2026-0192"]
+ignore = [
+    "RUSTSEC-2026-0192",
+    # Cua 0.82.0 enables Regorus and YAML through platform-macos.
+    # OSKV only calls the input APIs. Recheck these on each driver upgrade.
+    { id = "RUSTSEC-2026-0543", reason = "Unmaintained chrono via Cua's Regorus dependency. No maintained version." },
+    { id = "RUSTSEC-2026-0555", reason = "Unmaintained chrono-tz via Cua's Regorus dependency. No maintained version." },
+    { id = "RUSTSEC-2024-0449", reason = "Unmaintained unsafe-libyaml via Cua's serde_yaml_ng and Regorus. OSKV loads no Cua policy files." },
+]
 
 [licenses]
 allow = [
-    "Apache-2.0", "MIT", "Zlib",
+    "Apache-2.0", "MIT", "MIT-0", "Zlib",
     "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "OFL-1.1",
     "MPL-2.0", "Ubuntu-font-1.0", "CDLA-Permissive-2.0",
 ]
@@ -22,6 +29,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 required-git-spec = "rev"
 allow-git = [
+    "https://github.com/trycua/cua",
     "https://github.com/roomkit-live/roomkit-auth",
     "https://github.com/roomkit-live/roomkit-rs",
     "https://github.com/roomkit-live/roomkit-providers",

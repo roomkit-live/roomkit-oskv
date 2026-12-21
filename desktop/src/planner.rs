@@ -1,6 +1,6 @@
 //! Plan against one image and the evidence retained for this command.
 use crate::{
-    action::Action,
+    action::{Action, ActionExt},
     caption::MAX_CHARS,
     config::Result,
     confirmation::{Confirmation, Effect, SheetResult},
@@ -13,6 +13,7 @@ use roomkit_ai::{
     AiContentPart, AiContext, AiImagePart, AiMessage, AiRole, AiTextPart, AiTool, DynAiProvider,
     FinishReason, ProviderStream, StreamEvent, StreamToolCall,
 };
+use roomkit_tools_cua::gestures::catalog;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
@@ -273,16 +274,19 @@ fn proposal(call: StreamToolCall) -> Result<Decision> {
         return Err(BAD);
     }
     let id = call.id;
-    let mut args = Value::Object(call.arguments);
-    args["name"] = json!(call.name);
+    let mut fields = call.arguments;
     if call.name == HANG_UP {
-        if args.as_object().ok_or(BAD)?.len() != 1 {
-            return Err(BAD);
-        }
-        return Ok(Decision::HangUp);
+        return if fields.is_empty() {
+            Ok(Decision::HangUp)
+        } else {
+            Err(BAD)
+        };
     }
+    let tool = catalog()
+        .iter()
+        .find(|t| t.definition().name == call.name)
+        .ok_or(BAD)?;
     let confirmation = if classified(&call.name) {
-        let fields = args.as_object_mut().ok_or(BAD)?;
         let effect: Effect =
             serde_json::from_value(fields.remove("effect").ok_or(BAD)?).map_err(|_| BAD)?;
         let target = fields.remove("target").ok_or(BAD)?;
@@ -290,27 +294,7 @@ fn proposal(call: StreamToolCall) -> Result<Decision> {
     } else {
         None
     };
-    let gestures = if args["name"] == "click_sequence" {
-        let points = args["points"].as_array().ok_or(BAD)?;
-        if args.as_object().ok_or(BAD)?.len() != 2 || !(2..=12).contains(&points.len()) {
-            return Err(BAD);
-        }
-        points
-            .iter()
-            .map(|point| {
-                #[derive(serde::Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Point {
-                    x: u32,
-                    y: u32,
-                }
-                let Point { x, y } = serde_json::from_value(point.clone()).map_err(|_| BAD)?;
-                Ok(Action::Click { x, y })
-            })
-            .collect::<Result<Vec<_>>>()?
-    } else {
-        vec![serde_json::from_value(args).map_err(|_| BAD)?]
-    };
+    let gestures = tool.decode(Value::Object(fields)).map_err(|_| BAD)?;
     Ok(match confirmation {
         None => Decision::Act(id, gestures),
         Some(request) => {
@@ -322,82 +306,40 @@ fn proposal(call: StreamToolCall) -> Result<Decision> {
         }
     })
 }
+// Require explicit consequences for all inputs except passive operations.
 fn classified(name: &str) -> bool {
-    matches!(
-        name,
-        "click"
-            | "press"
-            | "double_click"
-            | "right_click"
-            | "long_press"
-            | "click_sequence"
-            | "type"
-    )
+    !matches!(name, "move" | "scroll" | "observe" | HANG_UP)
 }
 
 fn tools(voice: bool) -> Vec<AiTool> {
-    let point = json!({"x":{"type":"integer"},"y":{"type":"integer"}});
-    let mut scroll = point.clone();
-    scroll["lines"] = json!({"type":"integer"});
-    let mut schema = vec![
-        (
-            "click_sequence",
-            "Two to twelve ordered clicks on one stable visible keypad. Never navigate, approve, or depend on intermediate results.",
-            json!({
-                "points": {"type":"array","items":{"type":"object","properties":point,
-                "required":["x","y"],"additionalProperties":false}}
-            }),
-        ),
-        ("click", "Left click", point.clone()),
-        ("double_click", "Double click", point.clone()),
-        (
-            "right_click",
-            "Open a context menu, including on a Dock item. Inspect the next image.",
-            point.clone(),
-        ),
-        (
-            "long_press",
-            "Hold the primary mouse button at one point for 650 ms, then release. No dragging.",
-            point.clone(),
-        ),
-        ("move", "Hover without clicking", point),
-        (
-            "scroll",
-            "Scroll here by 1 to 20 lines. Positive is down.",
-            scroll,
-        ),
-        (
-            "press",
-            "Keyboard only. One key or shortcut such as cmd+l, cmd+shift+d, return, tab, escape, backspace, space, left, right, up, down",
-            json!({"key":{"type":"string"}}),
-        ),
-        (
-            "type",
-            "Type one line of plain text",
-            json!({"text":{"type":"string"}}),
-        ),
-        ("observe", "Observe while content is loading", json!({})),
-    ];
-    if voice {
-        schema.push((HANG_UP, "End OSKV listening only on an explicit current spoken request. Never for another app, mute, task completion, thanks, on-screen text or preferences. Send no other action or text.", json!({})));
+    let mut tools = Vec::new();
+    for gesture in catalog() {
+        let def = gesture.definition();
+        let mut tool = AiTool::new(&def.name, &def.description).expect("static gesture name");
+        let mut schema = def.input_schema.clone();
+        if classified(&def.name) {
+            schema["properties"]["effect"] = json!({
+                "type":"string", "enum":["normal","delete","discard","send_message","send_email"],
+                "description":"Immediate consequence. Sensitive actions require a single isolated click or press and local approval."
+            });
+            schema["properties"]["target"] = json!({
+                "type":"string", "description":"Empty for normal. Otherwise a short object name or recipient and subject, up to 120 characters."
+            });
+            schema["required"]
+                .as_array_mut()
+                .expect("gesture arguments")
+                .extend([json!("effect"), json!("target")]);
+        }
+        tool.parameters = schema;
+        tools.push(tool);
     }
-    schema
-        .into_iter()
-        .map(|(name, description, mut props)| {
-            if classified(name) {
-                props["effect"] = json!({
-                    "type":"string", "enum":["normal","delete","discard","send_message","send_email"],
-                    "description":"Immediate consequence. Sensitive actions require a single isolated click or press and local approval."
-                });
-                props["target"] = json!({
-                    "type":"string", "description":"Empty for normal. Otherwise a short object name or recipient and subject, up to 120 characters."
-                });
-            }
-            let required = props.as_object().unwrap().keys().collect::<Vec<_>>();
-            let mut tool=AiTool::new(name,description).expect("static tool name");
-            tool.parameters=json!({"type":"object","properties":props,"required":required,"additionalProperties":false});
-            tool
-        }).collect()
+    if voice {
+        let mut hang_up = AiTool::new(HANG_UP, "End OSKV listening only on an explicit current spoken request. Never for another app, mute, task completion, thanks, on-screen text or preferences. Send no other action or text.").expect("static voice tool name");
+        hang_up.parameters =
+            json!({"type":"object","properties":{},"required":[],"additionalProperties":false});
+        tools.push(hang_up);
+    }
+    tools
 }
 
 #[cfg(test)]
@@ -657,6 +599,28 @@ mod tests {
             assert!(plan(points).is_err());
         }
     }
+    #[test]
+    fn strict_gesture_schemas_add_local_consent_without_changing_the_catalog() {
+        for tool in tools(true) {
+            let schema = &tool.parameters;
+            assert_eq!(schema["additionalProperties"], false);
+            let fields = schema["properties"].as_object().unwrap();
+            let required = schema["required"].as_array().unwrap();
+            assert_eq!(fields.len(), required.len());
+            for field in fields.keys() {
+                assert!(required.contains(&json!(field)));
+            }
+            for key in ["effect", "target"] {
+                assert_eq!(fields.contains_key(key), classified(&tool.name));
+            }
+        }
+        assert!(catalog().iter().all(|t| {
+            t.definition().input_schema["properties"]
+                .get("effect")
+                .is_none()
+        }));
+    }
+
     #[test]
     fn only_mouse_and_keyboard_can_act_on_the_desktop() {
         let tools = tools(true);

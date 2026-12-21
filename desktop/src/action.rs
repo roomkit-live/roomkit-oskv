@@ -1,21 +1,8 @@
 //! Typed boundary between the planner and a single desktop writer.
 use crate::config::Result;
 use image::RgbImage;
-use serde::Deserialize;
+pub use roomkit_tools_cua::gestures::Gesture as Action;
 
-#[derive(Deserialize, Clone, PartialEq, Debug)]
-#[serde(tag = "name", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Action {
-    Observe,
-    Click { x: u32, y: u32 },
-    DoubleClick { x: u32, y: u32 },
-    RightClick { x: u32, y: u32 },
-    LongPress { x: u32, y: u32 },
-    Move { x: u32, y: u32 },
-    Scroll { x: u32, y: u32, lines: i32 },
-    Type { text: String },
-    Press { key: String },
-}
 #[derive(Debug, PartialEq, Eq)]
 pub enum InputReceipt {
     Sent,
@@ -27,7 +14,7 @@ pub enum Delivery {
     Holding(crate::platform::PointerHold),
 }
 
-const INVALID: &str = "This gesture is unsupported. No input sent.";
+pub(crate) const INVALID: &str = "This gesture is unsupported. No input sent.";
 const INPUT: &str = "Input interrupted. Check desktop access.";
 const KEYBOARD_INTERRUPTED: &str =
     "Keyboard input interrupted. Release any held keys and check the active field.";
@@ -183,47 +170,52 @@ impl Change {
         }
     }
 }
-impl Action {
-    pub fn point(&self) -> Option<(u32, u32)> {
-        match *self {
-            Self::Click { x, y }
-            | Self::DoubleClick { x, y }
-            | Self::RightClick { x, y }
-            | Self::LongPress { x, y }
-            | Self::Move { x, y }
-            | Self::Scroll { x, y, .. } => Some((x, y)),
-            _ => None,
-        }
-    }
-    pub fn validate(&self, (width, height): (u32, u32)) -> Result<()> {
-        match self {
-            Self::Type { text }
-                if text.trim().is_empty()
-                    || text.len() > 1024
-                    || text.chars().any(|c| {
-                        c.is_control()
-                            || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-                    }) =>
-            {
-                Err(INVALID)
-            }
-            Self::Scroll { lines, .. } if !(1..=20).contains(&lines.unsigned_abs()) => Err(INVALID),
-            Self::Press { key } => keys(key).map(|_| ()),
-            _ if self.point().is_some_and(|(x, y)| x >= width || y >= height) => Err(INVALID),
-            _ => Ok(()),
-        }
-    }
-    pub fn closes_by_key(&self) -> bool {
+
+/// Local target checks, review policy and presentation for RoomKit gestures.
+pub(crate) trait ActionExt {
+    fn closes_by_key(&self) -> bool;
+    fn requests_quit(&self, pid: i32) -> bool;
+    fn review_control(
+        &self,
+        screen: &Screen,
+        observed: Option<crate::confirmation::Observed>,
+    ) -> Option<Control>;
+    fn targets_panel(&self) -> bool;
+    fn control(&self, screen: &Screen) -> Option<Control>;
+    fn description(&self) -> String;
+    fn change(&self, before: &Screen, now: &Screen, control: Option<Control>) -> Option<Change>;
+    fn review_change(
+        &self,
+        before: &Screen,
+        now: &Screen,
+        control: Option<Control>,
+    ) -> Option<Change>;
+    fn begin(
+        &self,
+        pid: i32,
+        control: Option<Control>,
+        observed: Option<crate::confirmation::Observed>,
+    ) -> Result<Delivery>;
+    fn send_checked(
+        &self,
+        pid: i32,
+        control: Option<Control>,
+        still_target: impl Fn() -> bool,
+    ) -> Result<Option<crate::platform::PointerHold>>;
+}
+
+impl ActionExt for Action {
+    fn closes_by_key(&self) -> bool {
         matches!(self, Self::Press { key } if key.eq_ignore_ascii_case("cmd+w"))
     }
-    pub fn requests_quit(&self, pid: i32) -> bool {
+    fn requests_quit(&self, pid: i32) -> bool {
         match self {
             Self::Press { key } => key.eq_ignore_ascii_case("cmd+q"),
             Self::Click { x, y } => crate::platform::quit_menu_item(pid, (*x, *y)),
             _ => false,
         }
     }
-    pub fn review_control(
+    fn review_control(
         &self,
         screen: &Screen,
         observed: Option<crate::confirmation::Observed>,
@@ -242,21 +234,12 @@ impl Action {
         }
         self.control(screen)
     }
-    fn uses_button(&self) -> bool {
-        matches!(
-            self,
-            Self::Click { .. }
-                | Self::DoubleClick { .. }
-                | Self::RightClick { .. }
-                | Self::LongPress { .. }
-        )
-    }
     // A hover can open a submenu on a panel above a scrolling window.
     // Resolve and recheck its owner and bounds just as for a click.
     fn targets_panel(&self) -> bool {
         self.uses_button() || matches!(self, Self::Move { .. })
     }
-    pub fn control(&self, screen: &Screen) -> Option<Control> {
+    fn control(&self, screen: &Screen) -> Option<Control> {
         if matches!(self, Self::Type { .. } | Self::Press { .. }) {
             return Some(Control::Keyboard {
                 owner: screen.keyboard_owner,
@@ -287,7 +270,7 @@ impl Action {
         let window = screen.control_window(owner, point)?;
         Some(Control::Close { point, window })
     }
-    pub fn description(&self) -> String {
+    fn description(&self) -> String {
         use crate::i18n::tr;
         match self {
             Self::Click { x, y } => format!("{} ({x}, {y})", tr("Click at")),
@@ -307,25 +290,7 @@ impl Action {
             Self::Observe => tr("Refresh screen").into(),
         }
     }
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Click { .. } => "click",
-            Self::DoubleClick { .. } => "double_click",
-            Self::RightClick { .. } => "right_click",
-            Self::LongPress { .. } => "long_press",
-            Self::Move { .. } => "move",
-            Self::Scroll { .. } => "scroll",
-            Self::Press { .. } => "press",
-            Self::Type { .. } => "type",
-            Self::Observe => "observe",
-        }
-    }
-    pub fn change(
-        &self,
-        before: &Screen,
-        now: &Screen,
-        control: Option<Control>,
-    ) -> Option<Change> {
+    fn change(&self, before: &Screen, now: &Screen, control: Option<Control>) -> Option<Change> {
         let (w, h) = before.pixels.dimensions();
         if (w, h) != now.pixels.dimensions() {
             return Some(Change::Display);
@@ -423,7 +388,7 @@ impl Action {
     // The send button can stay identical while the recipient or draft is
     // edited during review. Compare the foreground content more closely for
     // these inputs only. Allow a blinking caret, and ignore background motion.
-    pub fn review_change(
+    fn review_change(
         &self,
         before: &Screen,
         now: &Screen,
@@ -479,7 +444,7 @@ impl Action {
         None
     }
 
-    pub fn begin(
+    fn begin(
         &self,
         pid: i32,
         control: Option<Control>,
@@ -547,86 +512,38 @@ impl Action {
         };
         #[cfg(target_os = "macos")]
         {
-            use roomkit_tools_computer_use::ForegroundInput as Input;
-            let shortcut;
-            let input = match self {
-                Self::Observe => return Ok(None),
-                Self::Type { text } => Input::Text(text),
-                Self::Press { key } => {
-                    shortcut = keys(key)?;
-                    Input::Press(&shortcut.1, &shortcut.0)
-                }
-                Self::Click { x, y } => Input::Click((*x, *y)),
-                Self::DoubleClick { x, y } => Input::DoubleClick((*x, *y)),
-                Self::RightClick { x, y } => Input::RightClick((*x, *y)),
-                Self::LongPress { x, y } => Input::LongPress((*x, *y)),
-                Self::Move { x, y } => Input::Move((*x, *y)),
-                Self::Scroll { x, y, lines } => Input::Scroll((*x, *y), *lines),
-            };
             // Preserve a transient failure. Checking again after dispatch can
             // lose the original reason if focus has already returned.
             let rejected = std::cell::Cell::new(None);
-            input
-                .begin(pid, || match check() {
-                    Ok(()) => true,
-                    Err(reason) => {
-                        rejected.set(Some(reason));
-                        false
+            roomkit_tools_cua::begin(self, pid, || match check() {
+                Ok(()) => true,
+                Err(reason) => {
+                    rejected.set(Some(reason));
+                    false
+                }
+            })
+            .map_err(|error| {
+                timing!(
+                    "OSKV input · failed kind={} validation={:?} driver={error}",
+                    self.kind(),
+                    rejected.get()
+                );
+                rejected.get().unwrap_or_else(|| {
+                    if !crate::platform::access().1 {
+                        INPUT_DENIED
+                    } else if matches!(self, Self::Type { .. } | Self::Press { .. }) {
+                        KEYBOARD_INTERRUPTED
+                    } else {
+                        INPUT
                     }
                 })
-                .map_err(|error| {
-                    timing!(
-                        "OSKV input · failed kind={} validation={:?} driver={error}",
-                        self.kind(),
-                        rejected.get()
-                    );
-                    rejected.get().unwrap_or_else(|| {
-                        if !crate::platform::access().1 {
-                            INPUT_DENIED
-                        } else if matches!(self, Self::Type { .. } | Self::Press { .. }) {
-                            KEYBOARD_INTERRUPTED
-                        } else {
-                            INPUT
-                        }
-                    })
-                })
+            })
         }
         #[cfg(not(target_os = "macos"))]
         check().and(Err(INPUT))
     }
 }
 
-fn keys(s: &str) -> Result<(Vec<String>, String)> {
-    let lower = s.to_ascii_lowercase();
-    let mut parts = lower.split('+');
-    let main = parts.next_back().ok_or(INVALID)?;
-    let mut mods = Vec::new();
-    for part in parts {
-        if !matches!(part, "cmd" | "alt" | "shift") || mods.iter().any(|k| k == part) {
-            return Err(INVALID);
-        }
-        mods.push(part.to_owned());
-    }
-    if matches!(
-        main,
-        "return"
-            | "escape"
-            | "tab"
-            | "backspace"
-            | "space"
-            | "left"
-            | "right"
-            | "up"
-            | "down"
-            | "["
-            | "]"
-    ) || (main.len() == 1 && main.as_bytes()[0].is_ascii_alphanumeric())
-    {
-        Ok((mods, main.to_owned()))
-    } else {
-        Err(INVALID)
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1004,8 +921,6 @@ mod tests {
         ] {
             assert!(a.validate((100, 100)).is_err())
         }
-        assert!(keys("cmd+shift+d").is_ok());
-        assert!(keys("ctrl+space").is_err());
     }
     #[test]
     fn background_activity_isolated_only_with_a_stable_window() {
