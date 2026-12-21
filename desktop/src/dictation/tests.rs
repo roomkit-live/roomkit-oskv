@@ -156,6 +156,16 @@ fn an_ordinary_click_needs_no_native_control_or_second_prediction() {
 }
 
 #[test]
+fn context_gestures_wait_for_the_final_transcript() {
+    for action in [
+        Action::RightClick { x: 50, y: 50 },
+        Action::LongPress { x: 50, y: 50 },
+    ] {
+        assert!(live_clicks(&[action]).is_empty());
+    }
+}
+
+#[test]
 fn live_sequence_keeps_its_next_aim_but_requires_a_new_frame() {
     let first = Action::Click { x: 25, y: 33 };
     let second = Action::Click { x: 83, y: 48 };

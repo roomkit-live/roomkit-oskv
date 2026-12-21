@@ -1,4 +1,5 @@
 //! Explicit, optional provisioning. Recognition itself always runs in RoomKit.
+mod runtime;
 use crate::{
     config::{Profile, Result},
     providers,
@@ -7,9 +8,13 @@ use roomkit::voice::SttProvider;
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
 };
 
 const REPO: &str = "mlx-community/cohere-transcribe-2.0-6bit";
@@ -17,9 +22,59 @@ const REVISION: &str = "5084d9c8cb806833dbd92568fb333dfb12a4c49a";
 const WEIGHT_SHA256: &str = "dcf851bfeab9fdba574b3427e75620da818b1ad3d6f56a2392b1c75f98dc6ba1";
 const RUNTIME: &str = "mlx-audio-0.6.12";
 const REQUIREMENTS: &[u8] = include_bytes!("../voice/requirements.txt");
-const RUNTIME_ERROR: &str = "Voice runtime unavailable. Check uv and the Python installation.";
+const RUNTIME_ERROR: &str = "Voice setup failed. Check your connection and disk space, then retry.";
 const MODEL_ERROR: &str = "Speech model incomplete. Check the download and available space.";
 const CUSTOM_ERROR: &str = "Check the custom speech paths. OSKV leaves those files unchanged.";
+
+pub const CHECKSUM: &str = "Speech model verification failed. Repair to download a fresh copy.";
+const WEIGHT: &str = "model.safetensors";
+const WEIGHT_BYTES: u64 = 2_095_739_688;
+// Sizes belong to the pinned revision. Include the tokenizers and index so a
+// cancelled snapshot cannot be mistaken for an installed model.
+const FILES: &[(&str, u64)] = &[
+    ("alignment_tokenizer/tokenizer.json", 1_639_617),
+    ("alignment_tokenizer/tokenizer_config.json", 269),
+    ("chat_template.jinja", 1_921),
+    ("config.json", 2_424),
+    ("generation_config.json", 250),
+    ("model.safetensors.index.json", 238_569),
+    ("processor_config.json", 1_187),
+    ("special_tokens_map.json", 4_086),
+    ("tokenizer.json", 1_816_684),
+    ("tokenizer_config.json", 4_238),
+    (WEIGHT, WEIGHT_BYTES),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    Stage(&'static str),
+    Download(u8),
+    Verify(u8),
+}
+
+impl Progress {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stage(label) => label,
+            Self::Download(_) => "Downloading speech model from Hugging Face…",
+            Self::Verify(_) => "Verifying local speech files…",
+        }
+    }
+
+    pub fn percent(self) -> Option<u8> {
+        match self {
+            Self::Stage(_) => None,
+            Self::Download(n) | Self::Verify(n) => Some(n),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Operation {
+    Install,
+    Check,
+    Repair,
+}
 
 pub struct Installation {
     pub python: PathBuf,
@@ -96,16 +151,32 @@ impl Installation {
                 || self.managed.join(".installed").is_file())
     }
 
-    fn weights_present(&self) -> bool {
-        self.weights.is_absolute()
-            && ["config.json", "tokenizer.json", "model.safetensors"]
-                .iter()
-                .all(|file| {
-                    self.weights
-                        .join(file)
-                        .metadata()
-                        .is_ok_and(|m| m.is_file() && m.len() > 0)
-                })
+    fn missing_files(&self) -> impl Iterator<Item = &'static str> + '_ {
+        FILES.iter().filter_map(|&(name, size)| {
+            let valid = self
+                .weights
+                .join(name)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == size);
+            (!valid).then_some(name)
+        })
+    }
+
+    pub fn weights_present(&self) -> bool {
+        if !self.weights.is_absolute() {
+            return false;
+        }
+        if !self.custom_weights {
+            return self.missing_files().next().is_none();
+        }
+        ["config.json", "tokenizer.json", WEIGHT]
+            .iter()
+            .all(|name| {
+                self.weights
+                    .join(name)
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > 0)
+            })
     }
 
     pub fn require_files(&self) -> Result<()> {
@@ -118,97 +189,106 @@ impl Installation {
         Ok(())
     }
 
-    fn install(&self, progress: &impl Fn(&'static str)) -> Result<()> {
+    async fn install(&self, repair: bool, progress: &impl Fn(Progress)) -> Result<()> {
         if (self.custom_python && !self.runtime_present())
             || (self.custom_weights && !self.weights_present())
         {
             return Err(CUSTOM_ERROR);
         }
-        if !self.runtime_present() {
-            progress("Installing the local speech runtime…");
-            let uv = uv_path().ok_or("Install uv, then try voice setup again.")?;
-            let mut create = installer(&uv);
-            create
-                .args([
-                    "venv",
-                    "--no-config",
-                    "--python",
-                    "3.12",
-                    "--allow-existing",
-                ])
-                .arg(&self.managed);
-            run(create, None, RUNTIME_ERROR)?;
-            let mut pip = installer(&uv);
-            pip.args(["pip", "install", "--no-config", "--python"])
-                .arg(&self.python)
-                .args(["--only-binary", ":all:", "--require-hashes", "-r", "-"]);
-            run(pip, Some(REQUIREMENTS), RUNTIME_ERROR)?;
-            fs::write(self.managed.join(".installed"), RUNTIME).map_err(|_| RUNTIME_ERROR)?;
+        if !self.custom_weights && !self.cache.is_absolute() {
+            return Err(MODEL_ERROR);
         }
-        if !self.weights_present() {
-            if !self.cache.is_absolute() {
-                return Err(MODEL_ERROR);
-            }
-            progress("Downloading speech model from Hugging Face…");
-            let mut download = installer(&self.python);
-            download
-                .env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
-                .env("HF_HUB_DISABLE_TELEMETRY", "1")
-                .args([
-                    "-I",
-                    "-m",
-                    "huggingface_hub.cli.hf",
-                    "download",
-                    REPO,
-                    "--revision",
-                    REVISION,
-                    "--cache-dir",
-                ])
-                .arg(&self.cache);
-            run(download, None, MODEL_ERROR)?;
+        if !self.runtime_present() {
+            runtime::install(self, progress).await?;
+        }
+        if !self.custom_weights && (repair || !self.weights_present()) {
+            self.download(repair, progress).await?;
         }
         Ok(())
     }
 
-    fn verify_weights(&self) -> Result<()> {
-        if !self.custom_weights {
-            let mut file =
-                fs::File::open(self.weights.join("model.safetensors")).map_err(|_| MODEL_ERROR)?;
-            let mut digest = Sha256::new();
-            let mut buffer = vec![0; 64 * 1024];
-            loop {
-                let size = file.read(&mut buffer).map_err(|_| MODEL_ERROR)?;
-                if size == 0 {
-                    break;
-                }
-                digest.update(&buffer[..size]);
+    async fn download(&self, repair: bool, progress: &impl Fn(Progress)) -> Result<()> {
+        progress(Progress::Stage("Fetching speech files…"));
+        let mut files: Vec<_> = self.missing_files().collect();
+        if repair && !files.contains(&WEIGHT) {
+            files.push(WEIGHT);
+        }
+        let mut child = installer(&self.python)
+            .env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+            .env("HF_HUB_DISABLE_TELEMETRY", "1")
+            .args([
+                "-I",
+                "-c",
+                include_str!("../voice/download.py"),
+                REPO,
+                REVISION,
+            ])
+            .arg(&self.cache)
+            .arg(&self.weights)
+            .args(files)
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|_| MODEL_ERROR)?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or(MODEL_ERROR)?).lines();
+        let mut report = weight_progress(Progress::Download, progress);
+        while let Some(line) = lines.next_line().await.map_err(|_| MODEL_ERROR)? {
+            if let Ok(bytes) = line.parse::<u64>() {
+                report(bytes);
             }
-            if hex::encode(digest.finalize()) != WEIGHT_SHA256 {
-                return Err("Speech model checksum mismatch. Check the cached snapshot.");
+        }
+        if !child.wait().await.map_err(|_| MODEL_ERROR)?.success() {
+            return Err(MODEL_ERROR);
+        }
+        Ok(())
+    }
+
+    async fn verify_weights(&self, progress: &impl Fn(Progress)) -> Result<()> {
+        if self.custom_weights {
+            return Ok(());
+        }
+        progress(Progress::Verify(0));
+        let mut file = tokio::fs::File::open(self.weights.join(WEIGHT))
+            .await
+            .map_err(|_| MODEL_ERROR)?;
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; 1024 * 1024];
+        let mut read = 0;
+        let mut report = weight_progress(Progress::Verify, progress);
+        loop {
+            let size = file.read(&mut buffer).await.map_err(|_| MODEL_ERROR)?;
+            if size == 0 {
+                break;
             }
+            digest.update(&buffer[..size]);
+            read += size as u64;
+            report(read);
+        }
+        if hex::encode(digest.finalize()) != WEIGHT_SHA256 {
+            return Err(CHECKSUM);
         }
         Ok(())
     }
 }
 
-fn uv_path() -> Option<PathBuf> {
-    let home = env::home_dir()?;
-    let paths = [
-        home.join(".local/bin"),
-        "/opt/homebrew/bin".into(),
-        "/usr/local/bin".into(),
-    ];
-    paths
-        .into_iter()
-        .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default()))
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("uv"))
-        .find(|p| p.is_file())
+// Ignore repeated counts and retries that restart below the high-water mark.
+fn weight_progress(stage: fn(u8) -> Progress, progress: &impl Fn(Progress)) -> impl FnMut(u64) {
+    let mut last = 0;
+    move |bytes| {
+        let percent = (bytes.min(WEIGHT_BYTES) * 100 / WEIGHT_BYTES) as u8;
+        if percent > last {
+            progress(stage(percent));
+            last = percent;
+        }
+    }
 }
 
 // Do not pass API keys, shell configuration or arbitrary package indexes to installers.
 fn installer(binary: &Path) -> Command {
     let mut cmd = Command::new(binary);
+    cmd.kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     cmd.env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
     for name in ["HOME", "TMPDIR", "LANG"] {
         if let Some(value) = env::var_os(name) {
@@ -218,39 +298,29 @@ fn installer(binary: &Path) -> Command {
     cmd
 }
 
-fn run(mut command: Command, input: Option<&[u8]>, error: &'static str) -> Result<()> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| error)?;
-    let mut stdin = child.stdin.take().ok_or(error)?;
-    let written = stdin.write_all(input.unwrap_or_default());
-    drop(stdin);
-    let status = child.wait().map_err(|_| error)?;
-    if status.success() && written.is_ok() {
-        Ok(())
-    } else {
-        Err(error)
-    }
-}
-
-pub fn check(install: bool, progress: impl Fn(&'static str)) -> Result<()> {
+pub async fn check(operation: Operation, progress: impl Fn(Progress)) -> Result<()> {
     let files = Installation::discover()?;
-    if install {
-        files.install(&progress)?;
+    // The optional CLI and the GUI share the same environment.
+    let root = Profile::directory()?.join("voice");
+    fs::create_dir_all(&root).map_err(|_| RUNTIME_ERROR)?;
+    let lock = fs::File::create(root.join("setup.lock")).map_err(|_| RUNTIME_ERROR)?;
+    fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| "Voice setup is already running.")?;
+    if operation != Operation::Check {
+        files
+            .install(operation == Operation::Repair, &progress)
+            .await?;
     }
     files.require_files()?;
-    progress("Verifying local speech files…");
-    files.verify_weights()?;
-    progress("Testing local transcription without the microphone…");
+    files.verify_weights(&progress).await?;
+    progress(Progress::Stage(
+        "Testing local transcription without the microphone…",
+    ));
     let provider = providers::speech()?;
-    crate::runtime().block_on(async {
-        let result = provider.warmup().await;
-        let _ = provider.close().await;
-        result.map_err(|_| providers::SPEECH_ERROR)
-    })
+    let result = tokio::time::timeout(Duration::from_secs(120), provider.warmup()).await;
+    let _ = provider.close().await;
+    result
+        .map_err(|_| providers::SPEECH_ERROR)?
+        .map_err(|_| providers::SPEECH_ERROR)
 }
 
 #[cfg(test)]
@@ -258,7 +328,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn incomplete_runtime_and_partial_snapshot_are_not_ready() {
+    fn weight_meter_is_bounded_and_never_moves_backwards() {
+        let values = std::cell::RefCell::new(Vec::new());
+        let receive = |p| values.borrow_mut().push(p);
+        let mut record = weight_progress(Progress::Download, &receive);
+        for bytes in [0, WEIGHT_BYTES / 2, WEIGHT_BYTES / 2, 1, u64::MAX] {
+            record(bytes);
+        }
+        assert_eq!(
+            *values.borrow(),
+            [Progress::Download(50), Progress::Download(100)]
+        );
+    }
+
+    #[tokio::test]
+    async fn incomplete_runtime_and_partial_snapshot_are_not_ready() {
         let home = env::temp_dir().join(format!("oskv-speech-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let resolve =
@@ -274,7 +358,8 @@ mod tests {
         }
         assert_eq!(files.require_files(), Err(MODEL_ERROR));
         fs::write(files.weights.join("model.safetensors"), "broken").unwrap();
-        assert!(files.verify_weights().is_err());
+        assert_eq!(files.require_files(), Err(MODEL_ERROR));
+        assert_eq!(files.verify_weights(&|_| {}).await, Err(CHECKSUM));
         let custom = Installation::resolve(
             &home,
             home.join("voice"),
@@ -283,7 +368,7 @@ mod tests {
             Some(home.join("missing")),
         );
         assert_eq!(
-            custom.install(&|_| panic!("must not install")),
+            custom.install(false, &|_| panic!("must not install")).await,
             Err(CUSTOM_ERROR)
         );
         fs::remove_dir_all(home).unwrap();

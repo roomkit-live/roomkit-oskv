@@ -15,10 +15,10 @@ Use a clean checkout at the tip of `origin/main`, Xcode, Rust, jq and the GitHub
 ```sh
 export OSKV_SIGN_IDENTITY='<Developer ID Application identity>'
 export APPLE_NOTARY_PROFILE='<Keychain profile name>'
-./scripts/release.sh prepare v0.1.0
+./scripts/release.sh prepare v0.2.0
 ```
 
-This builds from the committed files under `.build/releases/<commit>/`, submits the signed ZIP to Apple and staples the ticket. To resume a pending submission with the same input, run `OSKV_SUBMISSION_ID='<id>' ./scripts/release.sh prepare v0.1.0`.
+This builds from the committed files under `.build/releases/<commit>/`, submits the signed ZIP to Apple and staples the ticket. To resume a pending submission with the same input, run `OSKV_SUBMISSION_ID='<id>' ./scripts/release.sh prepare v0.2.0`.
 
 Inspect the printed ZIP and adjacent SHA-256 file. Check the version, signature, entitlements, permission messages and notices. Confirm the archive excludes keys, user data, recordings and weights. Test the exact archive on another Mac.
 
@@ -27,11 +27,11 @@ Inspect the printed ZIP and adjacent SHA-256 file. Check the version, signature,
 After CI passes for that commit, run the following with the same version.
 
 ```sh
-./scripts/release.sh tag v0.1.0
+./scripts/release.sh tag v0.2.0
 ```
 
 This verifies the ZIP, uploads it and its checksum to a draft, then creates and pushes a tag containing the ZIP's SHA-256. The tag workflow checks the commit, CI, draft assets, checksum, app version, signing team, notarization and Gatekeeper before publishing. A bare tag without a matching draft will fail.
 
-Check the [workflow](https://github.com/roomkit-live/roomkit-oskv/actions/workflows/release.yml) and [latest release](https://github.com/roomkit-live/roomkit-oskv/releases/latest). Download both assets and run `shasum -a 256 -c OSKV-0.1.0-macos-arm64.zip.sha256` in the download directory, adjusting the version as needed.
+Check the [workflow](https://github.com/roomkit-live/roomkit-oskv/actions/workflows/release.yml) and [latest release](https://github.com/roomkit-live/roomkit-oskv/releases/latest). Download both assets and run `shasum -a 256 -c OSKV-0.2.0-macos-arm64.zip.sha256` in the download directory, adjusting the version as needed.
 
-If a push fails after local tag creation, inspect the draft and `git show v0.1.0` before retrying `git push origin refs/tags/v0.1.0`. For a transient workflow failure, rerun the failed job on GitHub. Never move a published tag or replace a published binary. Use a new version for corrections.
+If a push fails after local tag creation, inspect the draft and `git show v0.2.0` before retrying `git push origin refs/tags/v0.2.0`. For a transient workflow failure, rerun the failed job on GitHub. Never move a published tag or replace a published binary. Use a new version for corrections.

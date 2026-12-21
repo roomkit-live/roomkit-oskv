@@ -21,6 +21,7 @@ macro_rules! timing {
 
 mod action;
 mod caption;
+mod chatgpt;
 mod config;
 mod confirmation;
 mod dictation;
@@ -61,9 +62,19 @@ fn main() -> ExitCode {
         Some("about") => ui::Page::About,
         Some("demo") => ui::Page::Bar,
         Some("setup-voice" | "check-voice") => {
-            let install = args[0] == "setup-voice";
-            return match speech_setup::check(install, |message| eprintln!("{}", i18n::tr(message)))
-            {
+            let op = if args[0] == "setup-voice" {
+                speech_setup::Operation::Install
+            } else {
+                speech_setup::Operation::Check
+            };
+            return match runtime().block_on(speech_setup::check(op, |progress| {
+                let label = i18n::tr(progress.label());
+                match progress.percent() {
+                    Some(n) if n % 10 == 0 => eprintln!("{label} {n}%"),
+                    Some(_) => {}
+                    None => eprintln!("{label}"),
+                }
+            })) {
                 Ok(()) => {
                     println!("{}", i18n::tr("Local transcription ready."));
                     ExitCode::SUCCESS
@@ -84,7 +95,7 @@ fn main() -> ExitCode {
         }
         arg => {
             println!(
-                "OSKV · Control your desktop\n\n  oskv             Open the bar\n  oskv settings    Model, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech (about 2.1 GB plus runtime)\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
+                "OSKV · Control your desktop\n\n  oskv             Open the bar\n  oskv settings    OpenAI sign-in, model, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech (about 2.1 GB plus runtime)\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
             );
             return if matches!(arg, Some("--help" | "-h")) {
                 ExitCode::SUCCESS
@@ -124,7 +135,6 @@ fn main() -> ExitCode {
             .with_decorations(false)
             .with_transparent(true)
             .with_has_shadow(false)
-            .with_always_on_top()
             .with_resizable(false)
             .with_inner_size(ui::size(page)),
         centered: true,

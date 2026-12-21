@@ -1,53 +1,7 @@
-//! Model discovery and voice installation run only on an explicit user action.
+//! Model discovery runs only on an explicit user action.
 use super::*;
-use crate::{providers, speech_setup};
+use crate::providers;
 use std::sync::mpsc;
-
-#[derive(Default)]
-pub(crate) struct VoiceSetup {
-    task: Option<mpsc::Receiver<SetupEvent>>,
-    status: Option<Result<&'static str>>,
-}
-
-enum SetupEvent {
-    Progress(&'static str),
-    Complete(Result<()>),
-}
-
-impl VoiceSetup {
-    pub(crate) fn busy(&self) -> bool {
-        self.task.is_some()
-    }
-
-    fn start(&mut self, install: bool) {
-        let (tx, rx) = mpsc::channel();
-        self.task = Some(rx);
-        self.status = None;
-        std::thread::spawn(move || {
-            let result = speech_setup::check(install, |msg| {
-                let _ = tx.send(SetupEvent::Progress(msg));
-            });
-            let _ = tx.send(SetupEvent::Complete(result));
-        });
-    }
-
-    pub(crate) fn poll(&mut self) {
-        while let Some(rx) = &self.task {
-            match rx.try_recv() {
-                Ok(SetupEvent::Progress(message)) => self.status = Some(Ok(message)),
-                Ok(SetupEvent::Complete(result)) => {
-                    self.status = Some(result.map(|_| "Local transcription ready."));
-                    self.task = None;
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.status = Some(Err(providers::SPEECH_ERROR));
-                    self.task = None;
-                }
-            }
-        }
-    }
-}
 
 impl App {
     pub(super) fn providers(&mut self, ui: &mut Ui) {
@@ -68,13 +22,23 @@ impl App {
         if model.len() > preview.len() {
             preview.push('…');
         }
-        let [key, selection] = rows(
+        let key_hint = if matches!(self.account, Ok(Some(_))) {
+            tr("Sign out of ChatGPT to use this key.")
+        } else {
+            tr("API key")
+        };
+        let [account, key, selection] = rows(
             ui,
-            [("OpenAI", tr("API key")), (tr("Planning model"), &preview)],
+            [
+                ("ChatGPT", self.account_label()),
+                ("OpenAI", key_hint),
+                (tr("Planning model"), &preview),
+            ],
         );
+        self.account_row(ui, account);
         let (status, color) = if self.key_saved {
             (tr("Saved"), SUCCESS)
-        } else if self.configured(Provider::OpenAI) {
+        } else if !self.demo() && Provider::OpenAI.environment() {
             (tr("Environment"), SUCCESS)
         } else {
             (tr("Add key"), ACCENT)
@@ -84,11 +48,15 @@ impl App {
         } else {
             Icon::Chevron
         };
-        if link_row(ui, key, "OpenAI", status, color, icon) {
+        if self.account_task.is_some() {
+            value(ui, key, status, SECONDARY);
+        } else if link_row(ui, key, "OpenAI", status, color, icon) {
             self.navigate(Page::Edit(Provider::OpenAI));
             return;
         }
-        if override_active {
+        if self.account_task.is_some() {
+            value(ui, selection, tr("Working"), SECONDARY);
+        } else if override_active {
             value(ui, selection, "OSKV_MODEL", SECONDARY);
         } else if link_row(
             ui,
@@ -101,57 +69,7 @@ impl App {
             self.navigate(Page::Model);
             return;
         }
-        section(ui, tr("Local dictation · optional"));
-        let installed = !self.demo()
-            && speech_setup::Installation::discover()
-                .and_then(|files| files.require_files())
-                .is_ok();
-        let subtitle = if installed {
-            tr("Files found. Test without the microphone.")
-        } else {
-            tr("Requires uv. About 2.1 GB plus the runtime.")
-        };
-        let [voice] = rows(
-            ui,
-            [(
-                if installed {
-                    tr("Local speech")
-                } else {
-                    "Cohere Transcribe 2.0 · MLX"
-                },
-                subtitle,
-            )],
-        );
-        let setup = &mut self.speech_setup;
-        if self.profile.is_none() {
-            value(ui, voice, tr("Demo"), SECONDARY);
-        } else if setup.busy() {
-            value(ui, voice, tr("Working"), ACCENT);
-        } else {
-            let action = if installed {
-                tr("Test voice")
-            } else {
-                tr("Install voice")
-            };
-            if link_row(ui, voice, action, action, ACCENT, Icon::Chevron) {
-                self.notice = None;
-                setup.start(!installed);
-            }
-        }
-        if let Some(status) = setup.status {
-            let (message, color) = match status {
-                Ok(msg) => (msg, SUCCESS),
-                Err(error) => (error, WARNING),
-            };
-            ui.add(Label::new(RichText::new(tr(message)).font(body(13.)).color(color)).wrap());
-        }
-        if !installed && !self.demo() {
-            ui.add_space(8.);
-            ui.hyperlink_to(
-                tr("How to install uv"),
-                "https://docs.astral.sh/uv/getting-started/installation/",
-            );
-        }
+        self.voice_card(ui);
     }
 
     pub(super) fn model_editor(&mut self, ui: &mut Ui) {
@@ -216,7 +134,7 @@ impl App {
             Kind::Normal,
         ) {
             if !self.configured(Provider::OpenAI) {
-                self.notice = Some("Add an OpenAI key to get started.");
+                self.notice = Some("Sign in with ChatGPT or add an OpenAI API key.");
                 return;
             }
             let (tx, rx) = mpsc::channel();
@@ -229,12 +147,16 @@ impl App {
         ui.add_space(16.);
         ui.add(Label::new(RichText::new(tr("Loading the list sends no screenshot or transcript. Listed models may lack required capabilities.")).font(body(12.5)).color(SECONDARY)).wrap());
         ui.add_space(8.);
-        for id in &self.settings.models {
+        for model in &self.settings.models {
             if ui
-                .selectable_label(self.draft.model == *id, RichText::new(id).font(body(14.)))
+                .selectable_label(
+                    self.draft.model == model.id,
+                    RichText::new(&model.name).font(body(14.)),
+                )
+                .on_hover_text(&model.id)
                 .clicked()
             {
-                self.draft.model.clone_from(id);
+                self.draft.model.clone_from(&model.id);
                 self.notice = None;
             }
         }
@@ -262,28 +184,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stalled_setup_cannot_claim_success_after_the_worker_disconnects() {
-        let (sender, receiver) = mpsc::channel();
-        let mut setup = VoiceSetup {
-            task: Some(receiver),
-            status: None,
-        };
-        sender.send(SetupEvent::Progress("Loading…")).unwrap();
-        setup.poll();
-        assert!(setup.busy());
-        drop(sender);
-        setup.poll();
-        assert!(!setup.busy());
-        assert_eq!(setup.status, Some(Err(providers::SPEECH_ERROR)));
-    }
-
-    #[test]
     fn demo_explains_the_models_without_offering_network_actions() {
         let ctx = Context::default();
         setup(&ctx);
         let mut app = App::initialize(None, Page::Keys, None, None);
         for (page, expected) in [
             (Page::Keys, providers::DEFAULT_MODEL),
+            (Page::Voice, tr("Voice input")),
             (Page::Model, tr("OpenAI model ID")),
         ] {
             app.navigate(page);
@@ -306,7 +213,8 @@ mod tests {
                     .any(|shape| matches!(&shape.shape, Shape::Text(t) if t.galley.text() == label))
             };
             assert!(visible(expected));
-            assert!(!visible(tr("Install voice")));
+            assert!(!visible(tr("Sign in with ChatGPT")));
+            assert!(!visible(tr("Download model")));
             assert!(!visible(tr("Load account models")));
             assert!(!app.speech_setup.busy() && app.settings.listing.is_none());
         }

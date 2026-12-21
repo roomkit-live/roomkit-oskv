@@ -88,7 +88,7 @@ impl Planner {
         }
     }
     pub fn record_confirmation(&mut self, label: &str) {
-        self.history.push(format!("User approved {label:?}. Input sent once. Never repeat it. Report the action and visible effect. A click alone cannot prove permanent deletion or delivery."));
+        self.history.push(format!("User approved {label:?}. Input sent once. Never repeat it. If this opened a new confirmation dialog for the requested action, propose that step separately for approval. Report only the action and visible effect. A click alone cannot prove permanent deletion or delivery."));
     }
     pub fn record_sheet_result(&mut self, result: SheetResult) {
         let evidence = match result {
@@ -325,7 +325,13 @@ fn proposal(call: StreamToolCall) -> Result<Decision> {
 fn classified(name: &str) -> bool {
     matches!(
         name,
-        "click" | "press" | "double_click" | "click_sequence" | "type"
+        "click"
+            | "press"
+            | "double_click"
+            | "right_click"
+            | "long_press"
+            | "click_sequence"
+            | "type"
     )
 }
 
@@ -344,6 +350,16 @@ fn tools(voice: bool) -> Vec<AiTool> {
         ),
         ("click", "Left click", point.clone()),
         ("double_click", "Double click", point.clone()),
+        (
+            "right_click",
+            "Open a context menu, including on a Dock item. Inspect the next image.",
+            point.clone(),
+        ),
+        (
+            "long_press",
+            "Hold the primary mouse button at one point for 650 ms, then release. No dragging.",
+            point.clone(),
+        ),
         ("move", "Hover without clicking", point),
         (
             "scroll",
@@ -352,7 +368,7 @@ fn tools(voice: bool) -> Vec<AiTool> {
         ),
         (
             "press",
-            "One key or shortcut such as cmd+l, cmd+shift+d, return, tab, escape, backspace, space, left, right, up, down",
+            "Keyboard only. One key or shortcut such as cmd+l, cmd+shift+d, return, tab, escape, backspace, space, left, right, up, down",
             json!({"key":{"type":"string"}}),
         ),
         (
@@ -524,6 +540,7 @@ mod tests {
                 "Tab opened",
                 "still open with a modal dialog",
                 "Discard game",
+                "separately for approval",
                 "window disappeared",
             ] {
                 assert!(text.contains(term));
@@ -588,12 +605,33 @@ mod tests {
         let point = json!({"x":1,"y":1});
         for (name, mut args) in [
             ("click_sequence", json!({"points":[point,point]})),
-            ("double_click", point),
+            ("double_click", point.clone()),
+            ("right_click", point.clone()),
+            ("long_press", point),
             ("type", json!({"text":"message"})),
         ] {
             args["effect"] = json!("send_message");
             args["target"] = json!("Alex");
             assert!(proposal(name, args).is_err());
+        }
+    }
+
+    #[test]
+    fn context_gestures_require_a_single_valid_point() {
+        for name in ["right_click", "long_press"] {
+            let args = json!({"x":30,"y":40,"effect":"normal","target":""});
+            let Decision::Act(_, actions) = proposal(name, args.clone()).unwrap() else {
+                panic!()
+            };
+            assert_eq!(actions.len(), 1);
+            let action = &actions[0];
+            assert_eq!(action.kind(), name);
+            assert_eq!(action.point(), Some((30, 40)));
+            assert!(action.validate((31, 41)).is_ok());
+            assert!(action.validate((30, 41)).is_err());
+            let mut invalid = args;
+            invalid["duration_ms"] = json!(5000);
+            assert!(proposal(name, invalid).is_err());
         }
     }
 
@@ -629,6 +667,8 @@ mod tests {
                 "click_sequence",
                 "click",
                 "double_click",
+                "right_click",
+                "long_press",
                 "move",
                 "scroll",
                 "press",

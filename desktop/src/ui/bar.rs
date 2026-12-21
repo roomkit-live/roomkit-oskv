@@ -139,11 +139,11 @@ impl App {
                 112.
             }
             Readiness::Ready => 60.,
-            Readiness::MissingAccess | Readiness::MissingKey => {
+            Readiness::MissingAccess | Readiness::MissingCredentials => {
                 let status = if state == Readiness::MissingAccess {
                     tr("Access required")
                 } else {
-                    tr("Key required")
+                    tr("Connect")
                 };
                 let area = rect(51., y - 15., 106., 30.);
                 let button = hit(ui, area, "setup", status);
@@ -186,7 +186,13 @@ impl App {
         if self.text.is_empty() {
             let tip = format!(
                 "{} · {}",
-                tr("Continuous listening"),
+                if self.speech_setup.busy() {
+                    tr("View voice setup")
+                } else if !self.demo() && !self.speech_setup.available() {
+                    tr("Set up voice")
+                } else {
+                    tr("Continuous listening")
+                },
                 self.shortcut_status()
             );
             if icon_btn(ui, tool, &tip, Icon::Wave, CLEAR, LIGHT) {

@@ -3,6 +3,7 @@ use crate::{action::Screen, config::Result};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSRunningApplication};
 use objc2_core_graphics::*;
+pub use roomkit_tools_computer_use::PointerHold;
 use roomkit_tools_computer_use::desktop;
 
 const CAPTURE: &str = "Cannot capture the screen. Check Screen Recording permission.";

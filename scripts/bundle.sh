@@ -7,7 +7,7 @@ case "$*" in
   ""|--local) ;;
   *) echo "Usage: $0 [--local]" >&2; exit 2 ;;
 esac
-export OSKV_BUILD_NUMBER=${OSKV_BUILD_NUMBER:-30}
+export OSKV_BUILD_NUMBER=${OSKV_BUILD_NUMBER:-34}
 case "$OSKV_BUILD_NUMBER" in
   0*|*[!0-9]*) echo "Use a positive decimal OSKV_BUILD_NUMBER." >&2; exit 2 ;;
 esac
@@ -26,10 +26,18 @@ name="OSKV-$version-macos-arm64"
 app="$work/OSKV.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS" "$work/OSKV.iconset"
+if [ "$#" -eq 0 ]; then
+  # Stripping symbols leaves source locations in Rust panic messages.
+  export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"
+fi
 cargo build --manifest-path desktop/Cargo.toml --release --locked --bin oskv --example icon
 "$CARGO_TARGET_DIR/release/examples/icon" "$work/OSKV.iconset"
 iconutil -c icns "$work/OSKV.iconset" -o "$resources/OSKV.icns"
 cp "$CARGO_TARGET_DIR/release/oskv" "$app/Contents/MacOS/OSKV"
+if [ "$#" -eq 0 ] && LC_ALL=C grep -aFq "$HOME/" "$app/Contents/MacOS/OSKV"; then
+  echo 'Local home directory in release executable' >&2
+  exit 1
+fi
 cp -R desktop/i18n/*.lproj "$resources/"
 cp LICENSE desktop/assets/OFL.txt "$resources/"
 sed -e "s/@VERSION@/${version%%-*}/" -e "s/@BUILD@/$OSKV_BUILD_NUMBER/" desktop/macos/Info.plist > "$app/Contents/Info.plist"

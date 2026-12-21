@@ -4,19 +4,48 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-orange.svg)](desktop/Cargo.toml)
 
-OSKV is a desktop assistant for Apple silicon Macs. Type or speak a request, watch the pointer and review proposed actions next to their targets. You can interrupt a task or correct it while it runs. The interface supports English and French.
+OSKV is a desktop assistant for Apple silicon Macs. Type or speak a request in English or French, watch the pointer and approve actions next to their targets. You can interrupt a task or correct it while it runs.
 
-**Before using live control**, move private information off your main display. OpenAI receives screen images, requests, recent context and custom instructions. Voice recognition runs locally. Transcripts, including partial phrases when early planning is enabled, can go to OpenAI. The assistant can use your real mouse and keyboard. Review is enabled by default.
+**[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · [Release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0) · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Website](https://www.roomkit.live/oskv/)
 
-## Install OSKV
+## Install or update
 
-Download the signed and notarized `macos-arm64.zip` from the [latest release](https://github.com/roomkit-live/roomkit-oskv/releases/latest). Unzip it and move **OSKV.app** to Applications. Requires macOS 14 or later on Apple silicon.
+Requires **macOS 14 or later on Apple silicon**. Quit any running copy of OSKV, unzip the download and move **OSKV.app** to Applications. Replace the previous app if prompted. Open OSKV from Applications. The app is signed with Developer ID and notarized by Apple.
 
-In OSKV, choose **Settings → About → View releases** to check for updates. For notifications, select **Watch → Custom → Releases** on the [GitHub repository](https://github.com/roomkit-live/roomkit-oskv).
+**New in 0.2.0** — Sign in with ChatGPT, install voice input from Settings and open context menus with a right-click or long press. Settings now lets the browser come to the front during sign-in. Drag the top of the window to move it.
 
-## Try the demo from source
+For future updates, choose **Settings → About → View releases**. To receive notifications, select **Watch → Custom → Releases** on the [GitHub repository](https://github.com/roomkit-live/roomkit-oskv).
 
-Use macOS 14 or later, Xcode Command Line Tools and [Rust via rustup](https://rustup.rs/). Cargo fetches the pinned public dependencies on the first build.
+## Your first request
+
+**Before using live control**, move private information off the main display. OSKV can use your real mouse and keyboard. OpenAI receives screen images, requests, recent context and custom instructions. Speech recognition runs on your Mac. Transcripts, including partial phrases when early planning is enabled, can go to OpenAI.
+
+1. **Connect OpenAI.** Open **Providers and keys** on first launch or from the RoomKit logo. Choose **Sign in with ChatGPT**, leave that page open and allow plan access in your browser. You can also save an OpenAI API key or set `OPENAI_API_KEY`. A ChatGPT connection takes priority until you sign out. API key usage may incur separate charges.
+2. **Choose a model.** Open **Planning model → Load account models**. Select a compatible model and save. Access to the default `gpt-6.1-terra` depends on your account. The model needs Responses support with images, strict function tools and low reasoning effort. See [model setup](docs/models.md) if a listed model rejects requests.
+3. **Allow desktop control.** Under **Settings → General**, grant Screen Recording and Accessibility in macOS System Settings. Reopen OSKV if macOS requests it.
+4. **Try typing first.** Open a blank TextEdit document, then type “Write a two-line welcome note in this document” in the OSKV bar. Review the proposed target. Press and release **Tab** to approve a gesture or press **Esc** to cancel.
+
+## Add voice input
+
+Voice is optional. The Cohere Transcribe 2.0 model needs about 2.1 GB plus space for the runtime and caches. OSKV handles the installation, including Python and uv if needed.
+
+1. Choose **Download model** during setup or in **Settings → Voice input**. If OSKV finds the model, choose **Set up voice** or **Test voice**.
+2. OSKV downloads missing files, verifies the model and tests it without opening the microphone. Choose **Done** to type while setup runs. Return to **Voice input** to see progress, cancel or retry.
+3. From the bar, press **Ctrl + Space** and grant microphone access when prompted. Wait for **Listening** before speaking. Press the shortcut again to hang up. Change it under **Personalization**.
+
+See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline checks and troubleshooting.
+
+## Keep control
+
+- **Review every gesture** is on for new profiles. Each approval covers one gesture. The prompt also accepts clicks and expires after 30 seconds. Voice cannot approve a gesture. If a dialog changes, OSKV checks the target again before acting.
+- Ask OSKV to right-click a Dock icon to open its menu. An explicit long press holds the primary button for 650 ms. Both gestures wait for the final voice command. OSKV checks the new screen before choosing a menu item.
+- If you disable full review, ordinary clicks can happen while you speak. Recognized send, delete and discard actions still require approval. Detection can miss consequences. Watch the target and content before approving.
+- Say “stop” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
+- Voice context covers up to eight recent successful exchanges. Muting or hanging up clears it. Local preferences and the OpenAI connection persist.
+
+## Build from source
+
+Install Xcode Command Line Tools and [Rust via rustup](https://rustup.rs/). Cargo fetches the pinned public dependencies on the first build.
 
 ```sh
 git clone https://github.com/roomkit-live/roomkit-oskv.git
@@ -26,40 +55,14 @@ cd roomkit-oskv
 
 Type a sample request and press Return. Try **Tab** to approve and **Esc** to cancel. The demo simulates approval without a key, model request, microphone or desktop input.
 
-## Set up desktop control
-
-Open the installed app. If you are building from source, create and open a local app instead.
+To run live control, build and open the local app.
 
 ```sh
 ./scripts/bundle.sh --local
 open dist/local/OSKV.app
 ```
 
-The first build also installs cargo-about locally to generate notices. Use the same app bundle for Settings and later runs so macOS can associate permissions with it.
-
-1. Click the RoomKit logo to open Settings. In **Providers and keys**, add your OpenAI API key. OSKV uses the login Keychain first and falls back to `OPENAI_API_KEY`.
-2. Check **Planning model**. The default is `gpt-6.1-terra`. Access depends on your account. Enter an ID or click **Load account models** and save your choice. The list request sends no transcript or screen image. A listed model may lack the required capabilities.
-3. Grant OSKV Screen Recording and Accessibility access in macOS System Settings. Reopen OSKV if macOS requests it. Focus a disposable document and try a short typed command.
-
-The model must support the OpenAI Responses API with images, strict function tools and low reasoning effort. API charges may apply. All models use the same planner, input driver and approval rules. See [model setup](docs/models.md) for overrides and troubleshooting.
-
-## Add voice when you need it
-
-Typing works without a microphone, Python or speech model. To enable voice, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and choose **Install voice** in **Providers and keys**. Allow about 2.1 GB for the weights plus space for Python, packages and caches. Setup runs only when requested. You can also use the terminal.
-
-```sh
-./oskv setup-voice
-./oskv check-voice
-```
-
-Both commands test the local recognizer without opening the microphone. The second uses existing files. Press **Ctrl + Space** to start voice input and grant microphone access when prompted. Wait for **Listening** before speaking. Press the shortcut again to hang up. Change it under **Personalization**.
-
-## Keep control
-
-- **Review every gesture** is on for new profiles. Press and release **Tab** to approve a single action, or press **Esc** to cancel. The prompt also accepts clicks and expires after 30 seconds. Voice cannot approve a gesture.
-- If you disable full review, ordinary clicks can happen while you speak. Recognized send, delete and discard actions still require approval. Detection can miss consequences. Watch the target and content before approving.
-- Say “stop” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
-- Voice context covers up to eight recent successful exchanges. Muting or hanging up clears it. Local preferences and any saved API key persist.
+The first build installs cargo-about locally to generate notices. Use the same bundle for Settings and later runs so macOS can associate permissions with it.
 
 ## Develop and troubleshoot
 

@@ -2,7 +2,7 @@
 //! Dropping a job disconnects every pending approval and dispatch.
 use crate::intent::GestureTurn;
 use crate::{
-    action::{Action, Control, InputReceipt},
+    action::{Action, Change, Control, InputReceipt, Screen},
     config::Result,
     confirmation::{Observed, SheetResult, SheetWatch, review_label},
     dictation::Prepared,
@@ -168,6 +168,30 @@ impl ExitWatch {
     }
 }
 
+// A new plan can replace a stale proposal, but cannot drop a requirement
+// for confirmation. Waiting for a new frame does not reset either limit.
+#[derive(Default)]
+struct PendingInput {
+    refreshes: u8,
+    needs_confirmation: bool,
+}
+impl PendingInput {
+    fn check(&self, action: &Action, sensitive: bool) -> Result<()> {
+        if self.needs_confirmation && !sensitive && action != &Action::Observe {
+            return Err(crate::action::STALE);
+        }
+        Ok(())
+    }
+    fn refresh(&mut self, why: Change, sensitive: bool) -> Result<()> {
+        if self.refreshes >= 2 {
+            return Err(why.message());
+        }
+        self.refreshes += 1;
+        self.needs_confirmation |= sensitive;
+        Ok(())
+    }
+}
+
 struct Worker {
     tx: Sender<Event>,
     incoming: Receiver<String>,
@@ -214,6 +238,27 @@ impl Worker {
         self.check()?;
         timing!("OSKV approval · accepted");
         Ok(())
+    }
+    // A window or panel can finish opening while the planner is working.
+    // Discard a stale proposal before showing it. Never swap in a new
+    // reference image for an action the user is about to approve.
+    fn review_if_current(
+        &self,
+        label: String,
+        pid: i32,
+        point: Option<(u32, u32)>,
+        fresh: &Frame,
+        change: impl FnOnce(&Screen) -> Option<Change>,
+    ) -> Result<Option<Change>> {
+        self.check()?;
+        if fresh.pid != pid {
+            return Err(FOCUS);
+        }
+        if let Some(why) = change(&fresh.screen) {
+            return Ok(Some(why));
+        }
+        self.review(label, Some(pid), point)?;
+        Ok(None)
     }
     fn await_exit(&self, previous: i32) -> Result<QuitState> {
         let deadline = Instant::now() + Duration::from_millis(2500);
@@ -312,7 +357,7 @@ impl Worker {
         let mut guard = GestureTurn::new(1);
         let mut sent = 0u64;
         let mut progress = Progress::default();
-        let mut refreshes = 0;
+        let mut pending = PendingInput::default();
         let mut closing: Option<(i32, Option<u32>)> = None;
         let mut sheet_watch: Option<SheetWatch> = None;
         let mut expected = None;
@@ -403,7 +448,7 @@ impl Worker {
             }
             // A follow-up can plan against this desktop while we check the
             // result. Any further input invalidates that plan in the UI.
-            if (round > 1 && sent > 0 && refreshes == 0) || (round == 1 && !review) {
+            if (round > 1 && sent > 0 && pending.refreshes == 0) || (round == 1 && !review) {
                 self.tx.send(Event::Planning(pid)).map_err(|_| STOP)?;
             }
             let mut streaming = false;
@@ -472,7 +517,14 @@ impl Worker {
                 self.check()?;
                 let observed = Observed::detect(&action);
                 let sensitive = request.is_some() || observed.is_some();
-                if sensitive && (multi || matches!(action, Action::DoubleClick { .. })) {
+                pending.check(&action, sensitive)?;
+                if sensitive
+                    && (multi
+                        || matches!(
+                            action,
+                            Action::DoubleClick { .. } | Action::LongPress { .. }
+                        ))
+                {
                     trace(
                         &format!(
                             "review_blocked kind={} index={} observed={observed:?}",
@@ -486,7 +538,7 @@ impl Worker {
                 let label = review_label(&action, review, request.as_ref(), observed)?;
                 let review = label.is_some();
                 timing!(
-                    "OSKV +{} ms · gesture · job={job} round={round} index={} kind={} point={:?} review={review} sensitive={sensitive}",
+                    "OSKV +{} ms · gesture · job={job} round={round} index={} kind={} point={:?} review={review} sensitive={sensitive} observed={observed:?}",
                     start.elapsed().as_millis(),
                     index + 1,
                     action.kind(),
@@ -520,11 +572,36 @@ impl Worker {
                     return Err(FOCUS);
                 }
                 let control = action.review_control(screen, observed);
+                let change = |current: &Screen| {
+                    if sensitive {
+                        action.review_change(screen, current, control)
+                    } else {
+                        action.change(screen, current, control)
+                    }
+                };
                 let button = control.and_then(Control::window);
                 let close = button.is_some() || action.closes_by_key();
                 let aim_started = Instant::now();
                 if let Some(label) = &label {
-                    self.review(label.clone(), Some(pid), action.point())?;
+                    let fresh = video.after_input(aim_started)?;
+                    if platform::front() != Some(pid) {
+                        return Err(FOCUS);
+                    }
+                    if let Some(why) =
+                        self.review_if_current(label.clone(), pid, action.point(), &fresh, change)?
+                    {
+                        trace(
+                            &format!(
+                                "approval_stale reason={why:?} planned={} current={}",
+                                frame.number, fresh.number
+                            ),
+                            round,
+                        );
+                        pending.refresh(why, sensitive)?;
+                        expected = Some(pid);
+                        fence = Some(fresh.started);
+                        continue 'plan;
+                    }
                 } else if let Some(point) = action.point() {
                     self.tx.send(Event::Aim(point)).map_err(|_| STOP)?;
                 }
@@ -555,13 +632,6 @@ impl Worker {
                     ),
                     round,
                 );
-                let change = |current: &crate::action::Screen| {
-                    if sensitive {
-                        action.review_change(screen, current, control)
-                    } else {
-                        action.change(screen, current, control)
-                    }
-                };
                 if let Some(why) = change(&now.screen) {
                     trace(&format!("retry reason={why:?}"), round);
                     // Returning focus from the approval prompt can temporarily
@@ -576,18 +646,20 @@ impl Worker {
                             break;
                         };
                         if sheet
-                            && why == crate::action::Change::Content
+                            && why == Change::Content
                             && Instant::now() < deadline
                             && platform::front() == Some(pid)
                         {
                             continue;
                         }
-                        if sensitive || refreshes >= 2 || platform::front() != Some(pid) {
+                        if sensitive || platform::front() != Some(pid) {
                             trace(&format!("cancel reason={why:?}"), round);
                             return Err(why.message());
                         }
+                        pending.refresh(why, sensitive).inspect_err(|_| {
+                            trace(&format!("cancel reason={why:?}"), round);
+                        })?;
                         trace(&format!("replan reason={why:?}"), round);
-                        refreshes += 1;
                         expected = Some(pid);
                         fence = Some(next.started);
                         continue 'plan;
@@ -623,7 +695,7 @@ impl Worker {
                 sent += 1;
                 // Retry budgets belong to a proposed input. A later, different
                 // target must not inherit stale observations from this one.
-                refreshes = 0;
+                pending = PendingInput::default();
                 if receipt == InputReceipt::QuitRequested {
                     trace("waiting_for_exit", round);
                     model.record(&action);
@@ -659,7 +731,12 @@ impl Worker {
                         sheet_watch = Some(SheetWatch::new(screen, window));
                     }
                 }
-                let settle_ms = if close || matches!(control, Some(Control::Panel { .. })) {
+                let settle_ms = if close
+                    || matches!(control, Some(Control::Panel { .. }))
+                    || matches!(
+                        action,
+                        Action::RightClick { .. } | Action::LongPress { .. } | Action::Move { .. }
+                    ) {
                     310
                 } else if multi {
                     65
@@ -690,6 +767,86 @@ mod tests {
     use crate::action::{Screen, Window};
     use crate::frames::LiveScreen;
     use image::RgbImage;
+
+    #[test]
+    fn stale_sensitive_proposal_cannot_become_automatic_or_retry_forever() {
+        let click = Action::Click { x: 70, y: 35 };
+        let mut pending = PendingInput::default();
+        pending.check(&click, false).unwrap();
+        pending.refresh(Change::Window, true).unwrap();
+        pending.check(&Action::Observe, false).unwrap();
+        assert_eq!(pending.check(&click, false), Err(crate::action::STALE));
+        pending.check(&click, true).unwrap();
+        pending.refresh(Change::Content, true).unwrap();
+        assert_eq!(
+            pending.refresh(Change::Window, true),
+            Err(Change::Window.message())
+        );
+    }
+
+    #[test]
+    fn only_the_settled_window_or_panel_reaches_approval() {
+        for panel in [false, true] {
+            let job = Job::spawn(move |worker| {
+                let point = (70, 35);
+                let click = Action::Click {
+                    x: point.0,
+                    y: point.1,
+                };
+                let window = Window {
+                    owner: 42,
+                    id: 8,
+                    left: 10,
+                    top: 10,
+                    right: 100,
+                    bottom: 80,
+                };
+                let frame = |number, top| {
+                    let bounds = Window { top, ..window };
+                    Frame {
+                        pid: 42,
+                        number,
+                        started: Instant::now(),
+                        screen: Screen {
+                            keyboard_owner: Some(42),
+                            pixels: RgbImage::new(100, 100),
+                            windows: if panel { vec![] } else { vec![bounds] },
+                            background: vec![],
+                            panels: if panel { vec![bounds] } else { vec![] },
+                        },
+                    }
+                };
+                let opening = frame(32, 11);
+                let stable = frame(46, 10);
+                let review = |planned: &Frame, current: &Frame| {
+                    let control = panel.then(|| Control::Panel {
+                        point,
+                        window: planned.screen.panels[0],
+                        item: None,
+                    });
+                    worker.review_if_current(
+                        format!("frame {}", planned.number),
+                        planned.pid,
+                        click.point(),
+                        current,
+                        |now| click.review_change(&planned.screen, now, control),
+                    )
+                };
+                assert_eq!(review(&opening, &stable)?, Some(Change::Window));
+                let mut switched = frame(47, 10);
+                switched.pid += 1;
+                assert_eq!(review(&stable, &switched), Err(FOCUS));
+                assert_eq!(review(&stable, &frame(48, 10))?, None);
+                Ok(Outcome::Reply(String::new()))
+            });
+            let Event::Approval(approval) = job.events.recv().unwrap() else {
+                panic!("expected exactly one approval for the stable target")
+            };
+            assert_eq!(approval.label, "frame 46");
+            approval.reply.send(()).unwrap();
+            assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
+        }
+    }
 
     #[test]
     fn approved_sheet_survives_a_focus_gap_without_replaying_the_click() {

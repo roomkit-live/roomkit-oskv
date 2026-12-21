@@ -7,6 +7,6 @@
   "activity": ["de"],
   "sequence": ["et","puis","ferme","quitte"],
   "redirect": ["ferme","fermez","fermer","quitte","quittez","quitter","raccroche","raccrocher"],
-  "delete": ["supprimer","supprimer le fichier","supprimer le message","supprimer la conversation","tout supprimer","supprimer définitivement","effacer l'historique","abandonner les modifications","ne pas enregistrer","ne pas sauvegarder","fermer sans enregistrer","mettre à la corbeille","placer dans la corbeille","vider la corbeille"],
+  "delete": ["supprimer","supprimer le fichier","supprimer le message","supprimer la conversation","tout supprimer","supprimer définitivement","effacer l'historique","abandonner les modifications","ne pas enregistrer","ne pas sauvegarder","fermer sans enregistrer","mettre à la corbeille","placer dans la corbeille","vider","vider la corbeille"],
   "send": ["envoyer","envoyer le message","envoyer le courriel","envoyer l'e-mail","envoyer maintenant"]
 }

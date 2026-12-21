@@ -1,8 +1,11 @@
 //! OSKV settings. Only the centre column scrolls.
+mod account;
 mod controls;
 mod models;
 mod pages;
-pub(super) use models::VoiceSetup;
+mod voice;
+pub(super) use account::AccountTask;
+pub(super) use voice::VoiceSetup;
 
 use super::*;
 use crate::i18n::normalize;
@@ -12,8 +15,8 @@ use controls::*;
 pub(super) struct State {
     pub query: String,
     pub license_open: bool,
-    models: Vec<String>,
-    listing: Option<std::sync::mpsc::Receiver<Result<Vec<String>>>>,
+    models: Vec<roomkit_auth::Model>,
+    listing: Option<std::sync::mpsc::Receiver<Result<Vec<roomkit_auth::Model>>>>,
 }
 
 const RAIL_WIDTH: f32 = 226.;
@@ -31,7 +34,7 @@ struct Section {
     keywords: &'static str,
 }
 
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 6] = [
     Section {
         page: Page::Settings,
         title: "General",
@@ -51,7 +54,14 @@ const SECTIONS: [Section; 5] = [
         title: "Providers and keys",
         group: WORKSPACE,
         glyph: Icon::Key,
-        keywords: "api openai keychain model speech mlx cohere",
+        keywords: "api openai chatgpt sign in keychain model",
+    },
+    Section {
+        page: Page::Voice,
+        title: "Voice input",
+        group: WORKSPACE,
+        glyph: Icon::Wave,
+        keywords: "voice microphone speech mlx cohere transcription download model install",
     },
     Section {
         page: Page::Feedback,
@@ -130,6 +140,24 @@ impl App {
         if self.page == Page::Personalize {
             self.capture_shortcut(ui);
         }
+        // Start the native move on mouse-down while AppKit still has the
+        // original event. The whole header is draggable, including the logo.
+        let header = bounds.with_max_y(bounds.top() + HEADER);
+        let handle = ui
+            .interact(header, Id::new("settings_move"), Sense::drag())
+            .on_hover_cursor(CursorIcon::Grab);
+        if handle.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        for dx in [0., 5., 10.] {
+            for dy in [-2.5, 2.5] {
+                ui.painter().circle_filled(
+                    header.right_center() + vec2(dx - 35., dy),
+                    1.3,
+                    if handle.hovered() { TEXT } else { OUTLINE },
+                );
+            }
+        }
         self.sidebar(ui, rail);
         let page = self.page;
         let Some(section) = SECTIONS.iter().find(|s| s.current(page)) else {
@@ -176,6 +204,7 @@ impl App {
                             Page::Settings => self.general(ui),
                             Page::Keys => self.providers(ui),
                             Page::Model => self.model_editor(ui),
+                            Page::Voice => self.voice_settings(ui),
                             Page::Personalize => self.personalization(ui),
                             Page::Edit(p) => self.key_editor(ui, p),
                             Page::Feedback => self.report(ui),
@@ -325,7 +354,8 @@ impl App {
         let hint = match self.page {
             _ if self.demo() => tr("Local demo. Settings are temporary."),
             Page::Settings => tr("Changes take effect immediately."),
-            Page::Keys | Page::Edit(_) => tr("Keys are stored in the system keychain."),
+            Page::Voice => tr("You can type while voice setup runs."),
+            Page::Keys | Page::Edit(_) => tr("Credentials are stored in the system keychain."),
             Page::Personalize | Page::Model => tr("Changes are saved on this Mac."),
             Page::Feedback => tr("Nothing is sent automatically."),
             _ => "OSKV  ·  © 2026 Sylvain Boily",
@@ -407,6 +437,91 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn settings_yield_to_the_browser_and_only_the_bar_and_approval_float() {
+        let ctx = Context::default();
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        for page in [
+            Page::Bar,
+            Page::Keys,
+            Page::Model,
+            Page::Voice,
+            Page::Settings,
+            Page::Permissions,
+            Page::Bar,
+            Page::Confirm,
+        ] {
+            app.navigate(page);
+            let frame = ctx.run(RawInput::default(), |ctx| app.layout(ctx));
+            let commands = &frame.viewport_output[&ViewportId::ROOT].commands;
+            let expected = if matches!(page, Page::Bar | Page::Confirm) {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            };
+            assert_eq!(page.level(), expected);
+            if matches!(
+                page,
+                Page::Keys | Page::Bar | Page::Confirm | Page::Permissions
+            ) {
+                assert!(commands.iter().any(
+                    |cmd| matches!(cmd, ViewportCommand::WindowLevel(level) if *level == expected)
+                ));
+            } else {
+                // Moving between settings pages preserves a position the user chose.
+                assert!(!commands.iter().any(|cmd| matches!(
+                    cmd,
+                    ViewportCommand::OuterPosition(_) | ViewportCommand::Focus
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn pressing_the_settings_header_starts_one_native_drag() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut app = App::initialize(None, Page::Keys, None, None);
+        let screen = Rect::from_min_size(Pos2::ZERO, size(app.page));
+        let mut drag = |events| {
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        app.settings_panel(ui, screen.shrink(PAD));
+                    });
+                },
+            );
+            output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .filter(|cmd| matches!(cmd, ViewportCommand::StartDrag))
+                .count()
+        };
+        let pos = pos2(660., 35.);
+        assert_eq!(drag(vec![]), 0);
+        assert_eq!(
+            drag(vec![
+                eframe::egui::Event::PointerMoved(pos),
+                eframe::egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }
+            ]),
+            1
+        );
+        assert_eq!(
+            drag(vec![eframe::egui::Event::PointerMoved(pos + vec2(15., 0.))]),
+            0
+        );
+    }
+
+    #[test]
     fn search_ignores_french_accents_and_handles_key_editor() {
         let matching = |text: &str| {
             SECTIONS
@@ -418,6 +533,7 @@ mod tests {
         assert_eq!(matching("API KEYS"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
+        assert_eq!(matching("download cohere"), [Page::Voice]);
         assert!(SECTIONS[2].current(Page::Edit(Provider::OpenAI)));
     }
     #[test]

@@ -9,6 +9,8 @@ pub enum Action {
     Observe,
     Click { x: u32, y: u32 },
     DoubleClick { x: u32, y: u32 },
+    RightClick { x: u32, y: u32 },
+    LongPress { x: u32, y: u32 },
     Move { x: u32, y: u32 },
     Scroll { x: u32, y: u32, lines: i32 },
     Type { text: String },
@@ -18,6 +20,11 @@ pub enum Action {
 pub enum InputReceipt {
     Sent,
     QuitRequested,
+}
+
+pub enum Delivery {
+    Complete(InputReceipt),
+    Holding(crate::platform::PointerHold),
 }
 
 const INVALID: &str = "This gesture is unsupported. No input sent.";
@@ -181,6 +188,8 @@ impl Action {
         match *self {
             Self::Click { x, y }
             | Self::DoubleClick { x, y }
+            | Self::RightClick { x, y }
+            | Self::LongPress { x, y }
             | Self::Move { x, y }
             | Self::Scroll { x, y, .. } => Some((x, y)),
             _ => None,
@@ -233,16 +242,25 @@ impl Action {
         }
         self.control(screen)
     }
+    fn uses_button(&self) -> bool {
+        matches!(
+            self,
+            Self::Click { .. }
+                | Self::DoubleClick { .. }
+                | Self::RightClick { .. }
+                | Self::LongPress { .. }
+        )
+    }
     pub fn control(&self, screen: &Screen) -> Option<Control> {
         if matches!(self, Self::Type { .. } | Self::Press { .. }) {
             return Some(Control::Keyboard {
                 owner: screen.keyboard_owner,
             });
         }
-        let (Self::Click { x, y } | Self::DoubleClick { x, y }) = *self else {
+        if !self.uses_button() {
             return None;
-        };
-        let point = (x, y);
+        }
+        let point = self.point()?;
         if screen.target(Some(point)).is_none()
             && let Some(item) = crate::platform::menu_bar_item(point)
         {
@@ -270,6 +288,8 @@ impl Action {
         match self {
             Self::Click { x, y } => format!("{} ({x}, {y})", tr("Click at")),
             Self::DoubleClick { x, y } => format!("{} ({x}, {y})", tr("Double-click at")),
+            Self::RightClick { x, y } => format!("{} ({x}, {y})", tr("Right-click at")),
+            Self::LongPress { x, y } => format!("{} ({x}, {y})", tr("Long press at")),
             Self::Move { x, y } => format!("{} ({x}, {y})", tr("Move pointer to")),
             Self::Scroll { lines, .. } => format!(
                 "{} {} {} {}",
@@ -287,6 +307,8 @@ impl Action {
         match self {
             Self::Click { .. } => "click",
             Self::DoubleClick { .. } => "double_click",
+            Self::RightClick { .. } => "right_click",
+            Self::LongPress { .. } => "long_press",
             Self::Move { .. } => "move",
             Self::Scroll { .. } => "scroll",
             Self::Press { .. } => "press",
@@ -326,7 +348,7 @@ impl Action {
             point: hit, window, ..
         }) = control
         {
-            if !matches!(self, Self::Click { .. } | Self::DoubleClick { .. })
+            if !self.uses_button()
                 || point != Some(hit)
                 || before.panel(window.owner, hit) != Some(window)
                 || now.panel(window.owner, hit) != Some(window)
@@ -374,9 +396,7 @@ impl Action {
         if let Some(Control::MenuBar { point: hit, .. }) = control {
             // A menu bar item belongs to the system surface. Only its local
             // pixels and native identity are relevant to this click.
-            return (point != Some(hit)
-                || !matches!(self, Self::Click { .. } | Self::DoubleClick { .. }))
-            .then_some(Change::Target);
+            return (point != Some(hit) || !self.uses_button()).then_some(Change::Target);
         }
         if matches!(control, Some(Control::Panel { item: Some(_), .. })) {
             // A transparent system surface can span the entire desktop.
@@ -422,10 +442,19 @@ impl Action {
             }
             (before.target(self.point()), 0)
         };
-        for window in &before.windows {
-            if target.is_some_and(|w| w != *window) {
-                continue;
-            }
+        // A floating confirmation dialog may lie outside every ordinary
+        // window. Its text can change without moving the button.
+        let panel = match &control {
+            Some(Control::Panel {
+                window, item: None, ..
+            }) => Some(window),
+            _ => None,
+        };
+        let windows = before
+            .windows
+            .iter()
+            .filter(|w| target.is_none_or(|t| t == **w));
+        for window in windows.chain(panel) {
             let mut changed = 0;
             let left = window.left + inset;
             let top = window.top + inset;
@@ -446,33 +475,33 @@ impl Action {
         None
     }
 
-    pub fn send(
+    pub fn begin(
         &self,
         pid: i32,
         control: Option<Control>,
         observed: Option<crate::confirmation::Observed>,
-    ) -> Result<InputReceipt> {
+    ) -> Result<Delivery> {
         // Only the writer can acknowledge a Quit. If the menu disappears
         // during travel, do not click the application underneath it.
         let quit = self.requests_quit(pid);
         // Re-read the control after mouse travel, including for automatic
         // inputs. A newly appeared destructive button has no approval.
-        self.send_checked(pid, control, || {
+        let hold = self.send_checked(pid, control, || {
             (!quit || self.requests_quit(pid))
                 && crate::confirmation::Observed::detect(self) == observed
         })?;
-        Ok(if quit {
-            InputReceipt::QuitRequested
-        } else {
-            InputReceipt::Sent
+        Ok(match hold {
+            Some(hold) => Delivery::Holding(hold),
+            None if quit => Delivery::Complete(InputReceipt::QuitRequested),
+            None => Delivery::Complete(InputReceipt::Sent),
         })
     }
-    pub fn send_checked(
+    fn send_checked(
         &self,
         pid: i32,
         control: Option<Control>,
         still_target: impl Fn() -> bool,
-    ) -> Result<()> {
+    ) -> Result<Option<crate::platform::PointerHold>> {
         let check = || {
             if crate::platform::front() != Some(pid) {
                 return Err(crate::session::FOCUS);
@@ -517,7 +546,7 @@ impl Action {
             use roomkit_tools_computer_use::ForegroundInput as Input;
             let shortcut;
             let input = match self {
-                Self::Observe => return Ok(()),
+                Self::Observe => return Ok(None),
                 Self::Type { text } => Input::Text(text),
                 Self::Press { key } => {
                     shortcut = keys(key)?;
@@ -525,6 +554,8 @@ impl Action {
                 }
                 Self::Click { x, y } => Input::Click((*x, *y)),
                 Self::DoubleClick { x, y } => Input::DoubleClick((*x, *y)),
+                Self::RightClick { x, y } => Input::RightClick((*x, *y)),
+                Self::LongPress { x, y } => Input::LongPress((*x, *y)),
                 Self::Move { x, y } => Input::Move((*x, *y)),
                 Self::Scroll { x, y, lines } => Input::Scroll((*x, *y), *lines),
             };
@@ -532,7 +563,7 @@ impl Action {
             // lose the original reason if focus has already returned.
             let rejected = std::cell::Cell::new(None);
             input
-                .send(pid, || match check() {
+                .begin(pid, || match check() {
                     Ok(()) => true,
                     Err(reason) => {
                         rejected.set(Some(reason));
@@ -685,8 +716,12 @@ mod tests {
                 now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
             }
         }
-        for (x, y) in [(1100, 355), (1102, 355), (641, 677)] {
-            let click = Action::Click { x, y };
+        for click in [
+            Action::Click { x: 1100, y: 355 },
+            Action::RightClick { x: 1102, y: 355 },
+            Action::LongPress { x: 641, y: 677 },
+        ] {
+            let (x, y) = click.point().unwrap();
             let control = Some(Control::Panel {
                 window: panel,
                 point: (x, y),
@@ -749,6 +784,37 @@ mod tests {
             button: 9,
         };
         (screen, click, Some(control))
+    }
+
+    #[test]
+    fn approval_checks_dialog_text_outside_the_main_window() {
+        let (mut before, click, _) = sheet();
+        let window = before.windows.pop().unwrap();
+        before.windows[0].top = window.bottom;
+        before.panels.push(window);
+        let control = Some(Control::Panel {
+            point: click.point().unwrap(),
+            window,
+            item: None,
+        });
+        assert_eq!(click.review_change(&before, &before, control), None);
+        let mut now = before.clone();
+        for x in 300..312 {
+            for y in 150..160 {
+                now.pixels.put_pixel(x, y, image::Rgb([255; 3]));
+            }
+        }
+        assert_eq!(click.change(&before, &now, control), None);
+        assert_eq!(
+            click.review_change(&before, &now, control),
+            Some(Change::Content)
+        );
+        let mut moved = before.clone();
+        moved.panels[0].top += 1;
+        assert_eq!(
+            click.review_change(&before, &moved, control),
+            Some(Change::Window)
+        );
     }
 
     #[test]

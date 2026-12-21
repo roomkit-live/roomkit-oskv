@@ -12,8 +12,9 @@ Use [GitHub private vulnerability reporting](https://github.com/roomkit-live/roo
 
 - Live control can operate other applications. Use an isolated desktop and keep **Review every gesture** enabled. Inspect each proposed action and target. Screen content can be misleading and the model can make mistakes. Detection of sensitive actions is incomplete.
 - OSKV sends screen images of the main display, requests, recent conversational context and instructions to OpenAI. Windows from other applications can appear. Voice recognition runs locally, and recognized text can be sent to OpenAI before the utterance ends when early planning is enabled.
+- RoomKit Auth handles browser sign-in, the temporary loopback callback and token renewal. It keeps ChatGPT tokens in the system Keychain and registration metadata, including an optional email address, in the private `chatgpt` directory under OSKV’s configuration directory. Keep sign-in links, callback URLs and account files out of reports. Sign out in OSKV to remove this registration.
 - API keys saved in Settings use the login Keychain. Model IDs, custom instructions and preferences are local configuration. Avoid putting secrets in them. Voice history is held in memory for the conversation. Ending a call does not remove data already sent to a provider.
-- Optional speech setup downloads Python and packages as needed and caches a model locally. Use trusted installations of uv, Python and the weights. See [model setup](docs/models.md) for checks and custom paths.
+- Optional speech setup can download a digest-verified temporary uv executable from GitHub, Python, hash-locked packages and a pinned model from Hugging Face. Use trusted local installations and custom paths. See [model setup](docs/models.md) for checks and custom paths.
 - Debug logs under `~/Library/Logs/OSKV/` include model IDs, process IDs, coordinates, timing and error details. The debug launcher can also log recognized text with `OSKV_LOG_TRANSCRIPTS=1` or replies with `OSKV_LOG_REPLIES=1`. Leave those options off when collecting diagnostics for a report. Review and redact any excerpts.
 
 ## Dependency advisories

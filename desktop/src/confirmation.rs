@@ -153,7 +153,7 @@ impl Observed {
 
     pub fn detect(action: &Action) -> Option<Self> {
         match action {
-            Action::Click { x, y } | Action::DoubleClick { x, y } => {
+            Action::Click { x, y } | Action::DoubleClick { x, y } | Action::LongPress { x, y } => {
                 platform::button_effect((*x, *y))
             }
             Action::Press { key } => {
@@ -300,6 +300,9 @@ mod tests {
         );
         for (label, effect) in [
             ("Delete…", Observed::Delete),
+            ("Empty…", Observed::Delete),
+            ("Empty...", Observed::Delete),
+            ("Empty Bin", Observed::Delete),
             ("  DISCARD CHANGES... ", Observed::Delete),
             ("Clear History", Observed::Delete),
             ("Don’t Save", Observed::Delete),
@@ -319,6 +322,7 @@ mod tests {
         for other in [
             "Clear",
             "Clear (or press Escape)",
+            "Empty the search field",
             "Delete the last digit or operation entered (long press to delete all)",
             "Send feedback settings",
             "Sender",

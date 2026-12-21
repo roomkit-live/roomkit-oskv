@@ -7,6 +7,12 @@ pub use macos::*;
 // backend until capture, focus restoration and DPI mapping are tested.
 #[cfg(not(target_os = "macos"))]
 mod preview {
+    pub struct PointerHold;
+    impl PointerHold {
+        pub fn poll(&mut self) -> Result<bool, ()> {
+            Err(())
+        }
+    }
     pub struct Travel;
     impl Travel {
         pub fn advance(_: &mut Option<Self>, _: (u32, u32)) -> crate::config::Result<bool> {

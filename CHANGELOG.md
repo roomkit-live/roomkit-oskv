@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-20
+
+**OSKV 0.2.0** adds ChatGPT sign-in, guided voice setup and context menus on the Mac.
+
+### What changed
+
+- Sign in with ChatGPT from **Providers and keys** and load the models available to your account. You can still use an OpenAI API key. OSKV uses the ChatGPT connection until you sign out, even if it expires.
+- Download the optional speech model during onboarding or in **Settings → Voice input**. OSKV sets up the runtime, shows progress and verifies the model without opening the microphone. You can cancel, retry or type while setup runs.
+- Bring the browser or System Settings in front of OSKV during setup. Drag the top of Settings to move it.
+- Ask for a right-click or a 650 ms long press to open a context menu, including on the Dock. Both gestures wait for the final voice command.
+- OSKV rechecks dialogs before showing an approval request and recognizes short “Empty…” button labels in English and French. If the target changes, the previous approval cannot authorize a new click.
+
+### Install or update
+
+Download `OSKV-0.2.0-macos-arm64.zip` below, quit any running copy, unzip the archive and move **OSKV.app** to Applications. The app is signed with Developer ID and notarized by Apple. Requires **macOS 14 or later on Apple silicon**.
+
+### Before using desktop control
+
+Choose a compatible model and grant Screen Recording and Accessibility access. Access to the default `gpt-6.1-terra` model depends on your account. API key usage may incur separate charges.
+
+Speech recognition runs locally and requires about 2.1 GB for the model plus the runtime. You can type without installing voice support. OpenAI receives screen images, requests, recent context and voice transcripts, which may include partial phrases. Move private information off the main display, keep gesture review enabled and supervise actions. Stopping a task cannot undo input already sent.
+
+[Setup guide](https://github.com/roomkit-live/roomkit-oskv/tree/v0.2.0#readme) · [Model access and voice troubleshooting](https://github.com/roomkit-live/roomkit-oskv/blob/v0.2.0/docs/models.md)
+
 ## 0.1.0 - 2026-12-20
 
 **OSKV's first public release for Apple silicon Macs** · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Project website](https://www.roomkit.live/oskv/)

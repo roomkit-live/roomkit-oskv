@@ -295,7 +295,10 @@ impl Turn {
                         reply.actions.as_mut().map_err(|e| *e)?.make_contiguous(),
                     )?;
                 }
-                action.send(frame.pid, target, None)?;
+                let crate::action::Delivery::Complete(_) = action.begin(frame.pid, target, None)?
+                else {
+                    return Err(crate::action::STALE);
+                };
                 let previous = action.description();
                 self.live.commit(action);
                 self.pending = None;

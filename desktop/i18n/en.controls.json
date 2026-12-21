@@ -7,6 +7,6 @@
   "activity": [],
   "sequence": ["and","then","close","quit"],
   "redirect": ["close","quit","hang up"],
-  "delete": ["delete","delete file","delete message","delete conversation","delete all","delete permanently","clear history","discard","discard changes","don't save","do not save","move to trash","empty trash"],
+  "delete": ["delete","delete file","delete message","delete conversation","delete all","delete permanently","clear history","discard","discard changes","don't save","do not save","move to trash","empty","empty trash","empty bin"],
   "send": ["send","send message","send email","send now"]
 }

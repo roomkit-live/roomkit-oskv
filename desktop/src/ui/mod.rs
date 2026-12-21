@@ -32,6 +32,7 @@ pub enum Page {
     Permissions,
     Settings,
     Keys,
+    Voice,
     Model,
     Personalize,
     About,
@@ -42,7 +43,7 @@ pub enum Page {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Readiness {
-    MissingKey,
+    MissingCredentials,
     MissingAccess,
     Ready,
 }
@@ -50,14 +51,14 @@ enum Readiness {
 impl Readiness {
     fn check(has_openai: bool, access: (bool, bool)) -> Self {
         match (has_openai, access) {
-            (false, _) => Self::MissingKey,
+            (false, _) => Self::MissingCredentials,
             (true, (true, true)) => Self::Ready,
             _ => Self::MissingAccess,
         }
     }
 
     fn on_launch(self, requested: Page) -> Page {
-        if requested == Page::Bar && self == Self::MissingKey {
+        if requested == Page::Bar && self == Self::MissingCredentials {
             Page::Keys
         } else {
             requested
@@ -67,6 +68,13 @@ impl Readiness {
 
 const PAD: f32 = 12.;
 impl Page {
+    fn level(self) -> WindowLevel {
+        match self {
+            Self::Bar | Self::Confirm => WindowLevel::AlwaysOnTop,
+            _ => WindowLevel::Normal,
+        }
+    }
+
     fn is_settings(self) -> bool {
         !matches!(self, Self::Bar | Self::Permissions | Self::Confirm)
     }
@@ -91,6 +99,7 @@ fn intervening(ctx: &Context) -> bool {
 }
 
 struct Dispatch {
+    hold: Option<platform::PointerHold>,
     travel: Option<platform::Travel>,
     action: crate::action::Action,
     control: Option<crate::action::Control>,
@@ -124,6 +133,8 @@ pub struct App {
     copied: bool,
     review: bool,
     key_saved: bool,
+    account: Result<Option<roomkit_auth::Account>>,
+    account_task: Option<settings::AccountTask>,
     access: (bool, bool),
     checked_access: Instant,
     remove: bool,
@@ -191,6 +202,8 @@ impl App {
             copied: false,
             review,
             key_saved: false,
+            account: Ok(None),
+            account_task: None,
             access: (true, true),
             checked_access: Instant::now(),
             remove: false,
@@ -222,6 +235,7 @@ impl App {
         };
         if !app.demo() {
             app.reload();
+            app.speech_setup.refresh();
             app.refresh_access();
             app.page = app.readiness().on_launch(page);
         }
@@ -231,7 +245,12 @@ impl App {
         self.profile.is_none()
     }
     fn configured(&self, p: Provider) -> bool {
-        self.key_saved || (!self.demo() && p.environment())
+        self.account_task.is_none()
+            && match &self.account {
+                Ok(Some(account)) => crate::chatgpt::active(account).is_ok(),
+                Ok(None) => self.key_saved || (!self.demo() && p.environment()),
+                Err(_) => false,
+            }
     }
     fn refresh_access(&mut self) {
         if !self.demo() {
@@ -247,6 +266,7 @@ impl App {
         }
     }
     fn reload(&mut self) {
+        self.account = crate::chatgpt::account();
         match Provider::OpenAI.saved() {
             Ok(saved) => self.key_saved = saved,
             Err(e) => self.notice = Some(e),
@@ -257,6 +277,15 @@ impl App {
             self.caption.clear();
         }
         if self.page != page {
+            if let Some(task) = &mut self.account_task {
+                task.cancel_login();
+            }
+            if matches!(page, Page::Voice | Page::Keys) && !self.demo() {
+                self.speech_setup.refresh();
+            }
+            if page == Page::Keys && !self.demo() && self.account_task.is_none() {
+                self.account = crate::chatgpt::account();
+            }
             self.settings = settings::State::default();
         }
         self.recording_shortcut = false;
@@ -426,9 +455,9 @@ impl App {
         self.refresh_access();
         match self.readiness() {
             Readiness::Ready => return true,
-            Readiness::MissingKey => {
+            Readiness::MissingCredentials => {
                 self.navigate(Page::Keys);
-                self.notice = Some("Add an OpenAI key to get started.");
+                self.notice = Some("Sign in with ChatGPT or add an OpenAI API key.");
             }
             Readiness::MissingAccess => self.navigate(Page::Permissions),
         }
@@ -475,28 +504,24 @@ impl App {
     fn voice(&mut self) {
         if self.in_call() {
             self.cancel();
-        } else if self.page == Page::Bar
-            && self.text.is_empty()
-            && (self.job.is_some() || self.available())
-        {
-            self.caption.clear();
-            self.start_listening();
+        } else if self.page == Page::Bar && self.text.is_empty() {
+            if !self.demo() {
+                self.speech_setup.refresh();
+            }
+            if !self.demo() && !self.speech_setup.available() {
+                if self.job.is_none() {
+                    self.navigate(Page::Voice);
+                }
+            } else if self.job.is_some() || self.available() {
+                self.caption.clear();
+                self.start_listening();
+            }
         }
     }
     fn start_listening(&mut self) {
         self.muted = false;
         if self.demo() {
             self.simulated = true;
-            return;
-        }
-        if self.speech_setup.busy()
-            || crate::speech_setup::Installation::discover()
-                .and_then(|files| files.require_files())
-                .is_err()
-        {
-            self.cancel();
-            self.navigate(Page::Keys);
-            self.notice = Some("Finish local voice setup first. Typing is available.");
             return;
         }
         match crate::dictation::Conversation::start() {
@@ -687,6 +712,7 @@ impl App {
         }
     }
     fn tick(&mut self, ctx: &Context) {
+        self.poll_account(ctx);
         self.speech_setup.poll();
         if !self.demo()
             && matches!(self.page, Page::Bar | Page::Permissions | Page::Settings)
@@ -814,6 +840,7 @@ impl App {
                     self.dispatch(
                         ctx,
                         Dispatch {
+                            hold: None,
                             travel: None,
                             action,
                             control,
@@ -840,6 +867,7 @@ impl App {
     }
 
     fn dispatch(&mut self, ctx: &Context, mut request: Dispatch) {
+        use crate::action::{Delivery, InputReceipt};
         let clear = panel_clear(ctx, request.action.point());
         let traveling = request.action.point().is_some()
             && self.aimed.is_some_and(|t| t.elapsed() < platform::AIM_TIME);
@@ -851,6 +879,12 @@ impl App {
             Err("This shortcut is reserved for the OSKV microphone.")
         } else if platform::front() != Some(request.pid) {
             Err(crate::session::FOCUS)
+        } else if let Some(mut hold) = request.hold.take() {
+            match hold.poll() {
+                Ok(false) => Ok(Delivery::Holding(hold)),
+                Ok(true) => Ok(Delivery::Complete(InputReceipt::Sent)),
+                Err(_) => Err("Gesture interrupted by desktop activity."),
+            }
         } else if request.created.elapsed() > Duration::from_millis(500) {
             Err(if clear {
                 "Gesture expired. No input sent."
@@ -879,30 +913,44 @@ impl App {
             ctx.request_repaint();
             return;
         } else {
-            let result = request
+            request
                 .action
-                .send(request.pid, request.control, request.observed);
-            if result.is_ok()
-                && let Some(session) = &mut self.dictation
-            {
-                session.dialogue.sent();
-                session.dialogue.refresh(&mut self.queued);
-                session.desktop_changed();
-            }
-            if result.is_ok()
-                && request.action.point().is_some()
-                && let Some(c) = self.cursor.as_mut()
-            {
-                use crate::action::Action;
-                c.pulse(match request.action {
-                    Action::Click { .. } => tr("Click"),
-                    Action::DoubleClick { .. } => tr("Double-click"),
-                    Action::Move { .. } => tr("Pointer"),
-                    _ => tr("Scroll"),
-                });
-            }
-            result
+                .begin(request.pid, request.control, request.observed)
         };
+        let result = match result {
+            Ok(Delivery::Holding(hold)) => {
+                request.hold = Some(hold);
+                self.pending = Some(request);
+                ctx.request_repaint_after(Duration::from_millis(8));
+                return;
+            }
+            Ok(Delivery::Complete(receipt)) => Ok(receipt),
+            Err(error) => {
+                drop(request.hold.take());
+                Err(error)
+            }
+        };
+        if result.is_ok()
+            && let Some(session) = &mut self.dictation
+        {
+            session.dialogue.sent();
+            session.dialogue.refresh(&mut self.queued);
+            session.desktop_changed();
+        }
+        if result.is_ok()
+            && request.action.point().is_some()
+            && let Some(c) = self.cursor.as_mut()
+        {
+            use crate::action::Action;
+            c.pulse(match request.action {
+                Action::Click { .. } => tr("Click"),
+                Action::DoubleClick { .. } => tr("Double-click"),
+                Action::RightClick { .. } => tr("Right-click"),
+                Action::LongPress { .. } => tr("Long press"),
+                Action::Move { .. } => tr("Pointer"),
+                _ => tr("Scroll"),
+            });
+        }
         self.aimed = None;
         let _ = request.reply.send(result);
     }
@@ -959,6 +1007,8 @@ impl App {
         } else {
             pos = pos.max(vec2(0., 28.)).min((screen - next).max(Vec2::ZERO));
         }
+        // The same native window hosts settings, the bar and approvals.
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(self.page.level()));
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(next));
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos.to_pos2()));
         self.previous_size = next;
@@ -1061,10 +1111,12 @@ impl eframe::App for App {
             let mut inner = ui.new_child(UiBuilder::new().max_rect(bounds));
             inner.set_clip_rect(bounds);
 
-            let drag = rect(PAD, PAD, bounds.width(), bounds.height().min(60.));
-            let grab = inner.interact(drag, Id::new("move"), Sense::drag());
-            if grab.drag_started() && self.job.is_none() {
-                ctx.send_viewport_cmd(ViewportCommand::StartDrag)
+            if !self.page.is_settings() {
+                let drag = rect(PAD, PAD, bounds.width(), bounds.height().min(60.));
+                let grab = inner.interact(drag, Id::new("move"), Sense::drag());
+                if grab.drag_started_by(PointerButton::Primary) && self.job.is_none() {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag)
+                }
             }
             match self.page {
                 Page::Bar => self.bar(&mut inner, time),
@@ -1112,6 +1164,7 @@ mod tests {
                     pid: 5,
                     control: None,
                     observed: None,
+                    hold: None,
                     travel: None,
                     created: Instant::now(),
                     reply,

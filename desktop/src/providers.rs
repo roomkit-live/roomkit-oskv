@@ -1,13 +1,17 @@
 //! Composition of the RoomKit providers used by the desktop.
-use crate::config::{Provider, Result};
+use crate::{
+    chatgpt,
+    config::{Provider, Result},
+};
 use roomkit::voice::{
     AudioCaptureSource, CaptureOptions, StreamingSttAdapter, StreamingSttAdapterOptions,
     SttProvider,
 };
 use roomkit_ai::{AiContext, AiProvider, DynAiProvider, ModelInfo, ProviderError};
+use roomkit_auth::Model;
 use roomkit_providers_local_audio::LocalMicSource;
 use roomkit_providers_mlx_audio::{MlxAudioSttOptions, MlxAudioSttProvider};
-use roomkit_providers_openai::{OpenAi, OpenAiApi, OpenAiConfig, set_strict_tools};
+use roomkit_providers_openai::{OpenAi, OpenAiApi, OpenAiConfig, TokenSource, set_strict_tools};
 
 use std::{sync::Arc, time::Duration};
 
@@ -27,20 +31,35 @@ pub fn model_name(saved: &str) -> Result<String> {
 }
 
 pub fn planner(saved: &str) -> Result<Arc<dyn DynAiProvider>> {
-    openai(&model_name(saved)?).map(|client| Arc::new(client) as _)
+    openai(&model_name(saved)?, chatgpt::account()?.as_ref()).map(|client| Arc::new(client) as _)
 }
 
 // Only an explicit click requests account metadata. A listing does not prove
 // that a model accepts every part of a desktop request.
-pub fn list_models() -> Result<Vec<String>> {
-    let client = openai(DEFAULT_MODEL)?;
-    let models = crate::runtime().block_on(async {
-        tokio::time::timeout(Duration::from_secs(15), client.list_models())
-            .await
-            .map_err(|_| "Model list timed out. Enter the ID manually.")?
-            .map_err(error)
-    })?;
-    Ok(model_ids(models))
+pub fn list_models() -> Result<Vec<Model>> {
+    let account = chatgpt::account()?;
+    crate::runtime().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            if let Some(account) = account {
+                let mut models = chatgpt::models(chatgpt::active(&account)?).await?;
+                models.retain(|model| crate::config::validate_model(&model.id).is_ok());
+                return Ok(models);
+            }
+            let models = openai(DEFAULT_MODEL, None)?
+                .list_models()
+                .await
+                .map_err(error)?;
+            Ok(model_ids(models)
+                .into_iter()
+                .map(|id| Model {
+                    name: id.clone(),
+                    id,
+                })
+                .collect())
+        })
+        .await
+        .map_err(|_| "Model list timed out. Enter the ID manually.")?
+    })
 }
 
 fn model_ids(models: Vec<ModelInfo>) -> Vec<String> {
@@ -55,9 +74,29 @@ fn model_ids(models: Vec<ModelInfo>) -> Vec<String> {
     ids
 }
 
-fn openai(model: &str) -> Result<OpenAi> {
-    let key = Provider::OpenAI.load()?;
-    let mut config = OpenAiConfig::new(key.as_str(), model);
+fn openai(model: &str, account: Option<&roomkit_auth::Account>) -> Result<OpenAi> {
+    let source = account
+        .map(|a| chatgpt::token_source(chatgpt::active(a)?))
+        .transpose()?;
+    let config = configuration(model, source, || Provider::OpenAI.load())?;
+    let _enter = crate::runtime().enter();
+    OpenAi::new(config).map_err(error)
+}
+
+fn configuration(
+    model: &str,
+    source: Option<Arc<dyn TokenSource>>,
+    key: impl FnOnce() -> Result<crate::config::Secret>,
+) -> Result<OpenAiConfig> {
+    let mut config = match source {
+        Some(source) => OpenAiConfig {
+            base_url: Some(roomkit_auth::CHATGPT_API_ROOT.into()),
+            token_source: Some(source),
+            tool_namespace: Some(("functions".into(), "Available desktop tools".into())),
+            ..OpenAiConfig::new("", model)
+        },
+        None => OpenAiConfig::new(key()?.as_str(), model),
+    };
     config.api = OpenAiApi::Responses;
     config.vision = true;
     config.timeout = Duration::from_secs(35);
@@ -67,8 +106,7 @@ fn openai(model: &str) -> Result<OpenAi> {
             .into_iter()
             .collect(),
     );
-    let _enter = crate::runtime().enter();
-    OpenAi::new(config).map_err(error)
+    Ok(config)
 }
 
 pub fn constrain(context: &mut AiContext) {
@@ -76,8 +114,8 @@ pub fn constrain(context: &mut AiContext) {
 }
 pub fn error(error: ProviderError) -> &'static str {
     match error.status_code {
-        Some(401) => "API key rejected. Check Settings.",
-        Some(403 | 404) => "This key cannot access the selected model.",
+        Some(401) => "OpenAI authentication failed. Check Settings.",
+        Some(403 | 404) => "This account cannot access the selected model.",
         Some(400) => "Request rejected. Check model compatibility in Settings.",
         Some(429) => "Request limit reached. Check your quota.",
         _ => "Provider unavailable. Check your connection and try again.",
@@ -132,3 +170,6 @@ fn model_listing_keeps_unknown_capabilities_without_guessing_by_name() {
         ["a", "z"]
     );
 }
+
+#[cfg(test)]
+mod tests;
