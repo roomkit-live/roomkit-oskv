@@ -96,11 +96,11 @@ pub use hit_test::{button_effect, focused_effect};
 
 #[cfg(target_os = "macos")]
 pub use hit_test::{
-    application_exited, close_owner, focused_pid, has_modal_dialog, menu_bar_item, quit_menu_item,
-    sheet_button,
+    application_exited, close_owner, focused_pid, has_modal_dialog, menu_bar_item as system_item,
+    quit_menu_item, sheet_button,
 };
-#[cfg(not(target_os = "macos"))]
-pub fn menu_bar_item(_: (u32, u32)) -> Option<u64> {
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn system_item(_: (u32, u32)) -> Option<u64> {
     None
 }
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

@@ -36,6 +36,8 @@ The first **Allow** in Settings requests one RemoteDesktop session with keyboard
 
 PipeWire pixels are sampled in the monitor's logical coordinate space. The writer sends gestures through the same portal session. OSKV returns focus using the window manager's stack and checks X focus and available AT-SPI window events. Native Wayland applications can share an X focus ID. When accessibility is unavailable, the writer relies on the composited display and local pixel checks. There is no macOS-style window geometry or sheet tracking. The primary shortcut modifier maps to Control on Linux.
 
+A GNOME dock button and a macOS menu bar item share the same target checks. OSKV compares the pixels around the proposed point and verifies the native item again during dispatch. On GNOME, OSKV matches the shell process on the session and accessibility buses, checks that its desktop matches the shared monitor and resolves a single visible, enabled button on the panel at that point. The identity includes its bounds and label. Changes elsewhere on screen can then be ignored for an ordinary click. Missing or ambiguous targets and sensitive actions retain the full display check on Linux.
+
 ## From speech to a desktop decision
 
 1. The UI warms the local recognizer before opening the microphone. Each utterance has a separate stream. OSKV uses Earshot to time the start, pauses and endpoint. A new hypothesis replaces the previous one.

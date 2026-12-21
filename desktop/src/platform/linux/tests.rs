@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    action::{Action, ActionExt},
+    action::{Action, ActionExt, Change, Control, STALE},
     confirmation::Observed,
     frames::LiveScreen,
 };
@@ -117,6 +117,62 @@ fn exercise_bar(x: &RustConnection, window: u32) {
     check_handoff(x, window);
 }
 
+fn exercise_launcher(reader: &crate::frames::Reader, home: &std::path::Path) {
+    let pid = front().unwrap();
+    let before = reader.latest(pid, Some(Instant::now())).unwrap();
+    let click = Action::Click { x: 32, y: 65 };
+    // Change the window next to the dock while the planner is working.
+    std::fs::write(home.join("refresh"), []).unwrap();
+    wait_for(|| {
+        let now = reader.latest(pid, Some(Instant::now())).unwrap();
+        click.change(&before.screen, &now.screen, None) == Some(Change::Desktop)
+    });
+    let observed = Observed::detect(&click);
+    let control = click.review_control(&before.screen, observed);
+    let now = reader.latest(pid, Some(Instant::now())).unwrap();
+    assert_eq!(
+        click.change(&before.screen, &now.screen, None),
+        Some(Change::Desktop)
+    );
+    assert_eq!(click.change(&before.screen, &now.screen, control), None);
+    let Some(Control::SystemItem { point, item }) = control else {
+        panic!("The launcher was not identified");
+    };
+    assert!(system_item((550, 225)).is_none());
+    travel_to(point);
+    let replaced = Some(Control::SystemItem {
+        point,
+        item: item ^ 1,
+    });
+    assert!(matches!(click.begin(pid, replaced, observed), Err(STALE)));
+    click.begin(pid, control, observed).unwrap();
+    if home.join("fixture.html").exists() {
+        wait_for(|| chrome_visible(reader));
+    } else {
+        wait_for(|| home.join("opened").exists());
+    }
+}
+
+fn travel_to(point: (u32, u32)) {
+    let mut travel = None;
+    while !Travel::advance(&mut travel, point).unwrap() {
+        sleep(Duration::from_millis(10));
+    }
+}
+
+fn chrome_visible(reader: &crate::frames::Reader) -> bool {
+    let frame = reader.after_input(Instant::now()).unwrap();
+    // Require a substantial area of the focused page's unique background.
+    frame
+        .screen
+        .pixels
+        .pixels()
+        .step_by(19)
+        .filter(|p| p.0 == [16, 207, 164])
+        .nth(5000)
+        .is_some()
+}
+
 #[test]
 #[ignore = "requires the private desktop created by scripts/test-linux-desktop.sh"]
 fn isolated_portal() {
@@ -172,13 +228,10 @@ fn isolated_portal() {
         let target = front().unwrap();
         let frame = reader.latest(target, Some(Instant::now())).unwrap();
         assert_eq!(frame.screen.pixels.dimensions(), (1440, 900));
-        assert_ne!(frame.screen.pixels.get_pixel(5, 5).0, [0; 3]);
+        assert_ne!(frame.screen.pixels.get_pixel(400, 225).0, [0; 3]);
         let observed = Observed::detect(&action);
         if let Some(point) = action.point() {
-            let mut travel = None;
-            while !Travel::advance(&mut travel, point).unwrap() {
-                sleep(Duration::from_millis(10));
-            }
+            travel_to(point);
         }
         action
             .begin(target, action.control(&frame.screen), observed)
@@ -187,6 +240,12 @@ fn isolated_portal() {
     }
     let events = std::fs::read_to_string(home.join("events")).unwrap();
     assert_eq!(events, "clicked\nBonjour été\nTest\n");
+    if home
+        .join(".local/share/applications/fixture-browser.desktop")
+        .exists()
+    {
+        exercise_launcher(&reader, &home);
+    }
     drop(video);
     let active = current().unwrap();
     crate::runtime().block_on(async {

@@ -10,6 +10,7 @@
 - Validate typing and key presses against the focused floating panel so unrelated desktop changes do not block Spotlight searches.
 - Request one fresh plan when a scroll is rejected before delivery. Log signed line counts and display bounds to diagnose incorrect proposals.
 - Linux desktop control uses the same typed and spoken requests and gesture approvals as macOS. Grant access in General settings through the system portal.
+- On GNOME, a changing window no longer cancels clicks on a dock button that OSKV can verify through accessibility.
 - The optional OSKV Pointer extension for GNOME Shell 50 keeps the halo aligned over native Wayland windows.
 - Route macOS mouse and keyboard input through the embedded Rust Cua Driver 0.82.0 adapter in RoomKit Tools. Voice and typed commands share the same gesture definitions, bounds and delivery path.
 - Fixed hovering over context menus such as **Options** in the Dock when the window behind the menu is scrolling.

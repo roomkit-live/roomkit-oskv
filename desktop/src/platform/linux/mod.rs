@@ -10,7 +10,7 @@ use crate::config::Result;
 pub use focus::{focused_pid, front, register, restore};
 use futures_util::StreamExt;
 pub use input::{PointerHold, Travel, send};
-pub(crate) use inspect::{button_labels, focused_labels};
+pub(crate) use inspect::{button_labels, focused_labels, system_item};
 use portal::Portal;
 use std::{
     sync::{Arc, Mutex},

@@ -721,7 +721,7 @@ impl Worker {
                 let now = video.latest(pid, Some(check_after))?;
                 trace(
                     &format!(
-                        "checking frame={} windows={} keyboard={:?} keyboard_panel={} sheet={} panel={} menu_bar={} close={}",
+                        "checking frame={} windows={} keyboard={:?} keyboard_panel={} sheet={} panel={} system_item={} close={}",
                         now.number,
                         now.screen.windows.len(),
                         now.screen.keyboard_owner,
@@ -729,7 +729,7 @@ impl Worker {
                             && now.screen.keyboard_panel().is_some(),
                         matches!(control, Some(Control::Sheet { .. })),
                         matches!(control, Some(Control::Panel { .. })),
-                        matches!(control, Some(Control::MenuBar { .. })),
+                        matches!(control, Some(Control::SystemItem { .. })),
                         button.is_some()
                     ),
                     round,

@@ -51,7 +51,7 @@ pub struct Screen {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
-    MenuBar {
+    SystemItem {
         point: (u32, u32),
         item: u64,
     },
@@ -81,7 +81,7 @@ impl Control {
             Self::Panel { .. }
             | Self::Sheet { .. }
             | Self::Keyboard { .. }
-            | Self::MenuBar { .. } => None,
+            | Self::SystemItem { .. } => None,
         }
     }
 }
@@ -267,9 +267,9 @@ impl ActionExt for Action {
         let point = self.point()?;
         if self.uses_button()
             && screen.target(Some(point)).is_none()
-            && let Some(item) = crate::platform::menu_bar_item(point)
+            && let Some(item) = crate::platform::system_item(point)
         {
-            return Some(Control::MenuBar { point, item });
+            return Some(Control::SystemItem { point, item });
         }
         if self.targets_panel()
             && !screen.panels.is_empty()
@@ -386,10 +386,13 @@ impl ActionExt for Action {
                 }
             }
         }
-        if let Some(Control::MenuBar { point: hit, .. }) = control {
-            // A menu bar item belongs to the system surface. Only its local
+        if let Some(Control::SystemItem { point: hit, .. }) = control {
+            // Menu bar and launcher items belong to the shell. Only their local
             // pixels and native identity are relevant to this click.
-            return (point != Some(hit) || !self.uses_button()).then_some(Change::Target);
+            return (point != Some(hit)
+                || !self.uses_button()
+                || before.keyboard_owner != now.keyboard_owner)
+                .then_some(Change::Target);
         }
         if matches!(control, Some(Control::Panel { item: Some(_), .. })) {
             // A transparent system surface can span the entire desktop.
@@ -420,6 +423,14 @@ impl ActionExt for Action {
     ) -> Option<Change> {
         if let Some(reason) = self.change(before, now, control) {
             return Some(reason);
+        }
+        // Without window metadata a sensitive click still needs the full
+        // display check, even when its shell button can be verified.
+        if before.windows.is_empty()
+            && now.windows.is_empty()
+            && matches!(control, Some(Control::SystemItem { .. }))
+        {
+            return self.change(before, now, None);
         }
         let (width, height) = before.pixels.dimensions();
         let (target, inset) = if let Some(Control::Sheet { window, .. }) = control {
@@ -507,9 +518,8 @@ impl ActionExt for Action {
                 return Err(STALE);
             }
             let current = match control {
-                Some(Control::MenuBar { point, item }) => {
-                    self.point() == Some(point)
-                        && crate::platform::menu_bar_item(point) == Some(item)
+                Some(Control::SystemItem { point, item }) => {
+                    self.point() == Some(point) && crate::platform::system_item(point) == Some(item)
                 }
                 Some(Control::Keyboard { owner }) => {
                     owner != Some(std::process::id().cast_signed())
@@ -724,12 +734,19 @@ mod tests {
             }
         }
         let click = Action::Click { x: 360, y: 15 };
-        let item = Some(Control::MenuBar {
+        let item = Some(Control::SystemItem {
             point: (360, 15),
             item: 9,
         });
         assert_eq!(click.change(&before, &now, None), Some(Change::Desktop));
         assert_eq!(click.change(&before, &now, item), None);
+        assert_eq!(
+            click.review_change(&before, &now, item),
+            Some(Change::Desktop)
+        );
+        now.keyboard_owner = Some(2);
+        assert_eq!(click.change(&before, &now, item), Some(Change::Target));
+        now.keyboard_owner = before.keyboard_owner;
         let other = Action::Click { x: 320, y: 15 };
         assert_eq!(other.change(&before, &now, item), Some(Change::Target));
         for y in 10..20 {
