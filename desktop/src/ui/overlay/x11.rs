@@ -1,5 +1,6 @@
 //! X11 and XWayland. Keep the window unmapped until it is click-through
 //! and unmanaged, so the window manager cannot focus or reposition it.
+mod gnome;
 use super::{Host, Scene};
 use eframe::egui::*;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -27,6 +28,7 @@ pub(super) struct Window {
     monitors: Vec<Rect>,
     work_area: Option<Rect>,
     xwayland: bool,
+    gnome: Option<gnome::Pointer>,
     pointer_mapped: bool,
     reply_mapped: bool,
     restack: bool,
@@ -72,6 +74,7 @@ impl Window {
         Some(Self {
             connection,
             xwayland,
+            gnome: xwayland.then(gnome::Pointer::new).flatten(),
             root,
             bar,
             scale: ctx.pixels_per_point(),
@@ -186,6 +189,9 @@ impl Window {
 
 impl Host for Window {
     fn refresh(&mut self, ctx: &Context) {
+        if let Some(pointer) = &mut self.gnome {
+            pointer.refresh();
+        }
         let scale = ctx.pixels_per_point();
         if self.monitors.is_empty() || self.scale != scale {
             self.scale = scale;
@@ -200,6 +206,9 @@ impl Host for Window {
     }
 
     fn mouse(&self) -> Option<Pos2> {
+        if let Some(position) = self.gnome.as_ref().and_then(|p| p.position(self.scale)) {
+            return Some(position);
+        }
         let mouse = self
             .connection
             .query_pointer(self.root)

@@ -20,7 +20,7 @@ roomkit-providers-local-audio = { version = "=0.1.0-alpha.1", git = "https://git
 roomkit-tools-cua = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "c49194bd2781dcd0840ad0a0c8d256550f0eb81f" }
 roomkit-tools-computer-use = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "c49194bd2781dcd0840ad0a0c8d256550f0eb81f" }
 tokio-util = "0.7"
-tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "process", "io-util", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "process", "io-util", "net", "fs"] }
 futures-util = "0.3"
 eframe = { version = "0.33.3", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
 global-hotkey = { version = "0.7", features = ["serde"] }

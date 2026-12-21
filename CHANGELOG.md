@@ -3,6 +3,7 @@
 ## Unreleased
 
 - On Linux, select a window for one typed or spoken question. OSKV shares its accessible text with OpenAI and includes a window screenshot on request.
+- The optional OSKV Pointer extension for GNOME Shell 50 keeps the halo aligned over native Wayland windows.
 - Route macOS mouse and keyboard input through the embedded Rust Cua Driver 0.82.0 adapter in RoomKit Tools. Voice and typed commands share the same gesture definitions, bounds and delivery path.
 - Fixed hovering over context menus such as **Options** in the Dock when the window behind the menu is scrolling.
 - Linux now supports typed and spoken questions with streamed replies. RoomKit transcribes speech locally using Cohere Transcribe 2.0 Nano. Desktop control remains exclusive to macOS.

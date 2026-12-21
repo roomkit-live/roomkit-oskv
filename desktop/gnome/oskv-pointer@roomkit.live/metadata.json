@@ -1,0 +1,7 @@
+{
+  "uuid": "oskv-pointer@roomkit.live",
+  "name": "OSKV Pointer",
+  "description": "Share mouse coordinates with the configured OSKV executable over a local socket on Wayland.",
+  "shell-version": ["50"],
+  "version": 1
+}
