@@ -50,6 +50,7 @@ const PROMPT: &str = include_str!("prompt.txt");
 pub struct Planner {
     pub trace: crate::telemetry::Trace,
     provider: Arc<dyn DynAiProvider>,
+    access: crate::usage::Access,
     voice: bool,
     command: String,
     history: Vec<String>,
@@ -57,7 +58,10 @@ pub struct Planner {
     preferences: String,
 }
 impl Planner {
-    pub fn new(provider: Arc<dyn DynAiProvider>, command: Command) -> Self {
+    pub fn new(
+        (provider, access): (Arc<dyn DynAiProvider>, crate::usage::Access),
+        command: Command,
+    ) -> Self {
         let trace = command.trace();
         let (voice, command, history, dialogue) = match command {
             Command::Transcript {
@@ -71,6 +75,7 @@ impl Planner {
         Self {
             trace,
             provider,
+            access,
             voice,
             command,
             history,
@@ -275,16 +280,19 @@ impl Planner {
     ) -> Result<Decision> {
         context.reasoning_effort = Some("low".into());
         providers::constrain(&mut context);
-        let _span = trace.stage("llm");
+        let mut counts = crate::usage::Counts::default();
+        let span = trace.stage("llm");
         let result = crate::runtime().block_on(trace.scope(async {
             let stream = self.provider.dyn_generate_structured_stream(&context);
             tokio::time::timeout(
                 timeout,
-                read_decision(stream, &context.tools, on_text, trace),
+                read_decision(stream, &context.tools, on_text, trace, &mut counts),
             )
             .await
             .map_err(|_| INTERRUPTED)?
         }));
+        drop(span);
+        trace.account(counts, self.provider.as_ref(), self.access);
         trace.mark(match &result {
             Ok(Decision::Act(..) | Decision::Confirm(..)) => "llm.proposal",
             Ok(Decision::Done(_)) => "llm.reply",
@@ -300,6 +308,7 @@ async fn read_decision(
     allowed: &[AiTool],
     mut on_text: impl FnMut(&str) -> Result<()>,
     trace: &crate::telemetry::Trace,
+    counts: &mut crate::usage::Counts,
 ) -> Result<Decision> {
     let mut first_tool = true;
     let mut action = None;
@@ -326,7 +335,10 @@ async fn read_decision(
                 }
                 action = Some(proposal(call)?);
             }
+            StreamEvent::Usage(update) => counts.counters = update.usage,
             StreamEvent::Done(done) => {
+                counts.counters = done.usage;
+                counts.finished = true;
                 return match (done.finish_reason, action) {
                     (Some(FinishReason::Stop), None) if !text.trim().is_empty() => Ok(
                         Decision::Done(text.trim().chars().take(MAX_CHARS).collect()),
@@ -340,9 +352,7 @@ async fn read_decision(
                     _ => Err(INTERRUPTED),
                 };
             }
-            StreamEvent::ThinkingDelta(_)
-            | StreamEvent::Usage(_)
-            | StreamEvent::ToolCallDelta(_) => {}
+            StreamEvent::ThinkingDelta(_) | StreamEvent::ToolCallDelta(_) => {}
         }
     }
     Err(INTERRUPTED)
@@ -448,6 +458,7 @@ mod tests {
             &tools(voice),
             |_| Ok(()),
             &Default::default(),
+            &mut Default::default(),
         ))
     }
     fn done(reason: FinishReason) -> StreamEvent {
@@ -456,6 +467,47 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn stream_usage_is_replaced_by_final_counters_and_incomplete_streams_stay_partial() {
+        use roomkit_ai::StreamUsage;
+        let partial = StreamEvent::Usage(StreamUsage {
+            usage: [("input_tokens".into(), 7.into())].into_iter().collect(),
+        });
+        let final_event = StreamEvent::Done(StreamDone {
+            finish_reason: Some(FinishReason::Stop),
+            usage: [
+                ("input_tokens".into(), 12.into()),
+                ("output_tokens".into(), 3.into()),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        });
+        for completed in [true, false] {
+            let mut events = vec![
+                partial.clone(),
+                StreamEvent::TextDelta(StreamTextDelta { text: "ok".into() }),
+            ];
+            if completed {
+                events.push(final_event.clone());
+            }
+            let mut counts = crate::usage::Counts::default();
+            let decision = crate::runtime().block_on(read_decision(
+                Box::pin(futures_util::stream::iter(events.into_iter().map(Ok))),
+                &[],
+                |_| Ok(()),
+                &Default::default(),
+                &mut counts,
+            ));
+            assert_eq!(decision.is_ok(), completed);
+            assert_eq!(counts.finished, completed);
+            assert_eq!(
+                counts.counters["input_tokens"],
+                if completed { 12 } else { 7 }
+            );
+        }
+    }
+
     #[test]
     fn no_dispatch_before_one_complete_call() {
         let click = call(
@@ -511,7 +563,7 @@ mod tests {
                     dialogue: String::new(),
                 },
             ] {
-                let planner = Planner::new(mock.clone(), command);
+                let planner = Planner::new((mock.clone(), crate::usage::Access::Api), command);
                 let decision = planner.decide(&RgbImage::new(20, 20), |_| Ok(())).unwrap();
                 assert!(
                     matches!(decision, Decision::Confirm(id,Action::Click{x:12,y:4},confirmation)
@@ -548,7 +600,7 @@ mod tests {
             ..Default::default()
         }));
         let mut model = Planner::new(
-            mock.clone(),
+            (mock.clone(), crate::usage::Access::Api),
             Command::Transcript {
                 text: "Continue".into(),
                 receipts: vec!["Tab opened".into()],

@@ -57,7 +57,8 @@ impl HttpTransport for Responses {
                 "id":"resp_test","status":"completed","model":DEFAULT_MODEL,
                 "output":[{"type":"function_call","id":"fc_test","call_id":"test",
                     "namespace":"functions","name":gesture,"arguments":args.to_string(),"status":"completed"}],
-                "usage":{"input_tokens":12,"output_tokens":5}
+                "usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":8},
+                    "output_tokens":5,"output_tokens_details":{"reasoning_tokens":2}}
             }});
             Ok(http::Response::builder()
                 .header("content-type", "text/event-stream")
@@ -83,7 +84,7 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
     let logs = tempfile::tempdir().unwrap();
     let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
     let planner = Planner::new(
-        Arc::new(client),
+        (Arc::new(client), crate::usage::Access::ChatGpt),
         Command::Text("Open the menu".into(), recording.trace.turn("text")),
     );
     let frame = image::RgbImage::new(12, 12);
@@ -104,6 +105,17 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
             .cloned()
             .collect::<Vec<_>>()
     };
+    let samples = events("llm.usage");
+    assert_eq!(samples.len(), 3);
+    let sample = &samples[0]["usage"];
+    assert_eq!(sample["model"], DEFAULT_MODEL);
+    assert_eq!(sample["access"], "chat_gpt");
+    assert_eq!(sample["input_tokens"], 4);
+    assert_eq!(sample["cache_read_input_tokens"], 8);
+    assert_eq!(sample["output_tokens"], 5);
+    assert!((sample["estimated_usd"].as_f64().unwrap() - 0.0000294).abs() < 1e-12);
+    assert_eq!(samples[2]["usage"]["reported"], false);
+    assert!(samples[2]["usage"]["estimated_usd"].is_null());
     let tools = events("llm.first_tool");
     assert_eq!(tools.len(), 2);
     assert_eq!(tools[0]["turn"], tools[1]["turn"]);
@@ -210,7 +222,10 @@ fn conversation_streams_typed_and_spoken_replies_without_desktop_tools_or_images
             } else {
                 Command::Text(text, Default::default())
             };
-            Ok(Planner::new(Arc::new(client), command).with_preferences("Keep it short".into()))
+            Ok(
+                Planner::new((Arc::new(client), crate::usage::Access::Api), command)
+                    .with_preferences("Keep it short".into()),
+            )
         });
         let mut streamed = String::new();
         loop {

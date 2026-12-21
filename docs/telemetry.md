@@ -29,6 +29,16 @@ With `--timeline`, the indented line after each gesture shows time spent in each
 
 Sort intervals by start and compare overlapping work. Adding nested durations overstates latency. The reader counts time with two or more simultaneous model calls only once. It also measures model calls overlapping speech and the final transcription window. A cancelled or incomplete request may have no completed interval.
 
+## Model usage
+
+The reader reports tokens and the known cost subtotal for each turn and session. Use `--timeline` to see each request. A preview is already included in the total, even if its decision lost the race. OSKV incurs no extra model request to calculate these estimates. Local speech recognition and desktop gestures have no model token charge of their own.
+
+Each `llm.usage` event contains a `usage` object for one request. RoomKit separates uncached `input_tokens` from `cache_read_input_tokens`. Add both to `output_tokens` for the total. Reasoning is included in output. The final response replaces any intermediate usage snapshot. The model identifier is the validated requested model. Access is `api` or `chat_gpt`. A ChatGPT estimate is an API equivalent.
+
+RoomKit's `ModelPricing::cost_for` applies the bundled standard rate and long-context threshold to each response before summation. Pricing can lag vendor changes. `reported: false` indicates that final counters were missing. Partial counts can still be visible. A null `estimated_usd` means the request is excluded from the subtotal because counters or pricing were unavailable. An older trace without these events cannot recover historical costs from timings alone.
+
+The Usage and cost page stays available without a timing trace. Optional daily history uses local dates. OSKV prunes days outside the 30-day window when loading or updating history. Enabling it starts a new history and does not import past requests or timing logs.
+
 ## File format and privacy
 
 OSKV implements RoomKit's `TelemetryProvider` and binds each model request with `with_telemetry`. Each line is a JSON object. The header gives the schema version, OSKV version and approximate wall-clock origin in Unix microseconds. Event times use a shared monotonic clock. An interval runs from `at_us - duration_us` to `at_us`. Audio events can arrive out of timestamp order. Turn or request ID zero means the event is shared or outside a request.

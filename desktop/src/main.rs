@@ -35,6 +35,7 @@ mod session;
 mod speech_setup;
 mod telemetry;
 mod ui;
+mod usage;
 mod voice;
 
 use eframe::egui;

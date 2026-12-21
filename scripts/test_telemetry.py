@@ -2,7 +2,7 @@
 
 import unittest
 
-from telemetry import overlap, phase_times, summarize
+from telemetry import overlap, phase_times, summarize, usage_summary
 
 
 def row(event, at, **fields):
@@ -61,3 +61,16 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(s["onset"], 20)
         self.assertEqual(s["approval"], 12)
         self.assertIsNone(s["end"])
+
+    def test_cost_uses_request_ids_and_keeps_missing_usage_visible(self):
+        usage = dict(input_tokens=100, cache_read_input_tokens=900, output_tokens=10,
+                     estimated_usd=0.000195, preview=True, access="chat_gpt")
+        rows = [row("llm", 20), row("llm", 21, request=2)]
+        self.assertIsNone(usage_summary(rows))
+        rows.extend([row("llm.usage", 20, usage=usage), row("llm.usage", 20, usage=usage),
+                     row("llm.usage", 21, request=2, usage=dict(usage, estimated_usd=None,
+                         input_tokens=0, cache_read_input_tokens=0, output_tokens=0, preview=False))])
+        line = usage_summary(rows)
+        self.assertIn("uncached 100  cached 900  output 10", line)
+        self.assertIn("API equivalent USD $0.00019500 (1/2 priced)", line)
+        self.assertIn("previews incl. $0.00019500 (1/1 priced)", line)

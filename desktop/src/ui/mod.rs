@@ -34,6 +34,7 @@ pub enum Page {
     Settings,
     Keys,
     Voice,
+    Usage,
     Model,
     Personalize,
     About,
@@ -135,6 +136,7 @@ pub struct App {
     copied: bool,
     review: bool,
     recording: crate::telemetry::Recording,
+    ledger: Option<crate::usage::Ledger>,
     key_saved: bool,
     account: Result<Option<roomkit_auth::Account>>,
     account_task: Option<settings::AccountTask>,
@@ -211,6 +213,7 @@ impl App {
             copied: false,
             review,
             recording: Default::default(),
+            ledger: None,
             key_saved: false,
             account: Ok(None),
             account_task: None,
@@ -245,6 +248,9 @@ impl App {
         };
         if !app.demo() {
             app.reload();
+            app.ledger = Profile::directory()
+                .ok()
+                .and_then(|dir| crate::usage::Ledger::open(dir).ok());
             app.speech_setup.refresh();
             app.refresh_access();
             app.page = app.readiness().on_launch(page);
@@ -254,6 +260,11 @@ impl App {
             }
         }
         app
+    }
+    fn command_trace(&self) -> crate::telemetry::Trace {
+        let mut trace = self.recording.trace.clone();
+        trace.meter = self.ledger.as_ref().map(|l| l.sender.clone());
+        trace
     }
     fn demo(&self) -> bool {
         self.profile.is_none()
@@ -562,7 +573,7 @@ impl App {
             self.simulated = true;
             return;
         }
-        match crate::dictation::Conversation::start(self.recording.trace.clone()) {
+        match crate::dictation::Conversation::start(self.command_trace()) {
             Ok(session) => {
                 self.dictation = Some(session);
                 platform::restore(self.target);

@@ -145,6 +145,7 @@ pub enum Icon {
     Screen,
     Pointer,
     Grid,
+    Usage,
     Search,
     Down,
     Check,
@@ -236,6 +237,12 @@ pub fn icon(ui: &Ui, at: Pos2, kind: Icon, color: Color32, size: f32) {
         Search => {
             ring(10., 10., 7.);
             path(&[(15., 15.), (21., 21.)]);
+        }
+        Usage => {
+            path(&[(3., 3.), (3., 21.), (22., 21.)]);
+            for (x, y) in [(8., 12.), (13., 6.), (18., 9.)] {
+                path(&[(x, 17.), (x, y)]);
+            }
         }
         Grid => {
             for x in [3., 14.] {
