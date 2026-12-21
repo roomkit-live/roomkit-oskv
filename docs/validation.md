@@ -22,7 +22,7 @@ Use `./oskv check-voice` with the [Linux model](models.md#speech-on-linux) insta
 
 ## Pointer and reply checks
 
-- In `./oskv demo`, type a short request, press Enter and approve with Tab. Check that the reply stays at the last pointer position when you move the mouse. Dismiss it with Esc and repeat.
+- In `./oskv demo`, type a short request, press Enter and approve with Tab. With the mouse over the input, expect a centered reply and the bar back at its original position. Dismiss it with Esc. Repeat with the mouse well away from the bar. Check that the reply stays at that position when you move the mouse. In both cases the system pointer should stay where you left it.
 - On macOS and composited X11 or XWayland, check near the corners at normal and high display scales. Click a harmless control behind the bubble. It should receive the click. The overlay should never acquire focus.
 - Try a reply longer than four lines. Check the newest line remains visible, the bar stays put as the text grows and the bubble eventually disappears. With reduced motion enabled, restart and check the text appears without the typewriter effect.
 - On native Wayland or X11 without compositing, confirm the same text and badge appear below the input. No second window should open.

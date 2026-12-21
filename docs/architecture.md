@@ -18,7 +18,7 @@ The desktop application owns the user experience, the current task and consent. 
 
 ## Pointer and replies
 
-`caption.rs` owns the incoming Markdown, grapheme timing and expiry. In `ui/overlay/`, the pointer follows the mouse during listening and work, then holds its position while the reply is visible. The shared scene places the badge and bubble in logical points and clips text to the newest four lines. It reserves space for the full reply so the bar moves out of the way only once.
+`caption.rs` owns the incoming Markdown, grapheme timing and expiry. In `ui/overlay/`, the pointer follows the mouse during listening and work, then holds its position while the reply is visible. The shared scene places the badge and bubble in logical points and clips text to the newest four lines. The scene checks the largest visible reply, badge and pointer against the full input bar before showing the first letter. If they would overlap, the reply and badge appear together at the center of the work area, clear of any manually positioned bar. Gesture targets can still move the bar out of the way. The reply never moves the system pointer.
 
 The `Host` adapter reads the pointer and manages a nonactivating window. The `Canvas` adapter draws the shared scene with native glyph metrics. AppKit keeps the rounded system font and the macOS popup level. The X11 host uses a transparent egui viewport and verifies its empty input region before mapping it. On native Wayland, without a compositor or if the host fails, egui draws the same bubble under the bar. Neither adapter can dispatch a gesture.
 

@@ -58,6 +58,10 @@ impl Badge {
 const PAD: Vec2 = vec2(17., 10.);
 const WIDTH: f32 = 430.;
 const LINES: f32 = 4.;
+const MAX_HEIGHT: f32 = LINES * LINE + 2. * PAD.y;
+const BADGE_GAP: f32 = 10.;
+const BADGE_OFFSET: f32 = 19.;
+const MAX_BADGE_WIDTH: f32 = 183.;
 
 pub(super) struct Bubble {
     pub bounds: Rect,
@@ -106,6 +110,7 @@ pub(super) struct Scene {
     tip: Pos2,
     label: &'static str,
     shared: bool,
+    centered_bottom: Option<Pos2>,
     pulse: f32,
 }
 
@@ -117,31 +122,72 @@ impl Scene {
         label: &'static str,
         shared: bool,
         pulse: f32,
+        bar: Rect,
     ) -> Self {
-        // Reserve the whole reply from the first letter. The bar should
-        // only move out of its way once, even when the reply keeps growing.
-        // Gesture targets may be in the menu bar or Dock, outside the work area.
-        let tip = if caption.text.is_empty() {
-            tip
-        } else {
-            area.clamp(tip)
-        };
-        let frame = if caption.text.is_empty() {
-            Rect::from_center_size(tip, vec2(420., 140.))
-        } else {
-            let left = (tip.x - 40.).clamp(area.left(), (area.right() - 520.).max(area.left()));
-            Rect::from_min_size(pos2(left, tip.y - 200.), vec2(520., 400.))
-        };
-        let offset = -frame.min.to_vec2();
-        Self {
-            frame,
-            area: area.translate(offset),
-            tip: tip + offset,
+        let mut scene = Self {
+            frame: Rect::NOTHING,
+            area,
             caption,
+            tip,
             label,
             shared,
             pulse,
+            centered_bottom: None,
+        };
+        scene.frame = scene.place(bar);
+        let offset = -scene.frame.min.to_vec2();
+        scene.area = area.translate(offset);
+        scene.tip += offset;
+        scene
+    }
+
+    fn place(&mut self, bar: Rect) -> Rect {
+        // A gesture may target the menu bar or Dock outside the work area.
+        if self.caption.text.is_empty() {
+            return Rect::from_center_size(self.tip, vec2(420., 140.));
         }
+        let viewport = vec2(520., 400.);
+        // Reserve the maximum visible text and badge from the first letter.
+        // Transparent margins of the viewport may safely overlap the bar.
+        let bubble = self.bubble(vec2(WIDTH, MAX_HEIGHT)).bounds;
+        let badge = self.badge_bounds(vec2(MAX_BADGE_WIDTH, Badge::HEIGHT));
+        let halo = Rect::from_center_size(self.tip, Vec2::splat(36.));
+        let overlaps = [bubble, badge, halo]
+            .iter()
+            .any(|rect| rect.intersects(bar.expand(12.)));
+        if !self.area.contains(self.tip) || overlaps {
+            // Center the stack without drawing a second pointer there.
+            let center = self.reply_center(bar, bubble.width());
+            let offset = (MAX_HEIGHT - BADGE_GAP - Badge::HEIGHT) * 0.5;
+            self.centered_bottom = Some((viewport * 0.5).to_pos2() + vec2(0., offset));
+            return Rect::from_center_size(center, viewport);
+        }
+        let left = (self.tip.x - 40.).clamp(
+            self.area.left(),
+            (self.area.right() - viewport.x).max(self.area.left()),
+        );
+        Rect::from_min_size(pos2(left, self.tip.y - viewport.y * 0.5), viewport)
+    }
+
+    fn reply_center(&self, bar: Rect, width: f32) -> Pos2 {
+        let center = self.area.center();
+        let height = MAX_HEIGHT + BADGE_GAP + Badge::HEIGHT;
+        let reply = Rect::from_center_size(center, vec2(width, height));
+        let avoid = bar.expand(18.);
+        if !reply.intersects(avoid) {
+            return center;
+        }
+        // The user may have dragged the input to the middle of the screen.
+        let y = if avoid.center().y <= center.y {
+            avoid.bottom() + height * 0.5
+        } else {
+            avoid.top() - height * 0.5
+        };
+        let inset = (height * 0.5 + 12.).min(self.area.height() * 0.5);
+        pos2(
+            center.x,
+            y.clamp(self.area.top() + inset, self.area.bottom() - inset),
+        )
     }
 
     pub fn wrap_width(&self) -> f32 {
@@ -156,10 +202,13 @@ impl Scene {
         let area = self.area.shrink(12.);
         let width = self.wrap_width();
         let size = Bubble::size(measured, width);
+        if let Some(bottom) = self.centered_bottom {
+            return Bubble::new(bottom - vec2(size.x * 0.5, size.y), measured, width);
+        }
         let x = (self.tip.x - PAD.x).clamp(area.left(), (area.right() - size.x).max(area.left()));
-        let above = self.tip.y - if self.badge_above() { 48. } else { 18. } - size.y;
-        let y = if above >= area.top() {
-            above
+        let bottom = self.tip.y - if self.badge_above() { 48. } else { 18. };
+        let y = if bottom - MAX_HEIGHT >= area.top() {
+            bottom - size.y
         } else {
             self.tip.y + 51.
         };
@@ -168,20 +217,36 @@ impl Scene {
     }
 
     pub fn badge(&self, text: Vec2) -> Badge {
-        let size = Badge::size(text.x);
-        let x = if self.tip.x > self.area.right() - 202. {
+        Badge::new(self.badge_bounds(Badge::size(text.x)), text)
+    }
+
+    fn badge_bounds(&self, size: Vec2) -> Rect {
+        if let Some(bottom) = self.centered_bottom {
+            let origin = bottom + vec2(-size.x * 0.5, BADGE_GAP);
+            return Rect::from_min_size(origin, size);
+        }
+        let x = if self.tip.x > self.area.right() - MAX_BADGE_WIDTH - BADGE_OFFSET {
             self.tip.x - size.x - 7.
         } else {
-            self.tip.x + 19.
+            self.tip.x + BADGE_OFFSET
         };
         let y = self.tip.y + if self.badge_above() { -37. } else { 17. };
-        Badge::new(Rect::from_min_size(pos2(x, y), size), text)
+        Rect::from_min_size(pos2(x, y), size)
     }
 
     pub fn paint(&self, canvas: &impl Canvas) {
         if !self.caption.text.is_empty() {
             canvas.caption(self);
         }
+        if self.centered_bottom.is_none() {
+            self.paint_pointer(canvas);
+        }
+        if !self.label.is_empty() {
+            canvas.badge(self, &Badge::label(self.label));
+        }
+    }
+
+    fn paint_pointer(&self, canvas: &impl Canvas) {
         let outline = Color32::from_rgba_unmultiplied(10, 20, 38, 138);
         let (center, radius) = if self.shared {
             (self.tip + vec2(3., 5.), 14.)
@@ -219,64 +284,8 @@ impl Scene {
                 Stroke::new(3.5_f32, Color32::WHITE),
             );
         }
-        if !self.label.is_empty() {
-            canvas.badge(self, &Badge::label(self.label));
-        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn reply(tip: Pos2, area: Rect) -> Scene {
-        let caption = StyledText {
-            text: "Response".into(),
-            ..StyledText::default()
-        };
-        Scene::new(tip, area, caption, "Reply", true, 1.)
-    }
-
-    #[test]
-    fn the_bubble_and_badge_fit_at_each_corner_of_an_offset_monitor() {
-        let area = Rect::from_min_size(pos2(1920., 28.), vec2(1280., 720.));
-        for corner in [
-            area.left_top(),
-            area.right_top(),
-            area.left_bottom(),
-            area.right_bottom(),
-        ] {
-            let scene = reply(corner, area);
-            let bubble = scene.bubble(vec2(430., 8. * LINE));
-            let badge = scene.badge(vec2(130., 14.)).bounds;
-            let viewport = Rect::from_min_size(Pos2::ZERO, scene.frame.size());
-            assert!(viewport.contains_rect(bubble.bounds));
-            assert!(viewport.contains_rect(badge));
-            assert!(scene.area.shrink(12.).contains_rect(bubble.bounds));
-            assert!(scene.area.contains_rect(badge));
-            assert!(!bubble.bounds.intersects(badge));
-        }
-    }
-
-    #[test]
-    fn short_text_hugs_its_contents_and_growth_keeps_the_same_anchor() {
-        let scene = reply(
-            pos2(300., 350.),
-            Rect::from_min_size(Pos2::ZERO, vec2(1024., 768.)),
-        );
-        let short = scene.bubble(vec2(86., LINE));
-        let long = scene.bubble(vec2(430., 7. * LINE));
-        assert_eq!(short.bounds.size(), vec2(122., 43.));
-        assert_eq!(short.bounds.left_bottom(), long.bounds.left_bottom());
-        assert_eq!(long.clip.top() - long.text.top(), 3. * LINE);
-        assert_eq!(long.clip.bottom(), long.text.bottom());
-    }
-
-    #[test]
-    fn a_menu_target_is_not_shifted_into_the_work_area() {
-        let area = Rect::from_min_size(pos2(0., 30.), vec2(1024., 720.));
-        let tip = pos2(90., 12.);
-        let scene = Scene::new(tip, area, StyledText::default(), "Target", true, 1.);
-        assert_eq!(scene.frame.min + scene.tip.to_vec2(), tip);
-    }
-}
+mod tests;

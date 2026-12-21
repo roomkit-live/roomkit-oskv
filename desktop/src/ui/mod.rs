@@ -126,7 +126,7 @@ pub struct App {
     settings: settings::State,
     speech_setup: settings::VoiceSetup,
     previous_size: Vec2,
-    previous_caption: Option<Rect>,
+    previous_target: Option<Pos2>,
     bar_pos: Option<Pos2>,
     text: String,
     secret: Secret,
@@ -196,7 +196,7 @@ impl App {
             settings: settings::State::default(),
             speech_setup: Default::default(),
             previous_size: Vec2::ZERO,
-            previous_caption: None,
+            previous_target: None,
             bar_pos: None,
             text: String::new(),
             secret: Secret::default(),
@@ -991,24 +991,32 @@ impl App {
             _ => size(self.page),
         }
     }
+    fn bar_anchor(&self, screen: Vec2) -> Pos2 {
+        self.bar_pos.map_or(pos2(screen.x * 0.5, 32.), |p| {
+            p + vec2(size(Page::Bar).x * 0.5, 0.)
+        })
+    }
+
+    // Reserve the full input even while the working indicator is compact.
+    fn input_bounds(&self, ctx: &Context) -> Rect {
+        let screen = monitor_size(ctx);
+        let size = size(Page::Bar);
+        Rect::from_min_size(
+            place_panel(screen, size, self.bar_anchor(screen), None),
+            size,
+        )
+    }
+
     fn layout(&mut self, ctx: &Context, reply_height: f32) {
-        let (screen, current) = ctx.input(|i| {
-            (
-                i.viewport().monitor_size.unwrap_or(vec2(1024., 768.)),
-                i.viewport().outer_rect,
-            )
-        });
+        let screen = monitor_size(ctx);
+        let current = ctx.input(|i| i.viewport().outer_rect);
         let mut next = self.dimensions() + vec2(0., reply_height);
         if self.page.is_settings() {
             next = next.min((screen - vec2(16., 56.)).max(vec2(820., 535.)));
         }
-        let caption = self
-            .cursor
-            .as_ref()
-            .and_then(overlay::Cursor::caption_bounds);
-        if self.previous_size == next && self.previous_caption == caption {
+        if self.previous_size == next && self.previous_target == self.avoid {
             if self.page == Page::Bar
-                && caption.is_none()
+                && self.avoid.is_none()
                 && !self.in_call()
                 && self.job.is_none()
                 && let Some(pos) = current
@@ -1022,11 +1030,7 @@ impl App {
         if let Some(prompt) = &self.approval {
             pos = prompt.position(screen, next).to_vec2();
         } else if matches!(self.page, Page::Bar | Page::Permissions) {
-            let center = self.bar_pos.map_or(pos2(screen.x * 0.5, 32.), |a| {
-                a + vec2(size(Page::Bar).x * 0.5, 0.)
-            });
-            let obstacle = caption.or_else(|| self.avoid.map(|tip| Rect::from_min_max(tip, tip)));
-            pos = place_panel(screen, next, center, obstacle).to_vec2();
+            pos = place_panel(screen, next, self.bar_anchor(screen), self.avoid).to_vec2();
         } else {
             pos = pos.max(vec2(0., 28.)).min((screen - next).max(Vec2::ZERO));
         }
@@ -1035,12 +1039,16 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(next));
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos.to_pos2()));
         self.previous_size = next;
-        self.previous_caption = caption;
+        self.previous_target = self.avoid;
         ctx.request_repaint();
     }
 }
-// Coordinates are points on the main display, like the captured frame.
-fn place_panel(screen: Vec2, size: Vec2, anchor: Pos2, target: Option<Rect>) -> Pos2 {
+fn monitor_size(ctx: &Context) -> Vec2 {
+    ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1024., 768.)))
+}
+
+// Only a gesture target can displace the bar. Replies avoid the input instead.
+fn place_panel(screen: Vec2, size: Vec2, anchor: Pos2, target: Option<Pos2>) -> Pos2 {
     let limit = (screen - size).max(Vec2::ZERO).to_pos2();
     let base = pos2(anchor.x - size.x / 2., anchor.y)
         .max(pos2(0., 28.))
@@ -1058,7 +1066,7 @@ fn place_panel(screen: Vec2, size: Vec2, anchor: Pos2, target: Option<Rect>) -> 
         .find(|&origin| {
             !Rect::from_min_size(origin, size)
                 .expand(38.)
-                .intersects(obstacle)
+                .contains(obstacle)
         })
         .unwrap_or(base)
 }
@@ -1530,8 +1538,7 @@ mod tests {
             let usual = place_panel(screen, size, anchor, None);
             assert_eq!(usual.y, 32.);
             for point in [pos2(756., 60.), pos2(850., 100.), pos2(345., 840.)] {
-                let origin =
-                    place_panel(screen, size, anchor, Some(Rect::from_min_max(point, point)));
+                let origin = place_panel(screen, size, anchor, Some(point));
                 assert!(!Rect::from_min_size(origin, size).expand(4.).contains(point));
                 assert!(
                     origin.x >= 0.
@@ -1542,11 +1549,6 @@ mod tests {
             }
             assert_eq!(place_panel(screen, size, anchor, None), usual);
         }
-        let bubble = Rect::from_min_size(pos2(718., -141.), vec2(520., 400.));
-        let bar = size(Page::Bar);
-        let pos = place_panel(screen, bar, anchor, Some(bubble));
-        assert_eq!(pos.y, 32.);
-        assert!(!Rect::from_min_size(pos, bar).intersects(bubble));
     }
 
     #[test]

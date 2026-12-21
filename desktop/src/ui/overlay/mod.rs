@@ -55,8 +55,9 @@ impl App {
 
     pub(super) fn update_overlay(&mut self, ctx: &Context, reduced: bool) -> Option<paint::Inline> {
         let phase = self.phase();
+        let bar = self.input_bounds(ctx);
         if let Some(cursor) = &mut self.cursor
-            && !cursor.tick(ctx, phase, &self.caption, reduced)
+            && !cursor.tick(ctx, phase, &self.caption, reduced, bar)
         {
             // A lost display must not make the rest of a reply disappear.
             cursor.host.hide();
@@ -70,7 +71,6 @@ impl App {
 pub(super) struct Cursor {
     host: Box<dyn Host>,
     pointer: Pointer,
-    bounds: Option<Rect>,
 }
 
 impl Cursor {
@@ -85,7 +85,6 @@ impl Cursor {
         Some(Self {
             host: Box::new(host),
             pointer: Pointer::default(),
-            bounds: None,
         })
     }
 
@@ -126,12 +125,14 @@ impl Cursor {
         }
     }
 
-    pub(super) fn caption_bounds(&self) -> Option<Rect> {
-        self.bounds
-    }
-
-    fn tick(&mut self, ctx: &Context, phase: Phase, caption: &Caption, reduced: bool) -> bool {
-        self.bounds = None;
+    fn tick(
+        &mut self,
+        ctx: &Context,
+        phase: Phase,
+        caption: &Caption,
+        reduced: bool,
+        bar: Rect,
+    ) -> bool {
         if phase == Phase::Idle && caption.visible().is_empty() {
             if self.pointer.position.is_some() {
                 self.host.hide();
@@ -154,10 +155,8 @@ impl Cursor {
             label,
             self.pointer.shared,
             pulse,
+            bar,
         );
-        if !caption.visible().is_empty() {
-            self.bounds = Some(scene.frame);
-        }
         self.host.present(ctx, scene)
     }
 }
