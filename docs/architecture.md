@@ -28,9 +28,13 @@ The `Host` adapter reports the mouse position and manages separate nonactivating
 
 ## Linux conversation
 
-The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. The job has no continuous frame reader, gesture tools or input writer. Ordinary spoken questions can use the end-listening tool. The explicit `demo` command still uses simulated approvals on both platforms.
+The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. There is no continuous frame reader or foreground input loop. Ordinary spoken questions can use the end-listening tool. The explicit `demo` command still uses simulated approvals on both platforms.
 
-The optional window picker uses RoomKit Tools to list local Cua windows on demand. The UI transfers its selection to one conversation job. The worker rechecks the handle, application and title, then asks for text and optionally a window image. The same cancellation token covers both operations. A missing or invalid attachment stops the request. The planner labels the bounded text and image as untrusted data, sends the actual question last and exposes no tools for this turn. Raw observations never enter the voice history.
+The optional window picker uses RoomKit Tools to list local Cua windows on demand. The UI transfers its selection to one conversation job. The worker rechecks the handle, application and title, then asks for text and optionally a window image. The same cancellation token covers both operations. A missing or invalid attachment stops the request. The planner labels the bounded text and image as untrusted data, sends the actual question last and defaults to read-only access. Raw observations never enter the voice history.
+
+A separate opt-in for that same turn exposes only `propose_window_click`. The model supplies an accessibility row, exact label and immediate consequence. OSKV binds the window and Cua backend locally. It checks the named action against the original tree and uses the same consequence checks, approval prompt and single-use reply channel as the Mac. Neither a speculative transcript nor a follow-up inherits this capability.
+
+After approval OSKV checks the window identity and complete accessibility text again. RoomKit Tools resolves the row and name to a fresh element token and sends a single background `ClickElement`. It reads the resulting tree with the same driver session. That observation stays local. A change alone cannot prove the intended outcome. No automatic retry or fallback to pointer coordinates is allowed.
 
 ## From speech to a desktop decision on macOS
 

@@ -1,6 +1,9 @@
 //! A window is explicitly selected for one submitted question. The model
-//! receives its contents, never a handle, a window list or a control tool.
+//! receives its contents and can only propose a click when explicitly enabled.
+mod click;
 use crate::config::Result;
+pub use click::Click;
+use click::Controls;
 pub use roomkit_tools_computer_use::ComputerWindow as Window;
 use roomkit_tools_computer_use::{
     ComputerBackend, ComputerInspectWindowInput, ComputerInspectWindowResult,
@@ -13,17 +16,21 @@ pub const NO_LIST: &str = "Cannot list windows. Check Cua Driver and accessibili
 const CHANGED: &str = "The window changed or closed. Choose it again.";
 const UNREADABLE: &str = "No accessible text. Check accessibility access or choose another window.";
 const NO_IMAGE: &str = "Window capture unavailable. Try again without the screenshot.";
+const INCOMPLETE: &str =
+    "Window text was truncated. Try a smaller window or turn off click requests.";
 const MAX_BYTES: usize = 16_384;
 
 pub struct Selection {
     pub window: Window,
     pub screenshot: bool,
+    pub allow_click: bool,
 }
 
 pub struct Observation {
     pub text: String,
     pub image_url: Option<String>,
     pub truncated: bool,
+    pub controls: Option<Controls>,
 }
 
 pub async fn list(cancel: &CancellationToken) -> Result<Vec<Window>> {
@@ -56,7 +63,14 @@ impl Selection {
                 UNREADABLE
             }
         })?;
-        self.extract(state.data)
+        let mut observation = self.extract(state.data)?;
+        if self.allow_click {
+            observation.controls = Some(Controls {
+                window: self.window,
+                driver: Box::new(driver),
+            });
+        }
+        Ok(observation)
     }
 
     fn request(&self, current: &[Window]) -> Result<ComputerInspectWindowInput> {
@@ -81,6 +95,9 @@ impl Selection {
         };
         let mut text = state.accessibility_tree;
         let truncated = state.truncated || text.len() > MAX_BYTES;
+        if self.allow_click && truncated {
+            return Err(INCOMPLETE);
+        }
         text.truncate(text.floor_char_boundary(MAX_BYTES));
         if image_url.is_none() && text.trim().is_empty() {
             return Err(UNREADABLE);
@@ -89,6 +106,7 @@ impl Selection {
             text,
             image_url,
             truncated,
+            controls: None,
         })
     }
 }
@@ -105,6 +123,7 @@ mod tests {
                 title: "Schedule".into(),
             },
             screenshot: false,
+            allow_click: false,
         }
     }
 
@@ -135,6 +154,9 @@ mod tests {
         state.accessibility_tree = "été".repeat(MAX_BYTES);
         let obs = s.extract(state.clone()).unwrap();
         assert!(obs.truncated && obs.text.len() <= MAX_BYTES && obs.image_url.is_none());
+        s.allow_click = true;
+        assert_eq!(s.extract(state.clone()).err(), Some(INCOMPLETE));
+        s.allow_click = false;
         state.window_id = "12:35".into();
         assert_eq!(s.extract(state.clone()).err(), Some(CHANGED));
         state.window_id = s.window.window_id.clone();

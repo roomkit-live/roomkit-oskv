@@ -178,6 +178,8 @@ impl App {
         let input = rect(left, y - 16., input_end - left - 6., 32.);
         let placeholder = if self.demo() || state != Readiness::Ready {
             tr("Type…")
+        } else if self.selection.as_ref().is_some_and(|s| s.allow_click) {
+            tr("Ask for a click…")
         } else if self.selection.is_some() {
             tr("This window…")
         } else if !platform::DESKTOP_CONTROL {

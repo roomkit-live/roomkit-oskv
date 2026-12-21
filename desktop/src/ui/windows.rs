@@ -9,6 +9,7 @@ pub(super) struct Picker {
     pending: Receiver<Result<Vec<Window>>>,
     result: Option<Result<Vec<Window>>>,
     screenshot: bool,
+    allow_click: bool,
 }
 
 impl Drop for Picker {
@@ -32,6 +33,7 @@ impl Picker {
             pending,
             result: None,
             screenshot: false,
+            allow_click: false,
         }
     }
 
@@ -54,6 +56,10 @@ impl Picker {
                     .color(AMBER),
             );
         }
+        ui.checkbox(
+            &mut self.allow_click,
+            tr("Let OSKV propose one click for my approval"),
+        );
         ui.add_space(12.);
         let windows = match &self.result {
             Some(Ok(windows)) if !windows.is_empty() => windows,
@@ -81,6 +87,7 @@ impl Picker {
                         return Some(Selection {
                             window: window.clone(),
                             screenshot: self.screenshot,
+                            allow_click: self.allow_click,
                         });
                     }
                     ui.add_space(3.);
@@ -111,7 +118,12 @@ impl App {
                 tr("Remove window"),
                 window_label(&selected.window)
             );
-            if icon_btn(ui, area, &tip, Icon::Screen, CYAN, NAVY) {
+            let (icon, color) = if selected.allow_click {
+                (Icon::Pointer, AMBER)
+            } else {
+                (Icon::Screen, CYAN)
+            };
+            if icon_btn(ui, area, &tip, icon, color, NAVY) {
                 self.selection = None;
             }
         } else if icon_btn(

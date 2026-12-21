@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-orange.svg)](desktop/Cargo.toml)
 
-OSKV is a desktop assistant for English and French. On Apple silicon Macs, type or speak a request, watch the pointer and approve actions next to their targets. On [Linux](#linux-conversation), ask questions by keyboard or voice and read the replies in a floating bubble.
+OSKV is a desktop assistant for English and French. On Apple silicon Macs, type or speak a request, watch the pointer and approve actions next to their targets. On [Linux](#linux-conversation), ask questions by keyboard or voice, read replies in a floating bubble and approve a click on a named control in a selected window.
 
 **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · [Release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0) · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Website](https://www.roomkit.live/oskv/)
 
@@ -16,7 +16,7 @@ Build from source with [Rust via rustup](https://rustup.rs/), a C++ compiler, CM
 2. Type a question and press **Enter**. The white bubble shows the reply as it arrives and keeps the latest four lines visible. Press **Esc** in the bar to cancel or dismiss it.
 3. For voice input, click the waveform. If prompted, download the [local speech model](docs/models.md#speech-on-linux), return to the bar and click again. Wait for **Listening** and speak. Pause to send each question. Use the red phone button or **Esc** to stop listening. **Ctrl + Space** also toggles listening where X11 shortcuts are available.
 
-OpenAI receives your questions, final transcripts, custom instructions and recent voice context. Audio stays local. Ordinary questions have no desktop access. Linux does not send mouse or keyboard input or play spoken replies.
+OpenAI receives your questions, final transcripts, custom instructions and recent voice context. Audio stays local. Ordinary questions have no desktop access. Linux supports one approved accessibility click per request. Keyboard input, coordinate-based gestures and spoken playback are unavailable.
 
 ### Ask about a window
 
@@ -25,9 +25,17 @@ Install Cua Driver (tested with 0.82.0) on your `PATH` or in `~/.local/bin`. The
 1. Click the monitor icon in the bar. The list of window titles stays on this computer.
 2. Choose a window. Its accessible text can include information outside the visible area. To include a window image as well, check **Also send a screenshot of this window** before selecting it.
 3. Type a question or start listening and ask it aloud. For example, “What does this error mean?” The cyan monitor marks a pending attachment. Click it to remove the window before asking.
-4. OSKV reads the window once when you submit the question. OpenAI receives its accessible text and any requested image. Select it again for a new observation. The answer to a spoken question may remain in the current conversation history.
+4. OSKV reads the window when you submit the question. OpenAI receives its accessible text and any requested image. Select it again for a new observation. The answer to a spoken question may remain in the current conversation history.
 
 On GNOME Wayland, some windows expose text through AT-SPI but cannot be captured by Cua. If a capture fails, ask again with the screenshot option off. OSKV never substitutes a full desktop capture.
+
+### Approve a click on Linux
+
+1. Click the monitor icon. Check **Let OSKV propose one click for my approval** and select a window. The amber pointer marks this request. A screenshot is optional.
+2. Type or say a specific request such as “Click Show meetings.” OSKV can propose a click on a single named control that the application exposes through accessibility.
+3. Check the control, window and any sensitive consequence. Click **Tab** in the prompt or press **Tab** with OSKV focused. Use **Esc** or the close button to refuse. Approval expires after 30 seconds.
+
+OSKV rechecks the window after approval. Ambiguous labels, incomplete text and unexpected changes stop the click. After a click, OSKV checks for a change locally. Check the result yourself if it is uncertain. There is no automatic retry. Select the window again for another request.
 
 ### Floating replies
 

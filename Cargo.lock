@@ -3908,6 +3908,7 @@ dependencies = [
  "roomkit-providers-openai",
  "roomkit-providers-transcribe-cpp",
  "roomkit-tools-computer-use",
+ "roomkit-tools-core",
  "roomkit-tools-cua",
  "security-framework 3.7.0",
  "serde",

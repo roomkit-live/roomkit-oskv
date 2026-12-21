@@ -113,7 +113,7 @@ impl Job {
             ))
         })
     }
-    // Conversation jobs own no frame reader and have no dispatch or approval path.
+    // Window actions use the same one-shot approval channel as desktop gestures.
     pub fn conversation(
         build: impl FnOnce() -> Result<Planner> + Send + 'static,
         selection: Option<crate::observation::Selection>,
@@ -125,7 +125,7 @@ impl Job {
                 .map(|selected| crate::runtime().block_on(selected.read(&worker.cancelled)))
                 .transpose()?;
             worker.check()?;
-            let reply = model.converse(observation, |text| {
+            let reply = model.converse(observation.as_ref(), |text| {
                 worker.check()?;
                 worker
                     .tx
@@ -135,6 +135,14 @@ impl Job {
             match reply {
                 Decision::Done(text) => Ok(Outcome::Reply(text)),
                 Decision::HangUp => Ok(Outcome::HangUp),
+                Decision::WindowClick(click) => {
+                    worker.check()?;
+                    let window = observation.ok_or("Gesture cancelled.")?;
+                    let reply = window.click(click, &worker.cancelled, |label| {
+                        worker.review(label, None, None)
+                    })?;
+                    Ok(Outcome::Reply(reply))
+                }
                 _ => Err("Unexpected response. Command stopped."),
             }
         })
@@ -513,6 +521,7 @@ impl Worker {
             let (id, actions, request) = match decision {
                 Decision::Done(text) => return Ok(Outcome::Reply(text)),
                 Decision::HangUp => return Ok(Outcome::HangUp),
+                Decision::WindowClick(_) => return Err("Gesture cancelled."),
                 Decision::Act(id, actions) => (id, actions, None),
                 Decision::Confirm(id, action, request) => (id, vec![action], Some(request)),
             };
