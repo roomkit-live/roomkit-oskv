@@ -43,7 +43,7 @@ const SECTIONS: [Section; 7] = [
         title: "General",
         group: WORKSPACE,
         glyph: Icon::Grid,
-        keywords: "general control computer access macos screen accessibility approval gesture permission telemetry diagnostics latency",
+        keywords: "general control computer access macos linux wayland screen accessibility approval gesture permission telemetry diagnostics latency",
     },
     Section {
         page: Page::Personalize,
@@ -364,8 +364,6 @@ impl App {
         let right = r.right() - 18.;
         let hint = match self.page {
             _ if self.demo() => tr("Local demo. Settings are temporary."),
-            #[cfg(target_os = "linux")]
-            Page::Settings if self.access != (true, true) => tr(platform::access_hint()),
             Page::Settings => tr("Changes take effect immediately."),
             Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
             Page::Voice => tr("You can type while voice setup runs."),

@@ -42,7 +42,7 @@ pub fn access_hint() -> &'static str {
     match *ACCESS.lock().unwrap() {
         Access::Pending => "Confirm sharing in the system dialog.",
         Access::Failed(error) => error,
-        _ => "Choose a screen, turn on remote interaction and click Share.",
+        _ => "Turn on Allow Remote Interaction before sharing the screen.",
     }
 }
 
@@ -74,15 +74,18 @@ pub fn request(_: bool) {
         let (desktop, mut closed) = match result {
             Ok(session) => session,
             Err(reason) => {
+                timing!("OSKV portal · access failed · {reason}");
                 *ACCESS.lock().unwrap() = Access::Failed(reason);
                 return;
             }
         };
+        timing!("OSKV portal · granted");
         *ACCESS.lock().unwrap() = Access::Granted(Arc::new(desktop));
         tokio::select! {
             _=closed.next()=>{},
             _=inspect::observe()=> {closed.next().await;}
         }
+        timing!("OSKV portal · session closed");
         inspect::reset();
         *ACCESS.lock().unwrap() = Access::Missing;
     });

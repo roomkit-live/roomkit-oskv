@@ -107,19 +107,7 @@ impl App {
                 tr("macOS permissions")
             },
         );
-        let [screen, access] = rows(
-            ui,
-            [
-                (
-                    permissions::permission_name(true),
-                    tr("See the screen during a request."),
-                ),
-                (
-                    permissions::permission_name(false),
-                    tr("Move the pointer, click and type."),
-                ),
-            ],
-        );
+        let [screen, access] = rows(ui, self.permission_details());
         for (r, screen, granted, name) in [
             (screen, true, self.access.0, tr("Screen access")),
             (access, false, self.access.1, tr("Input access")),
@@ -182,6 +170,25 @@ impl App {
             }
         }
     }
+    fn permission_details(&self) -> [(&'static str, &'static str); 2] {
+        let screen = permissions::permission_name(true);
+        let input = permissions::permission_name(false);
+        #[cfg(target_os = "linux")]
+        if !self.demo() && self.access != (true, true) {
+            return [
+                (
+                    screen,
+                    tr("Select a screen and check Remember This Selection to reuse access."),
+                ),
+                (input, tr(platform::access_hint())),
+            ];
+        }
+        [
+            (screen, tr("See the screen during a request.")),
+            (input, tr("Move the pointer, click and type.")),
+        ]
+    }
+
     fn conversation_settings(&mut self, ui: &mut Ui) {
         heading(
             ui,
