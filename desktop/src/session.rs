@@ -58,6 +58,8 @@ pub enum Event {
 }
 
 pub struct Job {
+    // A spoken task ends with its microphone. A typed one does not.
+    pub spoken: bool,
     pub trace: crate::telemetry::Trace,
     pub events: Receiver<Event>,
     updates: Sender<String>,
@@ -84,6 +86,7 @@ impl Job {
             let _ = worker.tx.send(Event::Finished(result));
         });
         Self {
+            spoken: false,
             trace: Default::default(),
             events,
             updates,
@@ -151,6 +154,7 @@ impl Job {
         video: Reader,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
+        let spoken = command.spoken();
         let trace = command.trace();
         let task = trace.clone();
         trace.mark(if review { "job.review" } else { "job.auto" });
@@ -161,6 +165,7 @@ impl Job {
             };
             worker.run(&mut model, review, rx, initial, video)
         });
+        job.spoken = spoken;
         job.trace = trace;
         job.commit = Some(tx);
         job
@@ -256,7 +261,7 @@ impl Worker {
         let mut updated = false;
         for text in self.incoming.try_iter() {
             self.check()?;
-            if model.follow_up(&text)? {
+            if model.follow_up(&text) {
                 self.tx.send(Event::Incorporated(text)).map_err(|_| STOP)?;
                 updated = true;
             }
@@ -1144,6 +1149,32 @@ mod tests {
         for expected in ["One detail", "Another detail"] {
             assert!(matches!(job.events.recv(), Ok(Event::Incorporated(text)) if text == expected));
         }
+        assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
+    }
+    // The UI keeps every unacknowledged segment for the next turn, in order.
+    #[test]
+    fn a_followup_that_does_not_fit_is_left_for_the_next_turn_with_later_ones() {
+        let (go, start) = mpsc::channel();
+        let job = Job::spawn(move |worker| {
+            let mut model = Planner::new(
+                (
+                    Arc::new(roomkit_ai::MockAiProvider::new(Default::default())),
+                    crate::usage::Access::Api,
+                ),
+                Command::Transcript {
+                    text: "Continue".into(),
+                    receipts: vec![],
+                    trace: Default::default(),
+                    dialogue: String::new(),
+                },
+            );
+            start.recv().unwrap();
+            assert!(!worker.incorporate(&mut model)?);
+            Ok(Outcome::Reply("OK".into()))
+        });
+        job.follow_up(&"x".repeat(8192));
+        job.follow_up("short");
+        go.send(()).unwrap();
         assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
     }
     #[test]

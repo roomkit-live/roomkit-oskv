@@ -1,5 +1,5 @@
 //! Concurrent proposals for a changing transcript and a single desktop writer.
-use super::{Action, ActionExt, Control, Frame, MAX_AGE, platform};
+use super::{Action, ActionExt, Control, Frame, MAX_AGE, control::retracts, platform};
 use crate::intent::TranscriptRevision;
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 
@@ -64,13 +64,15 @@ impl Rolling {
         };
         if change == "withdrawn" {
             self.invalidate();
-        } else if change == "revised" {
+        } else if matches!(change, "revised" | "extended") {
             // A correction to words the model never heard cannot rewrite
             // its input. Compare each submitted prefix with the new text.
+            // Added words keep a proposal unless they take the request back.
             self.anchors.retain(|(_, prefix)| {
                 let mut comparison = TranscriptRevision::default();
                 comparison.update(prefix);
                 matches!(comparison.finish(&text).1, "unchanged" | "extended")
+                    && !retracts(prefix, &text)
             });
             if self
                 .aim

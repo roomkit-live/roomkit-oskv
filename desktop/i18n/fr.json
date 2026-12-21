@@ -1,4 +1,5 @@
 {
+  " The current task continues.": " La tâche en cours continue.",
   " Still listening.": " J’écoute toujours.",
   " The next utterance was cancelled.": " La dictée suivante a été annulée.",
   "**Approved.** No input sent.": "**Validation réussie.** Aucun geste envoyé.",
@@ -124,7 +125,7 @@
   "Feedback copied": "Retour copié",
   "Fetching speech files…": "Récupération des fichiers du modèle…",
   "Filter by name or ID": "Filtrer par nom ou identifiant",
-  "Follow-up too long.": "Suite trop longue.",
+  "Follow-up too long. The current task continues.": "Suite trop longue. La tâche en cours continue.",
   "For example, use short sentences and answer in English.": "Par exemple, tutoie-moi et réponds en français du Québec.",
   "General": "Général",
   "Gesture already handled. No further input sent.": "Geste déjà traité. Aucun nouvel envoi.",

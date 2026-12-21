@@ -9,7 +9,9 @@
     "Ferme le document.",
     "Tu peux la fermer ?",
     "Arrête de jouer et ferme la fenêtre.",
-    "Quitte le navigateur."
+    "Quitte le navigateur.",
+    "Stop, pas ça, ouvre plutôt Photos.",
+    "Ferme la fenêtre, pas l'onglet."
   ],
   "stop": [
     "Stop !",
@@ -22,8 +24,13 @@
     "Arrête-toi",
     "Peux-tu arrêter tout ?",
     "Arrête de jouer aux échecs.",
+    "Arrête d'enregistrer.",
     "Je veux que tu arrêtes.",
-    "Arrête la tâche."
+    "Arrête la tâche.",
+    "Stop, pas ça !",
+    "Arrête, c'est pas ça.",
+    "Arrête, plus rien.",
+    "Non, arrête."
   ],
   "ordinary": [
     "Pourquoi t'as pas arrêté la partie d'échecs comme je t'ai demandé ?",
@@ -37,6 +44,12 @@
     "Puis après ferme le PDF.",
     "Il s'est arrêté.",
     "Stop quand tu as terminé.",
+    "Stop, quand tu as terminé.",
+    "Arrête surtout pas.",
+    "Arrête-toi pas.",
+    "Ferme-la pas.",
+    "Arrête la musique plus tard.",
+    "Attends que la page se charge.",
     ""
   ]
 }

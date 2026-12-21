@@ -58,7 +58,7 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 - **Review every gesture** is on for new profiles. Each approval covers one gesture. The prompt also accepts clicks and expires after 30 seconds. Voice cannot approve a gesture. If a dialog changes, OSKV checks the target again before acting.
 - Ask OSKV to right-click a Dock icon to open its menu. An explicit long press holds the primary button for 650 ms. Both gestures wait for the final voice command. OSKV checks the new screen before choosing a menu item.
 - If you disable full review, ordinary clicks can happen while you speak. Recognized send, delete and discard actions still require approval. Detection can miss consequences. Watch the target and content before approving.
-- Say “stop” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
+- Say “stop” or “wait” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
 - Voice context covers up to eight recent successful exchanges, including the full replies shown. Details visible only on a previous screen may need to be checked again. Muting or hanging up clears this context. Local preferences and saved connections persist.
 
 ## Check model usage and cost

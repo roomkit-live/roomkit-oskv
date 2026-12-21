@@ -503,8 +503,28 @@ impl App {
     }
     fn voice_failure(&mut self, reason: &'static str) {
         timing!("OSKV audio · session_failed · reason={reason}");
-        self.cancel();
-        self.caption.finish(tr(reason).into(), true);
+        let mut text = String::from(tr(reason));
+        if self.job.as_ref().is_some_and(|job| !job.spoken) {
+            self.end_call();
+            text.push_str(tr(" The current task continues."));
+        } else {
+            self.cancel();
+        }
+        self.caption.finish(text, true);
+    }
+    // Drop everything that was spoken. A typed task keeps its approval and
+    // the space cleared around its target.
+    fn end_call(&mut self) {
+        self.invalidate_lookahead();
+        self.hang_up_check = None;
+        self.queued = None;
+        self.dictation = None;
+        self.mic = None;
+        self.simulated = false;
+        self.muted = false;
+        if self.aimed.is_none() {
+            self.avoid = None;
+        }
     }
     fn decline(&mut self) {
         timing!("OSKV approval · cancelled");
@@ -545,7 +565,8 @@ impl App {
             return;
         }
         self.caption.clear();
-        self.job = Some(if self.demo() {
+        let spoken = command.spoken();
+        let mut job = if self.demo() {
             Job::demo(match command {
                 Command::Text(label, _) => label,
                 _ => tr("Try approval").into(),
@@ -571,7 +592,9 @@ impl App {
                 self.video(),
             )
             .commit()
-        });
+        };
+        job.spoken = spoken;
+        self.job = Some(job);
         self.navigate(Page::Bar);
     }
     fn in_call(&self) -> bool {
@@ -782,13 +805,18 @@ impl App {
         let Command::Transcript { text: extra, .. } = &command else {
             unreachable!()
         };
+        // Refuse it before the worker or the next turn can see a part of it.
+        if let Some(Command::Transcript { text, .. }) = &self.queued
+            && text.len() + 1 + extra.len() > 8192
+        {
+            let refused = tr("Follow-up too long. The current task continues.");
+            self.caption.finish(refused.into(), true);
+            return Ok(());
+        }
         command.trace().link("queued", &job.trace);
         job.follow_up(extra);
         if let Some(Command::Transcript { text, trace, .. }) = &mut self.queued {
             command.trace().link("merged", trace);
-            if text.len() + 1 + extra.len() > 8192 {
-                return Err("Follow-up too long.");
-            }
             text.push(' ');
             text.push_str(extra);
         } else {
@@ -1495,6 +1523,38 @@ mod tests {
         roomkit::voice::AudioCaptureSource::close(&*source);
         app.poll_mic(&Context::default());
         assert!(!app.in_call() && app.job.is_none() && app.queued.is_none());
+    }
+
+    #[test]
+    fn audio_device_failure_keeps_a_typed_task_and_its_approval() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (mic, source) = Mic::test_input();
+        app.mic = Some(mic);
+        app.submit(Command::Text("typed".into(), Default::default()));
+        let Event::Approval(approval) = app.job.as_ref().unwrap().events.recv().unwrap() else {
+            panic!();
+        };
+        present(&mut app, approval);
+        app.queued = Some(spoken(2));
+        roomkit::voice::AudioCaptureSource::close(&*source);
+        app.poll_mic(&Context::default());
+        assert!(!app.in_call() && app.queued.is_none());
+        assert!(app.job.is_some() && app.approval.is_some());
+        assert_eq!(app.page, Page::Confirm);
+    }
+
+    #[test]
+    fn an_oversized_followup_is_refused_without_ending_the_call_or_the_task() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (mic, _source) = Mic::test_input();
+        app.mic = Some(mic);
+        app.submit(spoken("first"));
+        app.queue_followup(spoken("second"), None).unwrap();
+        app.queue_followup(spoken("x".repeat(8192)), None).unwrap();
+        assert_eq!(app.queued, Some(spoken("second")));
+        assert!(app.job.is_some() && app.in_call());
+        app.caption.advance(Instant::now(), true);
+        assert!(!app.caption.visible().is_empty());
     }
 
     #[test]

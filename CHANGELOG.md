@@ -4,6 +4,8 @@
 
 - On scaled GNOME displays, clicks and scrolls now reach the point shown by OSKV. After a verified dock click, OSKV waits for the application to appear before planning the next gesture.
 - Keep the Linux pointer halo out of target checks during repeated scrolls. Request one fresh plan if the model proposes an unsupported key for scrolling.
+- Voice stops now work with an explanation (“Stop, not that one”), after an unfinished sentence and with “wait”. Taking back a request cancels its early click. With no task running, “arrête de…” is sent as a command.
+- A failed microphone or speech model no longer cancels a typed task. A spoken task still ends with the call.
 - Add named OpenAI-compatible connections with Keychain tokens, searchable RoomKit model discovery and a model selection per connection.
 - Share the RoomKit client across voice previews and commands in the same call to avoid repeated Keychain prompts.
 - Keep displayed voice replies intact across follow-ups so contact details in the middle of an answer stay available when switching apps.

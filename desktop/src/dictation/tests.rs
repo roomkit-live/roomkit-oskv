@@ -424,3 +424,119 @@ fn microphone_waits_for_successful_warmup() {
     conversation.decoder.warming = Some(mpsc::channel().1);
     assert_eq!(conversation.ready(), Err(ERROR));
 }
+
+fn hear(session: &mut Conversation, busy: bool) -> Option<Event> {
+    session
+        .poll(None, Mode::Off, busy, |_| panic!("unexpected input"))
+        .unwrap()
+}
+
+fn stopped(event: Option<Event>) -> bool {
+    matches!(event, Some(Event::Preempt { stop: true, .. }))
+}
+
+fn command(event: Option<Event>) -> String {
+    match event {
+        Some(Event::Final(Command::Transcript { text, .. }, None)) => text,
+        _ => panic!("expected a command"),
+    }
+}
+
+// The first segment ended on an ellipsis and the next one has just started.
+fn unfinished(first: &str) -> (Conversation, Sender<(bool, String)>) {
+    let (mut session, words) = Conversation::test_input(1);
+    session.turns[0].ended = Some(Instant::now());
+    words.send((true, first.into())).unwrap();
+    assert!(hear(&mut session, true).is_none());
+    session.turns.push_back(Turn::new(Some(5)));
+    assert!(hear(&mut session, true).is_none());
+    assert_eq!(session.turns.len(), 1);
+    (session, words)
+}
+
+#[test]
+fn a_stop_after_an_unfinished_sentence_drops_that_sentence() {
+    let (mut session, words) = unfinished("Open the report...");
+    words.send((true, "Stop!".into())).unwrap();
+    assert!(stopped(hear(&mut session, true)));
+    assert!(!session.pending());
+
+    let (mut session, words) = unfinished("Open the report...");
+    words.send((false, "Stop".into())).unwrap();
+    assert!(stopped(hear(&mut session, true)));
+    let close = "Stop the game, close the application.";
+    words.send((true, close.into())).unwrap();
+    assert_eq!(command(hear(&mut session, false)), close);
+}
+
+#[test]
+fn a_condition_in_the_first_fragment_still_defers_the_stop() {
+    for first in ["When the page is ready...", "Do not..."] {
+        let (mut session, words) = unfinished(first);
+        words.send((true, "stop".into())).unwrap();
+        assert!(command(hear(&mut session, true)).ends_with(" stop"));
+    }
+}
+
+#[test]
+fn a_noise_after_an_unfinished_sentence_keeps_the_command() {
+    let (mut session, words) = unfinished("Open the report...");
+    words.send((true, String::new())).unwrap();
+    assert_eq!(command(hear(&mut session, false)), "Open the report");
+    assert!(!session.pending());
+}
+
+#[test]
+fn stopping_an_activity_is_a_command_unless_a_task_is_running() {
+    let phrase = "Arrête de lire la vidéo";
+    let (mut session, words) = Conversation::test_input(1);
+    words.send((true, phrase.into())).unwrap();
+    assert_eq!(command(hear(&mut session, false)), phrase);
+
+    // The first words already stopped the task. Do not send the rest.
+    let (mut session, words) = Conversation::test_input(1);
+    words.send((false, "Arrête".into())).unwrap();
+    assert!(stopped(hear(&mut session, true)));
+    words.send((true, phrase.into())).unwrap();
+    assert!(hear(&mut session, false).is_none());
+    assert!(!session.pending());
+}
+
+#[test]
+fn wait_stops_the_task_only_as_a_complete_request() {
+    for phrase in ["Attends", "Wait!", "Wait, not that one"] {
+        let (mut session, words) = Conversation::test_input(1);
+        words.send((false, phrase.into())).unwrap();
+        assert!(hear(&mut session, true).is_none(), "{phrase}");
+        words.send((true, phrase.into())).unwrap();
+        assert!(stopped(hear(&mut session, true)), "{phrase}");
+        assert!(!session.pending());
+    }
+    let phrase = "Attends que la page se charge";
+    let (mut session, words) = Conversation::test_input(1);
+    words.send((false, "Attends".into())).unwrap();
+    words.send((true, phrase.into())).unwrap();
+    assert_eq!(command(hear(&mut session, true)), phrase);
+}
+
+#[test]
+fn a_retraction_cancels_an_early_click_and_its_late_proposals() {
+    for words in ["non pas celui-là", "no not that one", "wait", "stop"] {
+        let click = Action::Click { x: 42, y: 43 };
+        let mut live = propose(std::slice::from_ref(&click));
+        let late = live.ticket();
+        live.update(false, format!("Click here {words}"));
+        assert!(live.aim.is_none(), "{words}");
+        live.in_flight += 1;
+        live.receive(Reply {
+            trace: Default::default(),
+            ticket: late,
+            frame: Arc::new(frame(2)),
+            actions: Ok(live_clicks(&[click])),
+            partial: false,
+        });
+        assert!(live.aim.is_none(), "{words}");
+        // The corrected request can be planned at once.
+        assert!(live.reserve(&frame(3)).is_some());
+    }
+}

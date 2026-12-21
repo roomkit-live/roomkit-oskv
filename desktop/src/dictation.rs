@@ -63,6 +63,8 @@ struct Turn {
     discarded: bool,
     took_over: bool,
     stopping: bool,
+    // The rest of this segment belongs to the task it already stopped.
+    stopped_task: bool,
     pending: Option<Pending>,
     live: Rolling,
     tx: Sender<Reply>,
@@ -84,6 +86,7 @@ impl Turn {
             discarded: false,
             took_over: false,
             stopping: false,
+            stopped_task: false,
             pending: None,
             live: Rolling::default(),
             tx,
@@ -373,6 +376,7 @@ fn join_fragment(turns: &mut VecDeque<Turn>, now: Instant) -> Result<bool> {
             || !first.live.is_final
             || first.wait.is_some()
             || first.aim.is_some()
+            || first.text().len() > 8192
             || !(tail.ends_with("...") || tail.ends_with('…'))
         {
             break;
@@ -390,9 +394,6 @@ fn join_fragment(turns: &mut VecDeque<Turn>, now: Instant) -> Result<bool> {
         let next = turns.front_mut().ok_or(ERROR)?;
         previous.trace.link("continued", &next.trace);
         let prefix = previous.text();
-        if prefix.len() > 8192 {
-            return Err("Follow-up too long.");
-        }
         next.prefix = format!(
             "{} ",
             prefix.trim_end().trim_end_matches(['.', '…']).trim_end()
@@ -419,11 +420,14 @@ pub enum Event {
 // waiting for a frame, a sequence of clicks or the end of a fragment.
 // Give the newest instruction priority before ANY of those paths run.
 fn priority(turns: &mut VecDeque<Turn>, index: usize, busy: bool) -> Option<Event> {
-    use control::{Control, control};
+    use control::{Control, intent};
     let turn = &mut turns[index];
     let was_stopping = turn.stopping;
-    let intent = control(&turn.text());
-    let stop = intent == Some(Control::Stop);
+    let running = busy || index > 0 || turn.stopped_task;
+    // With nothing to stop, "arrête de lire la vidéo" is a desktop command.
+    let intent = intent(&turn.prefix, &turn.live.text, turn.live.is_final)
+        .filter(|c| *c != Control::Activity || running);
+    let stop = intent.is_some_and(|c| c != Control::Redirect);
     turn.stopping = stop;
     if intent.is_none() || (!stop && (turn.took_over || (!busy && index == 0))) {
         return None;
@@ -442,6 +446,10 @@ fn priority(turns: &mut VecDeque<Turn>, index: usize, busy: bool) -> Option<Even
     turn.invalidate();
     turn.wait = None;
     turn.live.sent = Some(Instant::now());
+    if stop {
+        turn.stopped_task = running;
+        turn.prefix.clear();
+    }
     turns.drain(..index);
     if stop && is_final {
         turns.pop_front();
@@ -666,14 +674,16 @@ impl Conversation {
             return Ok(None);
         }
         let mut turn = self.turns.pop_front().ok_or(ERROR)?;
-        if turn.live.text.trim().is_empty() {
+        // A noise after an unfinished sentence adds nothing to it.
+        let text = turn.text().trim().to_owned();
+        if text.is_empty() {
             turn.trace.mark("empty");
             return Ok(None);
         }
         let plan = turn.take_plan();
         Ok(Some(Event::Final(
             Command::Transcript {
-                text: turn.text(),
+                text,
                 trace: turn.trace,
                 receipts: turn.receipts,
                 dialogue: self.dialogue.snapshot(),

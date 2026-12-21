@@ -42,7 +42,13 @@ pub fn normalize(text: &str) -> String {
 pub struct Lexicon {
     pub prefix: Vec<String>,
     pub object: Vec<String>,
-    pub guard: Vec<String>,
+    // Negates the verb it follows, as in "arrête pas".
+    pub negation: Vec<String>,
+    // Negates the verb that comes next, as in "do not stop".
+    pub preverb: Vec<String>,
+    pub deferral: Vec<String>,
+    pub wait: Vec<String>,
+    pub retraction: Vec<String>,
     pub stop: Vec<String>,
     pub simple: Vec<String>,
     pub activity: Vec<String>,

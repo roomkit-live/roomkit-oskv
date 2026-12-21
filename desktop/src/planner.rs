@@ -28,6 +28,9 @@ pub enum Command {
     Text(String, crate::telemetry::Trace),
 }
 impl Command {
+    pub fn spoken(&self) -> bool {
+        matches!(self, Self::Transcript { .. })
+    }
     pub fn trace(&self) -> crate::telemetry::Trace {
         match self {
             Self::Transcript { trace, .. } | Self::Text(_, trace) => trace.clone(),
@@ -63,6 +66,8 @@ pub struct Planner {
     history: Vec<String>,
     dialogue: String,
     preferences: String,
+    // Once a follow-up does not fit, later ones wait for the next turn too.
+    full: bool,
 }
 impl Planner {
     pub fn new(
@@ -88,6 +93,7 @@ impl Planner {
             history,
             dialogue,
             preferences: String::new(),
+            full: false,
         }
     }
     pub fn configured(command: Command, session: &providers::Session) -> Result<Self> {
@@ -104,17 +110,18 @@ impl Planner {
         self.preferences = preferences;
         self
     }
-    pub fn follow_up(&mut self, text: &str) -> Result<bool> {
-        if !self.voice {
-            return Ok(false);
+    pub fn follow_up(&mut self, text: &str) -> bool {
+        if !self.voice || self.full {
+            return false;
         }
         let separator = "\nNew spoken instruction during this task — ";
         if self.command.len() + separator.len() + text.len() > 8192 {
-            return Err("Follow-up too long.");
+            self.full = true;
+            return false;
         }
         self.command.push_str(separator);
         self.command.push_str(text);
-        Ok(true)
+        true
     }
     pub fn record(&mut self, action: &Action) {
         let entry = match action {
@@ -636,7 +643,7 @@ mod tests {
             },
         )
         .with_preferences("Be brief".into());
-        assert!(model.follow_up("Use the last tab").unwrap());
+        assert!(model.follow_up("Use the last tab"));
         model.record_quit_dialog();
         model.record_confirmation("Discard game");
         model.record_sheet_result(SheetResult::WindowGone);
