@@ -36,6 +36,7 @@ pub enum Page {
     Voice,
     Usage,
     Model,
+    Compatible,
     Personalize,
     About,
     Edit(Provider),
@@ -51,8 +52,8 @@ enum Readiness {
 }
 
 impl Readiness {
-    fn check(has_openai: bool, access: Option<(bool, bool)>) -> Self {
-        match (has_openai, access) {
+    fn check(has_provider: bool, access: Option<(bool, bool)>) -> Self {
+        match (has_provider, access) {
             (false, _) => Self::MissingCredentials,
             (true, None | Some((true, true))) => Self::Ready,
             _ => Self::MissingAccess,
@@ -275,6 +276,12 @@ impl App {
                 Err(_) => false,
             }
     }
+    fn provider_ready(&self) -> bool {
+        match self.preferences.connections.active {
+            Some(_) => self.key_saved,
+            None => self.configured(Provider::OpenAI),
+        }
+    }
     fn refresh_access(&mut self) {
         if self.controls_desktop() {
             self.access = platform::access();
@@ -286,14 +293,25 @@ impl App {
             Readiness::Ready
         } else {
             Readiness::check(
-                self.configured(Provider::OpenAI),
+                self.provider_ready(),
                 self.controls_desktop().then_some(self.access),
             )
         }
     }
     fn reload(&mut self) {
-        self.account = crate::chatgpt::account();
-        match Provider::OpenAI.saved() {
+        self.key_saved = false;
+        let result = match self.preferences.selected() {
+            Ok(Some(provider)) => {
+                self.account = Ok(None);
+                provider.saved()
+            }
+            Ok(None) => {
+                self.account = crate::chatgpt::account();
+                Provider::OpenAI.saved()
+            }
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(saved) => self.key_saved = saved,
             Err(e) => self.notice = Some(e),
         }
@@ -309,7 +327,11 @@ impl App {
             if matches!(page, Page::Voice | Page::Keys) && !self.demo() {
                 self.speech_setup.refresh();
             }
-            if page == Page::Keys && !self.demo() && self.account_task.is_none() {
+            if page == Page::Keys
+                && !self.demo()
+                && self.account_task.is_none()
+                && self.preferences.connections.active.is_none()
+            {
                 self.account = crate::chatgpt::account();
             }
             self.settings = settings::State::default();
@@ -331,6 +353,12 @@ impl App {
         if self.lookahead.take().is_some() {
             timing!("OSKV lookahead · discarded");
         }
+    }
+    fn provider_session(&self) -> std::sync::Arc<crate::providers::Session> {
+        self.dictation.as_ref().map_or_else(
+            || crate::providers::Session::new(&self.preferences),
+            |call| call.provider.clone(),
+        )
     }
     fn anticipate_followup(&mut self, initial: Option<Prepared>) {
         if !self.controls_desktop()
@@ -361,7 +389,7 @@ impl App {
                 command.clone(),
                 false,
                 initial,
-                self.preferences.clone(),
+                self.provider_session(),
                 video.reader(),
             ),
         });
@@ -493,7 +521,7 @@ impl App {
             Readiness::Ready => return true,
             Readiness::MissingCredentials => {
                 self.navigate(Page::Keys);
-                self.notice = Some("Sign in with ChatGPT or add an OpenAI API key.");
+                self.notice = Some("Choose a provider and check its credentials.");
             }
             Readiness::MissingAccess => self.navigate(Page::Permissions),
         }
@@ -518,11 +546,10 @@ impl App {
                 _ => tr("Try approval").into(),
             })
         } else if !self.controls_desktop() {
-            let preferences = self.preferences.clone();
+            let session = self.provider_session();
             let trace = command.trace();
-            let mut job = Job::conversation(move || {
-                crate::planner::Planner::configured(command, preferences)
-            });
+            let mut job =
+                Job::conversation(move || crate::planner::Planner::configured(command, &session));
             job.trace = trace;
             job
         } else {
@@ -535,7 +562,7 @@ impl App {
                 command,
                 self.review,
                 initial,
-                self.preferences.clone(),
+                self.provider_session(),
                 self.video(),
             )
             .commit()
@@ -568,7 +595,10 @@ impl App {
             self.simulated = true;
             return;
         }
-        match crate::dictation::Conversation::start(self.command_trace()) {
+        match crate::dictation::Conversation::start(
+            self.command_trace(),
+            crate::providers::Session::new(&self.preferences),
+        ) {
             Ok(session) => {
                 self.dictation = Some(session);
                 platform::restore(self.target);
@@ -707,13 +737,9 @@ impl App {
                 })
                 .reader()
         });
-        let update = conversation.poll(
-            video.as_ref(),
-            mode,
-            self.job.is_some(),
-            &self.preferences,
-            |p| !intervening(ctx) && panel_clear(ctx, Some(p)),
-        )?;
+        let update = conversation.poll(video.as_ref(), mode, self.job.is_some(), |p| {
+            !intervening(ctx) && panel_clear(ctx, Some(p))
+        })?;
         if mode == Mode::Live && !conversation.aiming() {
             self.avoid = None;
         }
@@ -844,9 +870,10 @@ impl App {
         {
             // One check per queued revision. It can only cancel the pending
             // gesture. Its receiver is discarded with the owning turn.
-            let check = self.hang_up_check.get_or_insert_with(|| {
-                job.check_hang_up(queued.clone(), self.preferences.model.clone())
-            });
+            let session = self.provider_session();
+            let check = self
+                .hang_up_check
+                .get_or_insert_with(|| job.check_hang_up(queued.clone(), session));
             if check.try_recv().is_ok() {
                 queued.trace().mark("hang_up");
                 self.remote_hang_up();
@@ -1139,7 +1166,7 @@ impl eframe::App for App {
             self.cancel();
             return;
         }
-        let editing = matches!(self.page, Page::Edit(_));
+        let editing = matches!(self.page, Page::Edit(_) | Page::Compatible);
         if self.page != Page::Confirm && ctx.input(|i| i.key_pressed(Key::Escape) && i.focused) {
             match self.page {
                 Page::Personalize if self.recording_shortcut => {
@@ -1147,7 +1174,7 @@ impl eframe::App for App {
                     self.notice = None;
                 }
                 _ if !self.settings.query.is_empty() => self.settings.query.clear(),
-                Page::Edit(_) | Page::Model => self.navigate(Page::Keys),
+                Page::Edit(_) | Page::Model | Page::Compatible => self.navigate(Page::Keys),
                 Page::Personalize => self.navigate(Page::Settings),
                 Page::About if self.settings.license_open => self.settings.license_open = false,
                 Page::Feedback => self.navigate(Page::About),
@@ -1197,7 +1224,7 @@ impl eframe::App for App {
                 _ => self.settings_panel(&mut inner, bounds),
             }
         });
-        if editing && !matches!(self.page, Page::Edit(_)) {
+        if editing && !matches!(self.page, Page::Edit(_) | Page::Compatible) {
             ctx.data_mut(|d| d.remove::<text_edit::TextEditState>(Id::new("secret")));
         }
         let live = self.job.is_some()
@@ -1215,6 +1242,23 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_jobs_reuse_the_conversation_provider_until_hangup() {
+        use std::sync::Arc;
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (call, _) = crate::dictation::Conversation::test_input(1);
+        let session = Arc::downgrade(&call.provider);
+        app.dictation = Some(call);
+        let preview = app.provider_session();
+        assert!(Arc::ptr_eq(&preview, &session.upgrade().unwrap()));
+        assert!(Arc::ptr_eq(&preview, &app.provider_session()));
+        drop(preview);
+        app.cancel();
+        assert!(session.upgrade().is_none());
+        app.preferences.model = "new-model".to_string();
+        assert_eq!(app.provider_session().preferences().model, "new-model");
+    }
 
     #[test]
     fn voice_control_revokes_pending_input_and_approval_but_keeps_the_microphone() {

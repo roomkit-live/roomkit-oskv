@@ -1,5 +1,18 @@
 # Model setup
 
+## OpenAI-compatible providers
+
+Launch the regular OSKV app. In **Settings → Providers and keys**, choose **Add provider**. Use a server you trust with screen images, typed requests, speech transcripts and custom instructions. A gateway can forward this data to another provider.
+
+1. Enter a name and an API base URL. Use HTTPS or a loopback HTTP address. Leave off the final `/models` or `/chat/completions` path.
+2. Paste the token in **API token**. **Load models** calls RoomKit’s `list_models()` on this endpoint. The public catalogue of some servers can be browsed before entering a token. Discovery sends no desktop image or conversation.
+3. Filter by name or ID and select a model, or enter an ID manually. Choose a model that supports streaming and function calls. macOS desktop control also requires images. Discovery filters retired models and, on macOS, models explicitly marked as text-only. Incomplete metadata can still leave incompatible models in the list.
+4. Choose **Save and use**. **Use** switches between saved connections. **Edit** lets you change the model, replace the token or remove a connection. Changing the URL requires entering a token for the new address.
+
+For [OpenRouter](https://openrouter.ai/docs/quickstart), use `https://openrouter.ai/api/v1`. Select a model that supports the inputs and tools you need. Inference can incur charges. Compare models on a disposable document before trying sensitive work.
+
+OSKV stores connection names, base URLs, model IDs and the active selection in a separate local `providers.json` file so builds that only support OpenAI can still save their general settings. The token stays in a separate Keychain entry bound to that connection and URL. ChatGPT credentials and `OPENAI_API_KEY` are never used for a compatible connection. The `OSKV_MODEL` override applies only to the built-in OpenAI connection.
+
 ## OpenAI connection
 
 Choose a connection in **Settings → Providers and keys**.
@@ -44,4 +57,4 @@ The Hugging Face client retrieves missing files from [the pinned 6-bit model](ht
 
 For a terminal setup, use `./oskv setup-voice` to install missing components or `./oskv check-voice` to run the offline check. Both use the same installer and verification code as Settings.
 
-A cold start can take time. The app waits for recognition to be ready before opening the microphone. After the model is installed, voice recognition runs locally. Desktop planning still requires an OpenAI connection.
+A cold start can take time. The app waits for recognition to be ready before opening the microphone. After the model is installed, voice recognition runs locally. The selected planning provider receives the transcript.

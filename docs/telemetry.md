@@ -35,6 +35,8 @@ The reader reports tokens and the known cost subtotal for each turn and session.
 
 Each `llm.usage` event contains a `usage` object for one request. RoomKit separates uncached `input_tokens` from `cache_read_input_tokens`. Add both to `output_tokens` for the total. Reasoning is included in output. The final response replaces any intermediate usage snapshot. The model identifier is the validated requested model. Access is `api` or `chat_gpt`. A ChatGPT estimate is an API equivalent.
 
+OpenAI-compatible profiles use `api` access. The report groups identical model IDs under the same access type across connections. It omits profile names, endpoints and keys. RoomKit requests streaming usage from compatible servers. A server can omit counters, and a model can have no catalog price.
+
 RoomKit's `ModelPricing::cost_for` applies the bundled standard rate and long-context threshold to each response before summation. Pricing can lag vendor changes. `reported: false` indicates that final counters were missing. Partial counts can still be visible. A null `estimated_usd` means the request is excluded from the subtotal because counters or pricing were unavailable. An older trace without these events cannot recover historical costs from timings alone.
 
 The Usage and cost page stays available without a timing trace. Optional daily history uses local dates. OSKV prunes days outside the 30-day window when loading or updating history. Enabling it starts a new history and does not import past requests or timing logs.

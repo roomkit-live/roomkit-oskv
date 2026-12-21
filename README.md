@@ -12,11 +12,11 @@ OSKV is a desktop assistant for English and French. On Apple silicon Macs, type 
 
 Build from source with [Rust via rustup](https://rustup.rs/), a C++ compiler, CMake, pkg-config and the ALSA and D-Bus development libraries. On Ubuntu, install `build-essential cmake pkg-config libasound2-dev libdbus-1-dev`. Use a desktop session with a Secret Service keyring for saved credentials.
 
-1. Run `./oskv` from the checkout. Choose **Sign in with ChatGPT** or add an OpenAI API key. Select **Conversation model** if your account needs a different model. Click **Done**.
+1. Run `./oskv` from the checkout. Choose **Sign in with ChatGPT**, add an OpenAI API key or [connect a compatible provider](docs/models.md#openai-compatible-providers). Select **Conversation model** if your account needs a different model. Click **Done**.
 2. Type a question and press **Enter**. The white bubble shows the reply as it arrives and keeps the latest four lines visible. Press **Esc** in the bar to cancel or dismiss it.
 3. For voice input, click the waveform. If prompted, download the [local speech model](docs/models.md#speech-on-linux), return to the bar and click again. Wait for **Listening** and speak. Pause to send each question. Use the red phone button or **Esc** to stop listening. **Ctrl + Space** also toggles listening where X11 shortcuts are available.
 
-OpenAI receives text, including final transcripts, custom instructions and recent voice context. Audio stays local. Linux conversation has no screen capture, desktop actions or spoken playback. With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. The halo follows your mouse. Replies stay where they opened and let clicks pass through. If a reply would cover the input, it appears in the middle of the screen and the bar stays in place.
+The selected provider receives text, including final transcripts, custom instructions and recent voice context. Audio stays local. Linux conversation has no screen capture, desktop actions or spoken playback. With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. The halo follows your mouse. Replies stay where they opened and let clicks pass through. If a reply would cover the input, it appears in the middle of the screen and the bar stays in place.
 
 XWayland can lose track of the mouse over native Wayland windows. While the position is unavailable, the halo disappears and new replies open in the middle of the screen. Tracking resumes when the mouse returns to an X11 window. On native Wayland or without a compositor, the bubble appears below the bar. Wayland controls window placement and stacking. OSKV reads the GNOME animation preference at startup when available.
 
@@ -32,10 +32,10 @@ For future updates, choose **Settings → About → View releases**. To receive 
 
 ## Your first request on macOS
 
-**Before using live control**, move private information off the main display. OSKV can use your real mouse and keyboard. OpenAI receives screen images, requests, recent context and custom instructions. Speech recognition runs on your Mac. Transcripts, including partial phrases when early planning is enabled, can go to OpenAI.
+**Before using live control**, move private information off the main display. OSKV can use your real mouse and keyboard. The selected provider receives screen images, requests, recent context and custom instructions. Speech recognition runs on your Mac. Transcripts, including partial phrases when early planning is enabled, can go to that provider.
 
-1. **Connect OpenAI.** Open **Providers and keys** on first launch or from the RoomKit logo. Choose **Sign in with ChatGPT**, leave that page open and allow plan access in your browser. You can also save an OpenAI API key or set `OPENAI_API_KEY`. A ChatGPT connection takes priority until you sign out. API key usage may incur separate charges.
-2. **Choose a model.** Open **Planning model → Load account models**. Select a compatible model and save. Access to the default `gpt-6.1-terra` depends on your account. The model needs Responses support with images, strict function tools and low reasoning effort. See [model setup](docs/models.md) if a listed model rejects requests.
+1. **Connect a provider.** Open **Providers and keys** on first launch or from the RoomKit logo. Use **Sign in with ChatGPT**, an OpenAI API key, or **Add provider** for an OpenAI-compatible server such as OpenRouter. Enter its name, base URL and API token. Only use endpoints you trust. API usage may incur charges.
+2. **Choose a model.** For OpenAI, open **Planning model → Load account models**. A ChatGPT registration takes priority over your OpenAI API key. For a compatible server, choose **Load models**, filter by name or ID, and choose **Save and use**. Select a vision model supporting streaming and tool calls. See [model setup](docs/models.md) for requirements and examples.
 3. **Allow desktop control.** Under **Settings → General**, grant Screen Recording and Accessibility in macOS System Settings. Reopen OSKV if macOS requests it.
 4. **Try typing first.** Open a blank TextEdit document, then type “Write a two-line welcome note in this document” in the OSKV bar. Review the proposed target. Press and release **Tab** to approve a gesture or press **Esc** to cancel.
 
@@ -55,7 +55,7 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 - Ask OSKV to right-click a Dock icon to open its menu. An explicit long press holds the primary button for 650 ms. Both gestures wait for the final voice command. OSKV checks the new screen before choosing a menu item.
 - If you disable full review, ordinary clicks can happen while you speak. Recognized send, delete and discard actions still require approval. Detection can miss consequences. Watch the target and content before approving.
 - Say “stop” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
-- Voice context covers up to eight recent successful exchanges. Muting or hanging up clears it. Local preferences and the OpenAI connection persist.
+- Voice context covers up to eight recent successful exchanges. Muting or hanging up clears it. Local preferences and saved connections persist.
 
 ## Check model usage and cost
 
@@ -104,7 +104,9 @@ make all
 ./oskv debug
 ```
 
-The debug launcher uses the local app and writes timing logs under `~/Library/Logs/OSKV/`. The legacy `./oskv terra` command is an alias for `./oskv debug`. The plain `./oskv` command runs the Cargo executable, which can have a different macOS permission identity.
+The debug launcher uses the local app and writes timing logs under `~/Library/Logs/OSKV/`. The legacy `./oskv terra` command is an alias for `./oskv debug`. On macOS, `./oskv`, `./oskv settings` and `./oskv about` also use that bundle when present, without debug logging. Rebuild it with `./scripts/bundle.sh --local` after source changes. Without the local bundle these commands use Cargo, whose executable can have a different Keychain identity.
+
+Voice previews and the final command share one RoomKit client per call. A denied Keychain request stays denied for that call. Hang up and start a new call to try again.
 
 Read the [architecture](docs/architecture.md), [validation guide](docs/validation.md), [contributing guide](CONTRIBUTING.md) and [security policy](SECURITY.md). See the [changelog](CHANGELOG.md) and the [release checklist](RELEASING.md).
 

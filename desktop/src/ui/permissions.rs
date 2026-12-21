@@ -14,7 +14,7 @@ impl App {
         label(
             ui,
             pos2(341., 46.),
-            tr("OpenAI configured"),
+            tr("Provider configured"),
             strong(12.5),
             CYAN,
         );

@@ -1,5 +1,6 @@
 //! OSKV settings. Only the centre column scrolls.
 mod account;
+mod compatible;
 mod controls;
 mod models;
 mod pages;
@@ -16,6 +17,8 @@ use controls::*;
 pub(super) struct State {
     pub query: String,
     pub license_open: bool,
+    connection: crate::config::Compatible,
+    filter: String,
     period: crate::usage::Period,
     erase_history: bool,
     models: Vec<roomkit_auth::Model>,
@@ -57,7 +60,7 @@ const SECTIONS: [Section; 7] = [
         title: "Providers and keys",
         group: WORKSPACE,
         glyph: Icon::Key,
-        keywords: "api openai chatgpt sign in keychain model",
+        keywords: "api openai compatible openrouter chatgpt sign in keychain model token url",
     },
     Section {
         page: Page::Voice,
@@ -92,7 +95,8 @@ const SECTIONS: [Section; 7] = [
 impl Section {
     fn current(&self, page: Page) -> bool {
         page == self.page
-            || (self.page == Page::Keys && matches!(page, Page::Edit(_) | Page::Model))
+            || (self.page == Page::Keys
+                && matches!(page, Page::Edit(_) | Page::Model | Page::Compatible))
     }
     fn matches(&self, query: &str) -> bool {
         if query.is_empty() {
@@ -214,6 +218,7 @@ impl App {
                             Page::Settings => self.general(ui),
                             Page::Keys => self.providers(ui),
                             Page::Model => self.model_editor(ui),
+                            Page::Compatible => self.compatible_editor(ui),
                             Page::Voice => self.voice_settings(ui),
                             Page::Usage => self.usage_page(ui),
                             Page::Personalize => self.personalization(ui),
@@ -367,15 +372,23 @@ impl App {
             Page::Settings => tr("Changes take effect immediately."),
             Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
             Page::Voice => tr("You can type while voice setup runs."),
-            Page::Keys | Page::Edit(_) => tr("Credentials are stored in the system keychain."),
+            Page::Keys | Page::Edit(_) | Page::Compatible => {
+                tr("Credentials are stored in the system keychain.")
+            }
             Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
             Page::Feedback => tr("Nothing is sent automatically."),
             _ => "OSKV  ·  © 2026 Sylvain Boily",
         };
-        let editing = matches!(self.page, Page::Edit(_) | Page::Model)
+        let editing = matches!(self.page, Page::Edit(_) | Page::Model | Page::Compatible)
             || (self.page == Page::Personalize
                 && (self.draft != self.preferences || self.recording_shortcut));
-        let width = if editing { 202. } else { 81. };
+        let width = if self.page == Page::Compatible {
+            266.
+        } else if editing {
+            202.
+        } else {
+            81.
+        };
         let hint_area = Rect::from_min_max(
             pos2(r.left() + GUTTER, y - 21.),
             pos2(right - width - 12., y + 21.),
@@ -401,11 +414,11 @@ impl App {
         if editing {
             if button(
                 ui,
-                rect(right - 202., y - 17., 84., 34.),
+                rect(right - width, y - 17., 84., 34.),
                 tr("Cancel"),
                 Kind::Normal,
             ) {
-                if matches!(self.page, Page::Edit(_) | Page::Model) {
+                if matches!(self.page, Page::Edit(_) | Page::Model | Page::Compatible) {
                     self.navigate(Page::Keys);
                 } else {
                     self.navigate(Page::Personalize);
@@ -414,13 +427,21 @@ impl App {
             }
             let (name, kind) = if self.remove {
                 (tr("Delete"), Kind::Danger)
+            } else if self.page == Page::Compatible {
+                (tr("Save and use"), Kind::Primary)
             } else {
                 (tr("Save"), Kind::Primary)
             };
-            if button(ui, rect(right - 110., y - 17., 110., 34.), name, kind) {
+            if button(
+                ui,
+                rect(right - width + 92., y - 17., width - 92., 34.),
+                name,
+                kind,
+            ) {
                 match self.page {
                     Page::Edit(p) => self.save_key(p),
                     Page::Model => self.save_model(),
+                    Page::Compatible => self.save_compatible(),
                     Page::Personalize if self.recording_shortcut => {
                         self.notice = Some("Choose a shortcut or cancel recording.")
                     }
@@ -456,6 +477,7 @@ mod tests {
             Page::Bar,
             Page::Keys,
             Page::Model,
+            Page::Compatible,
             Page::Voice,
             Page::Settings,
             Page::Permissions,
@@ -543,12 +565,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(matching("API KEYS"), [Page::Keys]);
+        assert_eq!(matching("OpenRouter"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
         assert_eq!(matching("tokens"), [Page::Usage]);
         assert_eq!(matching("telemetry"), [Page::Settings]);
         if crate::i18n::language() == "fr" {
             assert_eq!(matching("cout jetons"), [Page::Usage]);
+            assert_eq!(matching("jeton compatible"), [Page::Keys]);
             assert_eq!(matching("telemetrie"), [Page::Settings]);
         }
         assert_eq!(matching("download cohere"), [Page::Voice]);

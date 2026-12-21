@@ -329,7 +329,7 @@ impl App {
         label(
             ui,
             note.left_top() + vec2(0., 7.),
-            tr("Included in requests to OpenAI. Avoid sensitive information."),
+            tr("Included in requests to the selected provider. Avoid sensitive information."),
             body(12.5),
             SECONDARY,
         );

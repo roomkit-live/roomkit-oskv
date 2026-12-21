@@ -83,9 +83,15 @@ impl Planner {
             preferences: String::new(),
         }
     }
-    pub fn configured(command: Command, preferences: crate::config::Preferences) -> Result<Self> {
-        Ok(Self::new(providers::planner(&preferences.model)?, command)
-            .with_preferences(preferences.instructions))
+    pub fn configured(command: Command, session: &providers::Session) -> Result<Self> {
+        let provider = session.planner()?;
+        let preferences = session.preferences();
+        timing!(
+            "OSKV planner · model={} compatible={}",
+            provider.0.dyn_model_name(),
+            preferences.connections.active.is_some()
+        );
+        Ok(Self::new(provider, command).with_preferences(preferences.instructions.clone()))
     }
     pub fn with_preferences(mut self, preferences: String) -> Self {
         self.preferences = preferences;

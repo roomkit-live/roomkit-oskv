@@ -94,11 +94,15 @@ impl Job {
         // If it already finished, the ordinary next-turn path owns it.
         let _ = self.updates.send(text.to_owned());
     }
-    pub fn check_hang_up(&self, command: Command, model: String) -> Receiver<()> {
+    pub fn check_hang_up(
+        &self,
+        command: Command,
+        session: Arc<crate::providers::Session>,
+    ) -> Receiver<()> {
         let (tx, rx) = mpsc::channel();
         let cancelled = self.cancelled.clone();
         thread::spawn(move || {
-            if let Ok(provider) = crate::providers::planner(&model)
+            if let Ok(provider) = session.planner()
                 && !cancelled.load(Ordering::Acquire)
                 && Planner::new(provider, command).asks_to_hang_up()
             {
@@ -141,7 +145,7 @@ impl Job {
         command: Command,
         review: bool,
         initial: Option<Prepared>,
-        preferences: crate::config::Preferences,
+        session: Arc<crate::providers::Session>,
         video: Reader,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
@@ -151,7 +155,7 @@ impl Job {
         let mut job = Self::spawn(move |worker| {
             let mut model = {
                 let _span = task.stage("provider");
-                Planner::configured(command, preferences)?
+                Planner::configured(command, &session)?
             };
             worker.run(&mut model, review, rx, initial, video)
         });
