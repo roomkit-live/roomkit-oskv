@@ -8,7 +8,13 @@ OSKV is a desktop assistant for Apple silicon Macs. Type or speak a request, wat
 
 **Before using live control**, move private information off your main display. OpenAI receives screen images, requests, recent context and custom instructions. Voice recognition runs locally. Transcripts, including partial phrases when early planning is enabled, can go to OpenAI. The assistant can use your real mouse and keyboard. Review is enabled by default.
 
-## Try the demo
+## Install OSKV
+
+Download the signed and notarized `macos-arm64.zip` from the [latest release](https://github.com/roomkit-live/roomkit-oskv/releases/latest). Unzip it and move **OSKV.app** to Applications. Requires macOS 14 or later on Apple silicon.
+
+In OSKV, choose **Settings → About → View releases** to check for updates. For notifications, select **Watch → Custom → Releases** on the [GitHub repository](https://github.com/roomkit-live/roomkit-oskv).
+
+## Try the demo from source
 
 Use macOS 14 or later, Xcode Command Line Tools and [Rust via rustup](https://rustup.rs/). Cargo fetches the pinned public dependencies on the first build.
 
@@ -21,6 +27,8 @@ cd roomkit-oskv
 Type a sample request and press Return. Try **Tab** to approve and **Esc** to cancel. The demo simulates approval without a key, model request, microphone or desktop input.
 
 ## Set up desktop control
+
+Open the installed app. If you are building from source, create and open a local app instead.
 
 ```sh
 ./scripts/bundle.sh --local
@@ -63,7 +71,7 @@ make all
 
 The debug launcher uses the local app and writes timing logs under `~/Library/Logs/OSKV/`. The legacy `./oskv terra` command is an alias for `./oskv debug`. The plain `./oskv` command runs the Cargo executable, which can have a different macOS permission identity.
 
-Read the [architecture](docs/architecture.md), [validation guide](docs/validation.md), [contributing guide](CONTRIBUTING.md) and [security policy](SECURITY.md). See [unreleased changes](CHANGELOG.md) and the [release checklist](RELEASING.md).
+Read the [architecture](docs/architecture.md), [validation guide](docs/validation.md), [contributing guide](CONTRIBUTING.md) and [security policy](SECURITY.md). See the [changelog](CHANGELOG.md) and the [release checklist](RELEASING.md).
 
 ## License
 

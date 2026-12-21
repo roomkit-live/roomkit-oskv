@@ -221,6 +221,7 @@
   "Use a Responses model with vision, strict tools and low reasoning effort.": "Modèle Responses avec vision, outils stricts et raisonnement faible.",
   "Verifying local speech files…": "Vérification des fichiers de transcription locale…",
   "Version": "Version",
+  "View releases": "Voir les versions",
   "Visit roomkit.live": "Visiter roomkit.live",
   "Voice runtime unavailable. Check uv and the Python installation.": "Environnement vocal indisponible. Vérifiez uv et l’installation de Python.",
   "Voice shortcut": "Raccourci vocal",

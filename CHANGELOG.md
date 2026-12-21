@@ -2,8 +2,21 @@
 
 ## Unreleased
 
-- Introduce a macOS desktop assistant with typed requests, optional local speech recognition and English and French interfaces.
-- Add per-gesture review, a pointer prompt for Tab and Esc, spoken interruptions and bounded voice context.
-- Use RoomKit for model requests, local audio, desktop observation and input.
-- Add planning model selection, local voice installation and a microphone-free diagnostic.
-- Provide a simulated approval demo, local app packaging and a manual distribution checklist.
+## 0.1.0 - 2026-12-20
+
+**OSKV's first public release for Apple silicon Macs** · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Project website](https://www.roomkit.live/oskv/)
+
+- Type a request or speak in English or French. Speech recognition runs locally and is optional.
+- Review each gesture next to its target. Press **Tab** to approve or **Esc** to cancel. Interrupt a task by saying “stop” while voice is active.
+- Choose a planning model, install voice support and check the recognizer without opening the microphone.
+- Find new releases in **Settings → About → View releases**. To receive notifications, select **Watch → Custom → Releases** on [GitHub](https://github.com/roomkit-live/roomkit-oskv).
+
+### Install
+
+Download `OSKV-0.1.0-macos-arm64.zip` below, unzip it and move **OSKV.app** to Applications. The app is signed with Developer ID and notarized by Apple. Requires **macOS 14 or later** on Apple silicon.
+
+### Before using desktop control
+
+You need an OpenAI API key, a compatible model and macOS Screen Recording and Accessibility permissions. API charges may apply. OSKV sends screen images, requests, context and voice transcripts to OpenAI. Move private information off your main display. Keep gesture review enabled and supervise actions. Stopping a task cannot undo input already sent.
+
+Voice setup requires a separate model download (about 2.1 GB). You can type without installing it. See the [setup guide](https://github.com/roomkit-live/roomkit-oskv/tree/v0.1.0#readme) for details.

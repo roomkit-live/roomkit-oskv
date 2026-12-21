@@ -321,6 +321,17 @@ impl App {
             ui.ctx().copy_text(meta());
             self.copied = true;
         }
+        if button(
+            ui,
+            copy.with_min_x(copy.left() + 246.)
+                .with_max_x(copy.left() + 438.),
+            tr("View releases"),
+            Kind::Normal,
+        ) {
+            ui.ctx().open_url(OpenUrl::new_tab(
+                "https://github.com/roomkit-live/roomkit-oskv/releases",
+            ));
+        }
         ui.add_space(14.);
         let link = block(ui, 38.);
         label(
@@ -345,7 +356,8 @@ impl App {
         )
         .clicked()
         {
-            ui.ctx().open_url(OpenUrl::new_tab("https://roomkit.live"));
+            ui.ctx()
+                .open_url(OpenUrl::new_tab("https://www.roomkit.live/oskv/"));
         }
         ui.add_space(18.);
         let r = block(ui, 46.);
