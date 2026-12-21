@@ -13,12 +13,13 @@ use crate::{
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::Ordering,
         mpsc::{self, Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 
 pub const EXPIRED: &str = "Timed out. Gesture cancelled.";
 const STOP: &str = "Command cancelled.";
@@ -58,18 +59,18 @@ pub struct Job {
     pub events: Receiver<Event>,
     updates: Sender<String>,
     commit: Option<Sender<()>>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release)
+        self.cancelled.cancel()
     }
 }
 impl Job {
     fn spawn(run: impl FnOnce(&Worker) -> Result<Outcome> + Send + 'static) -> Self {
         let (tx, events) = mpsc::channel();
         let (updates, incoming) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let worker = Worker {
             tx,
             incoming,
@@ -96,7 +97,7 @@ impl Job {
         let cancelled = self.cancelled.clone();
         thread::spawn(move || {
             if let Ok(provider) = crate::providers::planner(&model)
-                && !cancelled.load(Ordering::Acquire)
+                && !cancelled.is_cancelled()
                 && Planner::new(provider, command).asks_to_hang_up()
             {
                 let _ = tx.send(());
@@ -113,11 +114,18 @@ impl Job {
         })
     }
     // Conversation jobs own no frame reader and have no dispatch or approval path.
-    pub fn conversation(build: impl FnOnce() -> Result<Planner> + Send + 'static) -> Self {
+    pub fn conversation(
+        build: impl FnOnce() -> Result<Planner> + Send + 'static,
+        selection: Option<crate::observation::Selection>,
+    ) -> Self {
         Self::spawn(move |worker| {
             let model = build()?;
             worker.check()?;
-            let reply = model.converse(|text| {
+            let observation = selection
+                .map(|selected| crate::runtime().block_on(selected.read(&worker.cancelled)))
+                .transpose()?;
+            worker.check()?;
+            let reply = model.converse(observation, |text| {
                 worker.check()?;
                 worker
                     .tx
@@ -214,7 +222,7 @@ impl PendingInput {
 struct Worker {
     tx: Sender<Event>,
     incoming: Receiver<String>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
 }
 impl Worker {
     fn incorporate(&self, model: &mut Planner) -> Result<()> {
@@ -227,7 +235,7 @@ impl Worker {
         Ok(())
     }
     fn check(&self) -> Result<()> {
-        if self.cancelled.load(Ordering::Acquire) {
+        if self.cancelled.is_cancelled() {
             Err(STOP)
         } else {
             Ok(())
@@ -1037,6 +1045,6 @@ mod tests {
         let cancelled = job.cancelled.clone();
         drop(job);
         let _ = a.reply.send(());
-        assert!(cancelled.load(Ordering::Acquire));
+        assert!(cancelled.is_cancelled());
     }
 }

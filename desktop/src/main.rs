@@ -28,6 +28,7 @@ mod dictation;
 mod frames;
 mod i18n;
 mod intent;
+mod observation;
 mod planner;
 mod platform;
 mod providers;

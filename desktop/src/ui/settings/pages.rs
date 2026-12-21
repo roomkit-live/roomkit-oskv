@@ -128,7 +128,7 @@ impl App {
                 ),
                 (
                     tr("Desktop control"),
-                    tr("OSKV cannot see your screen or control your desktop."),
+                    tr("You can share a window for one question from the bar."),
                 ),
             ],
         );

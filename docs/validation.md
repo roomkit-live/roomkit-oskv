@@ -20,6 +20,8 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
 
 Use `./oskv check-voice` with the [Linux model](models.md#speech-on-linux) installed. On a fresh profile, `./oskv` should open Providers and keys. Connect a test account, type a question and check the reply appears progressively. Click the waveform and wait for Listening. Speak a question and a follow-up. Each pause should produce one reply. Check that Esc releases the microphone and closes the bubble. No screen permissions or gesture prompts should appear. Check `./oskv demo` separately with no credentials.
 
+For window questions, use an isolated session and Cua Driver. Open an accessible test window titled `Test Calendar` with a label containing `RoomKit fixture text`. Run `OSKV_TEST_WINDOW_TITLE="Test Calendar" cargo test --locked read_fixture_window -- --ignored`. This checks a typed request and a final transcript with real Cua and a mock OpenAI transport. Repeat with `OSKV_TEST_SCREENSHOT=1` on X11. On compositors without verified window capture, expect the screenshot request to stop before model access. Verify that closing or renaming the window cancels the request and that Esc clears any pending attachment.
+
 ## Pointer and reply checks
 
 - In `./oskv demo`, type a short request, press Enter and approve with Tab. With the mouse over the input, expect a centered reply and the bar back at its original position. Dismiss it with Esc. Repeat with the mouse well away from the bar. Check that the reply stays at that position when you move the mouse. In both cases the system pointer should stay where you left it.

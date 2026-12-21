@@ -16,7 +16,22 @@ Build from source with [Rust via rustup](https://rustup.rs/), a C++ compiler, CM
 2. Type a question and press **Enter**. The white bubble shows the reply as it arrives and keeps the latest four lines visible. Press **Esc** in the bar to cancel or dismiss it.
 3. For voice input, click the waveform. If prompted, download the [local speech model](docs/models.md#speech-on-linux), return to the bar and click again. Wait for **Listening** and speak. Pause to send each question. Use the red phone button or **Esc** to stop listening. **Ctrl + Space** also toggles listening where X11 shortcuts are available.
 
-OpenAI receives text, including final transcripts, custom instructions and recent voice context. Audio stays local. Linux conversation has no screen capture, desktop actions or spoken playback. With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. The halo follows your mouse. Replies stay where they opened and let clicks pass through. If a reply would cover the input, it appears in the middle of the screen and the bar stays in place.
+OpenAI receives your questions, final transcripts, custom instructions and recent voice context. Audio stays local. Ordinary questions have no desktop access. Linux does not send mouse or keyboard input or play spoken replies.
+
+### Ask about a window
+
+Install Cua Driver (tested with 0.82.0) on your `PATH` or in `~/.local/bin`. The driver and an accessible application are required only for this feature.
+
+1. Click the monitor icon in the bar. The list of window titles stays on this computer.
+2. Choose a window. Its accessible text can include information outside the visible area. To include a window image as well, check **Also send a screenshot of this window** before selecting it.
+3. Type a question or start listening and ask it aloud. For example, “What does this error mean?” The cyan monitor marks a pending attachment. Click it to remove the window before asking.
+4. OSKV reads the window once when you submit the question. OpenAI receives its accessible text and any requested image. Select it again for a new observation. The answer to a spoken question may remain in the current conversation history.
+
+On GNOME Wayland, some windows expose text through AT-SPI but cannot be captured by Cua. If a capture fails, ask again with the screenshot option off. OSKV never substitutes a full desktop capture.
+
+### Floating replies
+
+With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. The halo follows your mouse. Replies stay where they opened and let clicks pass through. If a reply would cover the input, it appears in the middle of the screen and the bar stays in place.
 
 XWayland can lose track of the mouse over native Wayland windows. While the position is unavailable, the halo disappears and new replies open in the middle of the screen. Tracking resumes when the mouse returns to an X11 window. On native Wayland or without a compositor, the bubble appears below the bar. Wayland controls window placement and stacking. OSKV reads the GNOME animation preference at startup when available.
 

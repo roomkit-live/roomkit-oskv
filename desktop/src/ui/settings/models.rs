@@ -19,7 +19,7 @@ impl App {
             if platform::DESKTOP_CONTROL {
                 tr("OpenAI receives text and screen images. Audio stays on this Mac.")
             } else {
-                tr("Audio stays on this computer. OpenAI receives text only.")
+                tr("Audio stays local. OpenAI receives text and any image you attach.")
             },
         );
         section(

@@ -28,7 +28,9 @@ The `Host` adapter reports the mouse position and manages separate nonactivating
 
 ## Linux conversation
 
-The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. The job has no screen reader, gesture tools or input writer. A spoken request can use the single end-listening tool. The explicit `demo` command still uses simulated approvals on both platforms.
+The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. The job has no continuous frame reader, gesture tools or input writer. Ordinary spoken questions can use the end-listening tool. The explicit `demo` command still uses simulated approvals on both platforms.
+
+The optional window picker uses RoomKit Tools to list local Cua windows on demand. The UI transfers its selection to one conversation job. The worker rechecks the handle, application and title, then asks for text and optionally a window image. The same cancellation token covers both operations. A missing or invalid attachment stops the request. The planner labels the bounded text and image as untrusted data, sends the actual question last and exposes no tools for this turn. Raw observations never enter the voice history.
 
 ## From speech to a desktop decision on macOS
 
