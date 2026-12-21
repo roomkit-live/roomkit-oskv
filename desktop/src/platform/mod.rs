@@ -7,12 +7,17 @@ mod macos;
 pub use macos::*;
 
 #[cfg(target_os = "linux")]
+pub fn local_x11() -> bool {
+    std::env::var("DISPLAY").is_ok_and(|display| display.starts_with(':'))
+}
+
+#[cfg(target_os = "linux")]
 pub fn configure_window_backend(builder: &mut eframe::EventLoopBuilder<eframe::UserEvent>) {
     use winit::platform::x11::EventLoopBuilderExtX11;
 
     // Native Wayland ignores both outer position and window level. Prefer a
     // local X display for the UI without changing the desktop seen by Cua.
-    if std::env::var("DISPLAY").is_ok_and(|display| display.starts_with(':')) {
+    if local_x11() {
         builder.with_x11();
     }
 }
@@ -58,45 +63,31 @@ mod preview {
 pub use preview::*;
 
 #[cfg(target_os = "macos")]
-mod cursor;
-#[cfg(target_os = "macos")]
-pub use cursor::{Cursor, reduce_motion};
-
-// Shared by the overlay, live predictions and regular dispatch. A fresh
-// screen and the input checks are still required even if this time elapsed.
-pub const AIM_TIME: std::time::Duration = std::time::Duration::from_millis(120);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum PointerPhase {
-    Idle,
-    Listening,
-    Working,
-    Approaching,
-    Reviewing,
+pub fn reduce_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn reduce_motion() -> bool {
+    // Query the session preference once. Missing schemas or tools use the
+    // default cadence, including on minimal X11 desktops.
+    static REDUCED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+            .output()
+            .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii() == b"false")
+    });
+    *REDUCED
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn reduce_motion() -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
-pub struct Cursor;
-#[cfg(not(target_os = "macos"))]
-impl Cursor {
-    pub fn new() -> Option<Self> {
-        None
-    }
-    pub fn aim(&mut self, _: (u32, u32), _: &'static str) {}
-    pub fn mouse_point(&self) -> (u32, u32) {
-        (0, 0)
-    }
-    pub fn pulse(&mut self, _: &'static str) {}
-    pub fn caption_bounds(&self) -> Option<(f32, f32, f32, f32)> {
-        None
-    }
-    pub fn tick(&mut self, _: PointerPhase, _: &crate::caption::Caption) {}
-}
+// Shared by the overlay, live predictions and regular dispatch. A fresh
+// screen and the input checks are still required even if this time elapsed.
+pub const AIM_TIME: std::time::Duration = std::time::Duration::from_millis(120);
 
 mod hit_test;
 pub use hit_test::{button_effect, focused_effect};

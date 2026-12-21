@@ -1,9 +1,9 @@
 mod approval;
 mod bar;
 mod focus;
+mod overlay;
 mod permissions;
 mod personalize;
-mod reply;
 mod settings;
 mod theme;
 use super::{
@@ -156,7 +156,7 @@ pub struct App {
     lookahead: Option<Lookahead>,
     attempts: u8,
     hang_up_check: Option<std::sync::mpsc::Receiver<()>>,
-    cursor: Option<platform::Cursor>,
+    cursor: Option<overlay::Cursor>,
     avoid: Option<Pos2>,
     aimed: Option<Instant>,
     pending: Option<Dispatch>,
@@ -174,6 +174,7 @@ impl App {
     ) -> Self {
         setup(&cc.egui_ctx);
         let mut app = Self::initialize(profile, page, front, None);
+        app.cursor = overlay::Cursor::new(cc);
         if !app.demo() {
             app.hotkey = Binding::register(app.preferences.shortcut, None);
         }
@@ -1004,8 +1005,7 @@ impl App {
         let caption = self
             .cursor
             .as_ref()
-            .and_then(platform::Cursor::caption_bounds)
-            .map(|(x, y, w, h)| Rect::from_min_size(pos2(x, y), vec2(w, h)));
+            .and_then(overlay::Cursor::caption_bounds);
         if self.previous_size == next && self.previous_caption == caption {
             if self.page == Page::Bar
                 && caption.is_none()
@@ -1090,37 +1090,11 @@ impl eframe::App for App {
                 _ => self.cancel(),
             }
         }
-        if (self.mic.is_some() || self.simulated || self.job.is_some()) && self.cursor.is_none() {
-            self.cursor = platform::Cursor::new();
-        }
         self.tick(ctx);
         let reduced = platform::reduce_motion();
         self.caption.advance(Instant::now(), reduced);
-        if !self.caption.visible().is_empty() && self.cursor.is_none() {
-            self.cursor = platform::Cursor::new();
-        }
-        let aiming = self.preview_aiming();
-        if let Some(c) = self.cursor.as_mut() {
-            use platform::PointerPhase;
-            let phase = if self.approval.is_some() {
-                PointerPhase::Reviewing
-            } else if self.job.is_some() {
-                if self.aimed.is_some() {
-                    PointerPhase::Approaching
-                } else {
-                    PointerPhase::Working
-                }
-            } else if aiming {
-                PointerPhase::Approaching
-            } else if self.mic.is_some() || self.simulated {
-                PointerPhase::Listening
-            } else {
-                PointerPhase::Idle
-            };
-            c.tick(phase, &self.caption)
-        }
-        let bubble = reply::Bubble::for_bar(ctx, self);
-        let reply_height = bubble.as_ref().map_or(0., reply::Bubble::height);
+        let bubble = self.update_overlay(ctx, reduced);
+        let reply_height = bubble.as_ref().map_or(0., |b| b.height());
         self.layout(ctx, reply_height);
         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
             let bounds = Rect::from_min_size(
@@ -1146,7 +1120,7 @@ impl eframe::App for App {
                 }
             }
             if let Some(bubble) = bubble {
-                bubble.show(ui, bounds, &mut self.caption);
+                bubble.show(ui, bounds);
             }
             match self.page {
                 Page::Bar => self.bar(&mut inner, time),

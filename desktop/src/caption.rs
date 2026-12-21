@@ -55,10 +55,6 @@ impl Caption {
         self.shown < self.formatted.text.len()
     }
 
-    pub fn is_error(&self) -> bool {
-        self.error
-    }
-
     pub fn label(&self) -> &'static str {
         if self.error {
             crate::i18n::tr("Interrupted")

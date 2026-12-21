@@ -46,6 +46,7 @@ roomkit-providers-http = { version = "=0.1.0-alpha.1", git = "https://github.com
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 # Use eframe's existing window backend to select XWayland for the floating bar.
 winit = { version = "0.30", default-features = false, features = ["x11"] }
+x11rb = { version = "0.13", features = ["randr", "shape"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"

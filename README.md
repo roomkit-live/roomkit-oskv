@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-orange.svg)](desktop/Cargo.toml)
 
-OSKV is a desktop assistant for English and French. On Apple silicon Macs, type or speak a request, watch the pointer and approve actions next to their targets. On [Linux](#linux-conversation), ask questions by keyboard or voice and read the replies below the bar.
+OSKV is a desktop assistant for English and French. On Apple silicon Macs, type or speak a request, watch the pointer and approve actions next to their targets. On [Linux](#linux-conversation), ask questions by keyboard or voice and read the replies in a floating bubble.
 
 **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · [Release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0) · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Website](https://www.roomkit.live/oskv/)
 
@@ -13,10 +13,10 @@ OSKV is a desktop assistant for English and French. On Apple silicon Macs, type 
 Build from source with [Rust via rustup](https://rustup.rs/), a C++ compiler, CMake, pkg-config and the ALSA and D-Bus development libraries. On Ubuntu, install `build-essential cmake pkg-config libasound2-dev libdbus-1-dev`. Use a desktop session with a Secret Service keyring for saved credentials.
 
 1. Run `./oskv` from the checkout. Choose **Sign in with ChatGPT** or add an OpenAI API key. Select **Conversation model** if your account needs a different model. Click **Done**.
-2. Type a question and press **Enter**. The reply streams into a selectable, scrollable bubble below the bar. Press **Esc** to cancel or dismiss it.
+2. Type a question and press **Enter**. The white bubble shows the reply as it arrives and keeps the latest four lines visible. Press **Esc** in the bar to cancel or dismiss it.
 3. For voice input, click the waveform. If prompted, download the [local speech model](docs/models.md#speech-on-linux), return to the bar and click again. Wait for **Listening** and speak. Pause to send each question. Use the red phone button or **Esc** to stop listening. **Ctrl + Space** also toggles listening where X11 shortcuts are available.
 
-OpenAI receives text, including final transcripts, custom instructions and recent voice context. Audio stays local. Linux conversation has no screen capture, desktop actions or spoken playback. With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. On native Wayland, the compositor controls placement and stacking.
+OpenAI receives text, including final transcripts, custom instructions and recent voice context. Audio stays local. Linux conversation has no screen capture, desktop actions or spoken playback. With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. The reply stays by the pointer's last position and lets clicks pass through. On native Wayland or without a compositor, the bubble appears below the bar. Wayland controls window placement and stacking. OSKV reads the GNOME animation preference at startup when available.
 
 Use `./oskv demo` for an offline simulation without a microphone or account.
 

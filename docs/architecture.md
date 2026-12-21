@@ -16,9 +16,15 @@ The desktop application owns the user experience, the current task and consent. 
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session.rs`, `session/progress.rs` and `confirmation.rs` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
 
+## Pointer and replies
+
+`caption.rs` owns the incoming Markdown, grapheme timing and expiry. In `ui/overlay/`, the pointer follows the mouse during listening and work, then holds its position while the reply is visible. The shared scene places the badge and bubble in logical points and clips text to the newest four lines. It reserves space for the full reply so the bar moves out of the way only once.
+
+The `Host` adapter reads the pointer and manages a nonactivating window. The `Canvas` adapter draws the shared scene with native glyph metrics. AppKit keeps the rounded system font and the macOS popup level. The X11 host uses a transparent egui viewport and verifies its empty input region before mapping it. On native Wayland, without a compositor or if the host fails, egui draws the same bubble under the bar. Neither adapter can dispatch a gesture.
+
 ## Linux conversation
 
-The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. The job has no screen reader, gesture tools or input writer. A spoken request can use the single end-listening tool. The bar renders the caption in its own window and grows downward as the answer arrives. The explicit `demo` command still uses simulated approvals on both platforms.
+The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. The job has no screen reader, gesture tools or input writer. A spoken request can use the single end-listening tool. The explicit `demo` command still uses simulated approvals on both platforms.
 
 ## From speech to a desktop decision on macOS
 

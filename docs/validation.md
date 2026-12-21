@@ -18,7 +18,14 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
 
 ## Linux conversation
 
-Use `./oskv check-voice` with the [Linux model](models.md#speech-on-linux) installed. On a fresh profile, `./oskv` should open Providers and keys. Connect a test account, type a question and check the reply appears below the bar. Click the waveform and wait for Listening. Speak a question and a follow-up. Each pause should produce one reply. Check that Esc releases the microphone and closes the bubble. No screen permissions or gesture prompts should appear. Check `./oskv demo` separately with no credentials.
+Use `./oskv check-voice` with the [Linux model](models.md#speech-on-linux) installed. On a fresh profile, `./oskv` should open Providers and keys. Connect a test account, type a question and check the reply appears progressively. Click the waveform and wait for Listening. Speak a question and a follow-up. Each pause should produce one reply. Check that Esc releases the microphone and closes the bubble. No screen permissions or gesture prompts should appear. Check `./oskv demo` separately with no credentials.
+
+## Pointer and reply checks
+
+- In `./oskv demo`, type a short request, press Enter and approve with Tab. Check that the reply stays at the last pointer position when you move the mouse. Dismiss it with Esc and repeat.
+- On macOS and composited X11 or XWayland, check near the corners at normal and high display scales. Click a harmless control behind the bubble. It should receive the click. The overlay should never acquire focus.
+- Try a reply longer than four lines. Check the newest line remains visible, the bar stays put as the text grows and the bubble eventually disappears. With reduced motion enabled, restart and check the text appears without the typewriter effect.
+- On native Wayland or X11 without compositing, confirm the same text and badge appear below the input. No second window should open.
 
 ## First run on macOS
 

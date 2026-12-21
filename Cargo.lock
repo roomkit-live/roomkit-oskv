@@ -3121,6 +3121,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "winit",
+ "x11rb",
  "zeroize",
 ]
 

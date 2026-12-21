@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Linux now supports typed and spoken questions with streamed replies below the bar. RoomKit transcribes speech locally using Cohere Transcribe 2.0 Nano. Desktop control remains exclusive to macOS.
+- Linux now supports typed and spoken questions with streamed replies. RoomKit transcribes speech locally using Cohere Transcribe 2.0 Nano. Desktop control remains exclusive to macOS.
 - With X11 or XWayland, the Linux bar opens at the top center of the screen and stays above other windows.
+- Linux and macOS share the white reply bubble, pointer badge and automatic scrolling. On native Wayland or without X11 compositing, replies appear below the bar.
 
 ## 0.2.0 - 2026-12-20
 
