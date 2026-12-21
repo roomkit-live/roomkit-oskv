@@ -23,11 +23,9 @@ pub(super) struct Motion {
 
 impl Mapping {
     pub fn new(logical: Size, explicit_logical_size: bool) -> Self {
-        let gnome = std::env::var("XDG_CURRENT_DESKTOP")
-            .is_ok_and(|s| s.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")));
         Self {
             logical,
-            mutter: gnome && !explicit_logical_size,
+            mutter: super::gnome() && !explicit_logical_size,
             stream: Mutex::new(Stream::Pending),
         }
     }

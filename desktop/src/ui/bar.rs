@@ -1,6 +1,25 @@
 use super::*;
 
 impl App {
+    fn tool_bounds(&self) -> Rect {
+        let size = self.dimensions();
+        rect(size.x - PAD - 74., size.y * 0.5 - 15., 30., 30.)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn voice_panel(&self, ctx: &Context) -> bool {
+        if self.in_call() {
+            return matches!(self.page, Page::Bar | Page::Confirm);
+        }
+        // Focus is decided on button down, before egui reports a click.
+        self.page == Page::Bar
+            && self.job.is_none()
+            && self.text.is_empty()
+            && ctx
+                .pointer_hover_pos()
+                .is_some_and(|pos| self.tool_bounds().contains(pos))
+    }
+
     pub(super) fn bar_surface(&self, ui: &mut Ui, bounds: Rect, time: Option<f32>) {
         let working = self.job.is_some();
         let edge = if working {
@@ -55,7 +74,7 @@ impl App {
         let y = self.dimensions().y * 0.5;
         let right = self.dimensions().x - PAD;
         let stop = rect(right - 38., y - 15., 30., 30.);
-        let tool = rect(right - 74., y - 15., 30., 30.);
+        let tool = self.tool_bounds();
         if voice || busy {
             let t = time.unwrap_or_default();
             mark(ui, pos2(34., y), 18.);

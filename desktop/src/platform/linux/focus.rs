@@ -8,14 +8,21 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use x11rb::{
     connection::Connection,
     properties::WmHints,
-    protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask, MapState},
+    protocol::xproto::{
+        AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, MapState,
+        PropMode,
+    },
     rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
 
 x11rb::atom_manager! {
     Atoms: AtomCookies {
         _NET_WM_STATE,
         _NET_WM_STATE_ABOVE,
+        _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DOCK,
+        _NET_WM_WINDOW_TYPE_NORMAL,
     }
 }
 
@@ -25,6 +32,7 @@ struct Bar {
     root: u32,
     atoms: Atoms,
     handoff: Mutex<Option<Handoff>>,
+    panel: Option<Mutex<bool>>,
 }
 
 struct Handoff {
@@ -38,13 +46,20 @@ pub(super) fn available() -> bool {
     BAR.get().is_some()
 }
 
-pub fn register(cc: &eframe::CreationContext<'_>) -> Option<()> {
+pub fn register(cc: &eframe::CreationContext<'_>, start_in_bar: bool) -> Option<()> {
     let window = match cc.window_handle().ok()?.as_raw() {
         RawWindowHandle::Xlib(w) => w.window as u32,
         RawWindowHandle::Xcb(w) => w.window.get(),
         _ => return None,
     };
-    attach(window)
+    attach(window)?;
+    let bar = BAR.get()?;
+    // Eframe maps the window after its first paint. Keep the previous app
+    // active on launch so the first microphone click needs no handoff.
+    if start_in_bar && bar.panel.is_some() {
+        bar.decline_activation()?;
+    }
+    Some(())
 }
 
 pub(super) fn attach(window: u32) -> Option<()> {
@@ -57,18 +72,70 @@ pub(super) fn attach(window: u32) -> Option<()> {
         root,
         atoms,
         handoff: Mutex::new(None),
+        panel: super::gnome().then(|| Mutex::new(false)),
     })
     .ok()
 }
 
 impl Bar {
+    // A normal XWayland window with WM_HINTS.input=false can still take
+    // keyboard focus away from Wayland clients on click. GNOME delivers
+    // clicks to a dock without changing the active window.
+    fn voice_panel(&self, enabled: bool) -> Option<()> {
+        let mut panel = self.panel.as_ref()?.lock().ok()?;
+        if *panel == enabled {
+            return Some(());
+        }
+        // The WM can constrain a normal window to the work area. Keep its
+        // visible origin when the panel becomes exempt from that constraint.
+        if enabled {
+            self.keep_origin()?;
+        }
+        let kind = if enabled {
+            self.atoms._NET_WM_WINDOW_TYPE_DOCK
+        } else {
+            self.atoms._NET_WM_WINDOW_TYPE_NORMAL
+        };
+        self.connection
+            .change_property32(
+                PropMode::REPLACE,
+                self.window,
+                self.atoms._NET_WM_WINDOW_TYPE,
+                AtomEnum::ATOM,
+                &[kind],
+            )
+            .ok()?
+            .check()
+            .ok()?;
+        *panel = enabled;
+        timing!("OSKV focus · voice_panel={enabled}");
+        Some(())
+    }
+
+    fn keep_origin(&self) -> Option<()> {
+        let pos = self
+            .connection
+            .translate_coordinates(self.window, self.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let bounds = ConfigureWindowAux::new()
+            .x(i32::from(pos.dst_x))
+            .y(i32::from(pos.dst_y));
+        self.connection
+            .configure_window(self.window, &bounds)
+            .ok()?
+            .check()
+            .ok()
+    }
+
     fn focus(&self) -> Option<u32> {
         Some(self.connection.get_input_focus().ok()?.reply().ok()?.focus)
     }
 
-    fn release(&self) -> Option<()> {
+    fn decline_activation(&self) -> Option<()> {
         let mut pending = self.handoff.lock().ok()?;
-        if pending.is_some() || self.focus()? != self.window {
+        if pending.is_some() {
             return None;
         }
         // A zero _NET_WM_USER_TIME makes GNOME treat this as a denied
@@ -92,6 +159,15 @@ impl Bar {
             started: Instant::now(),
             hints,
         });
+        Some(())
+    }
+
+    fn release(&self) -> Option<()> {
+        if self.focus()? != self.window {
+            return None;
+        }
+        self.decline_activation()?;
+        let x = &self.connection;
         x.unmap_window(self.window).ok()?.check().ok()?;
         x.map_window(self.window).ok()?.check().ok()?;
         self.restore_level()
@@ -140,6 +216,12 @@ impl Bar {
         hints.set(x, self.window).ok()?.check().ok()?;
         *pending = None;
         Some(())
+    }
+}
+
+pub fn voice_panel(enabled: bool) {
+    if let Some(bar) = BAR.get() {
+        bar.voice_panel(enabled);
     }
 }
 

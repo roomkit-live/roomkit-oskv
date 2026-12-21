@@ -8,8 +8,12 @@ use std::{thread::sleep, time::Instant};
 use x11rb::{
     connection::Connection,
     properties::WmHints,
-    protocol::xproto::{AtomEnum, ConnectionExt, CreateWindowAux, WindowClass},
+    protocol::{
+        Event,
+        xproto::{AtomEnum, ConnectionExt, CreateWindowAux, EventMask, PropMode, WindowClass},
+    },
     rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
 
 #[track_caller]
@@ -39,11 +43,26 @@ fn test_bar() -> (RustConnection, u32) {
         0,
         WindowClass::INPUT_OUTPUT,
         0,
-        &CreateWindowAux::new(),
+        // Give XWayland a painted surface to deliver pointer events to.
+        &CreateWindowAux::new()
+            .background_pixel(0x332244)
+            .event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::BUTTON_PRESS),
     )
     .unwrap()
     .check()
     .unwrap();
+    // Match winit's undecorated bar. Otherwise Mutter has to remove a
+    // title bar and reparent this test window when it becomes a dock.
+    let motif = x
+        .intern_atom(false, b"_MOTIF_WM_HINTS")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    x.change_property32(PropMode::REPLACE, window, motif, motif, &[2, 0, 0, 0, 0])
+        .unwrap()
+        .check()
+        .unwrap();
     focus::attach(window).unwrap();
     (x, window)
 }
@@ -110,10 +129,46 @@ fn exercise_bar(x: &RustConnection, window: u32) {
         x: center.dst_x as u32 * 1440 / u32::from(display.width),
         y: center.dst_y as u32 * 900 / u32::from(display.height),
     };
+    exercise_voice_controls(x, window, &click);
     travel_to(click.point().unwrap());
     send(&click, || Ok(())).unwrap();
     wait_for(|| x.get_input_focus().unwrap().reply().unwrap().focus == window);
     check_handoff(x, window);
+}
+
+fn exercise_voice_controls(x: &RustConnection, window: u32, click: &Action) {
+    let origin = || {
+        let g = x.get_geometry(window).unwrap().reply().unwrap();
+        let p = x
+            .translate_coordinates(window, g.root, 0, 0)
+            .unwrap()
+            .reply()
+            .unwrap();
+        (p.dst_x, p.dst_y)
+    };
+    let initial = origin();
+    let target = front().unwrap();
+    while x.poll_for_event().unwrap().is_some() {}
+    voice_panel(true);
+    for _ in 0..3 {
+        travel_to(click.point().unwrap());
+        send(click, || Ok(())).unwrap();
+        sleep(Duration::from_millis(100));
+        restore(Some(target));
+        sleep(Duration::from_millis(180));
+        assert_eq!(origin(), initial, "the voice bar moved under the pointer");
+        let mut received = false;
+        while let Some(event) = x.poll_for_event().unwrap() {
+            match event {
+                Event::ButtonPress(_) => received = true,
+                Event::UnmapNotify(_) => panic!("microphone click hid the bar"),
+                _ => {}
+            }
+        }
+        assert!(received, "the voice control must receive the click");
+        assert_eq!(front(), Some(target), "microphone click changed focus");
+    }
+    voice_panel(false);
 }
 
 fn exercise_launcher(reader: &crate::frames::Reader, home: &std::path::Path) {

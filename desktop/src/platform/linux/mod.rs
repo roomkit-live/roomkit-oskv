@@ -8,7 +8,7 @@ mod portal;
 mod video;
 
 use crate::config::Result;
-pub use focus::{focused_pid, front, register, restore};
+pub use focus::{focused_pid, front, register, restore, voice_panel};
 use futures_util::StreamExt;
 pub use input::{PointerHold, Travel, send};
 pub(crate) use inspect::{button_labels, focused_labels, system_item};
@@ -18,6 +18,11 @@ use std::{
     time::Duration,
 };
 pub use video::Capture;
+
+fn gnome() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|s| s.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")))
+}
 
 enum Access {
     Missing,
