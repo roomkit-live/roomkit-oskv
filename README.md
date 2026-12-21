@@ -108,7 +108,9 @@ make all
 ./oskv debug
 ```
 
-The debug launcher uses the local app and writes timing logs under `~/Library/Logs/OSKV/`. The legacy `./oskv terra` command is an alias for `./oskv debug`. On macOS, `./oskv`, `./oskv settings` and `./oskv about` also use that bundle when present, without debug logging. Rebuild it with `./scripts/bundle.sh --local` after source changes. Without the local bundle these commands use Cargo, whose executable can have a different Keychain identity.
+On Linux, `./oskv debug` runs the normal Cargo launcher and saves a private log in `$XDG_STATE_HOME/oskv/logs` (by default `~/.local/state/oskv/logs`). It prints the file path at startup and records the exit status when the command returns. Timing logs omit transcripts and replies by default. Running `./oskv` alone creates no debug log.
+
+On macOS, the debug launcher uses the local app and writes timing logs under `~/Library/Logs/OSKV/`. The legacy `./oskv terra` command is an alias for `./oskv debug`. On macOS, `./oskv`, `./oskv settings` and `./oskv about` also use that bundle when present, without debug logging. Rebuild it with `./scripts/bundle.sh --local` after source changes. Without the local bundle these commands use Cargo, whose executable can have a different Keychain identity.
 
 Voice previews and the final command share one RoomKit client per call. A denied Keychain request stays denied for that call. Hang up and start a new call to try again.
 

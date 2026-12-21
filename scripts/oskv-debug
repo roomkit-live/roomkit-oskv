@@ -1,15 +1,26 @@
-#!/bin/zsh -f
-# Run the installed bundle so diagnostics use the same signature and permissions.
+#!/bin/bash
+# Use the normal Linux launcher or the signed macOS bundle with its permissions.
 set -eu
 umask 077
 bin=$1
 shift
-logs="$HOME/Library/Logs/OSKV"
+system=$(uname -s)
+if [[ $system == Linux ]]; then
+    logs="${XDG_STATE_HOME:-$HOME/.local/state}/oskv/logs"
+else
+    logs="$HOME/Library/Logs/OSKV"
+fi
 mkdir -p "$logs"
 file="$logs/oskv-$(date +%Y%m%d-%H%M%S)-$$.log"
-exec > >(tee "$file") 2>&1
+(set -C; : > "$file")
+exec > >(trap '' INT; exec tee "$file") 2>&1
 echo "OSKV · $file"
+export OSKV_TIMINGS=1
+if [[ $system == Linux ]]; then
+    trap 'echo "OSKV desktop · exit=$? · $(date -Is)"' EXIT
+    "$bin" "$@"
+    exit
+fi
 if [[ "${1:-}" != --version ]]; then "$bin" --version; fi
 echo "Build $(/usr/bin/plutil -extract CFBundleVersion raw -o - "${bin%/MacOS/*}/Info.plist") · Ctrl+C to stop"
-export OSKV_TIMINGS=1
 exec "$bin" "$@"

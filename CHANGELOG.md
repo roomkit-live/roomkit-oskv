@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the GNOME voice bar visible when muting or unmuting the microphone. The previous window keeps keyboard focus.
+- Support `./oskv debug` on Linux with private timing logs and the command's exit status.
 - Unreadable preferences no longer fall back to the defaults, which could send requests to OpenAI instead of the selected provider and overwrite saved instructions. OSKV sends and saves nothing until you read the file again or reset it. A reset keeps a copy.
 - OSKV no longer reads `OPENAI_API_KEY`. Save the key in **Providers and keys**. An unavailable keychain is now reported as such instead of as a missing key.
 - On scaled GNOME displays, clicks and scrolls now reach the point shown by OSKV. After a verified dock click, OSKV waits for the application to appear before planning the next gesture.
