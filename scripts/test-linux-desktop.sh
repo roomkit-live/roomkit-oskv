@@ -7,6 +7,8 @@ case "${1:-}" in
     ""|--chrome) ;;
     *) echo "Usage: $0 [--chrome]" >&2; exit 2 ;;
 esac
+scale=${OSKV_TEST_SCALE:-1}
+case "$scale" in 1|2) ;; *) echo "Expected OSKV_TEST_SCALE=1 or 2" >&2; exit 2 ;; esac
 work=$(mktemp -d)
 cleanup() {
     # The document portal unmounts asynchronously when the private bus exits.
@@ -30,7 +32,7 @@ env -i PATH=/usr/bin:/bin HOME="$work" TMPDIR="$work" XDG_RUNTIME_DIR="$work/run
     XDG_CONFIG_HOME="$work/config" XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=gnome \
     XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_ID=oskv-fixture GSETTINGS_BACKEND=keyfile \
     GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix \
-    timeout --kill-after=4 65 dbus-run-session -- bash -seu -- "$bin" "${1:-}" <<'SESSION'
+    timeout --kill-after=4 65 dbus-run-session -- bash -seu -- "$bin" "${1:-}" "$scale" <<'SESSION'
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 gsettings set org.gnome.desktop.media-handling automount false
 gsettings set org.gnome.desktop.interface enable-animations false
@@ -42,15 +44,20 @@ if test -f /usr/share/gnome-shell/extensions/ubuntu-dock@ubuntu.com/metadata.jso
         # Only the visible, focused test page paints the color checked in PipeWire.
         cat > "$HOME/fixture.html" <<'HTML'
 <!doctype html><title>OSKV browser test</title><body>
+<div id="pane" style="position:fixed;right:0;bottom:0;width:45vw;height:45vh;overflow:auto">
+    <div style="height:50000px"></div>
+</div>
 <script>
 function paint() {
-    document.body.style.background = document.hasFocus() && !document.hidden ? '#10cfa4' : 'white'
+    const offset = Math.min(239, Math.round(document.getElementById('pane').scrollTop / 50))
+    document.body.style.background = document.hasFocus() && !document.hidden
+        ? 'rgb(' + (16 + offset) + ', 207, 164)' : 'white'
     requestAnimationFrame(paint)
 }
 paint()
 </script>
 HTML
-        launch="google-chrome --ozone-platform=wayland --no-first-run --no-default-browser-check"
+        launch="google-chrome --ozone-platform=wayland --start-maximized --no-first-run --no-default-browser-check"
         launch+=" --user-data-dir=\"$HOME/disposable\" --password-store=basic --disable-sync"
         launch+=" --disable-background-networking --disable-component-update --proxy-server=http://127.0.0.1:9"
         launch+=" \"file://$HOME/fixture.html\""
@@ -75,7 +82,7 @@ elif test "$2" = --chrome; then
 fi
 pipewire &
 wireplumber -p policy &
-gnome-shell --wayland --headless --virtual-monitor=1440x900 --wayland-display=oskv-fixture >"$HOME/shell" 2>&1 &
+gnome-shell --wayland --headless --virtual-monitor="$((1440 * $3))x$((900 * $3))" --wayland-display=oskv-fixture >"$HOME/shell" 2>&1 &
 for i in {1..50}; do
     if test -S "$XDG_RUNTIME_DIR/oskv-fixture"; then break; fi
     sleep .2
@@ -88,6 +95,18 @@ XAUTHORITY=$(find "$XDG_RUNTIME_DIR" -name '.mutter-Xwaylandauth.*' | head -1)
 test -n "$DISPLAY" && test -f "$XAUTHORITY" || exit 1
 export DISPLAY XAUTHORITY
 dbus-update-activation-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY GDK_BACKEND
+# Change only the virtual monitor on the private session bus.
+if test "$3" = 2; then
+    python3 - <<'PYTHON'
+import dbus
+name = 'org.gnome.Mutter.DisplayConfig'
+config = dbus.Interface(dbus.SessionBus().get_object(name, '/org/gnome/Mutter/DisplayConfig'), name)
+serial, (monitor,), _, _ = config.GetCurrentState()
+mode = next(m for m in monitor[1] if m[6].get('is-current'))
+assert mode[1:3] == (2880, 1800)
+config.ApplyMonitorsConfig(serial, 1, [(0, 0, 2., 0, True, [(monitor[0][0], mode[0], {})])], {})
+PYTHON
+fi
 busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.RemoteDesktop >/dev/null
 sleep 2
 python3 - <<'PY' &

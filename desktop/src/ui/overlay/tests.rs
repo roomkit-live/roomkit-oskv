@@ -224,3 +224,24 @@ fn listening_follows_the_mouse_including_over_the_bar() {
     app.update_overlay(&ctx, false);
     assert!(frame.get().unwrap().reply.is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_captured_pointer_does_not_cover_the_next_scroll_target() {
+    let ctx = Context::default();
+    let shown = Rc::new(Cell::new(None));
+    let mut app = app_with_host(TestHost {
+        mouse: Rc::new(Cell::new(Some(pos2(1050., 700.)))),
+        frames: shown.clone(),
+        available: true,
+    });
+    app.voice();
+    app.update_overlay(&ctx, false);
+    assert!(shown.get().is_some());
+    app.video = Some(crate::frames::LiveScreen::produce(|| Ok(None)));
+    app.update_overlay(&ctx, false);
+    assert!(shown.get().is_none());
+    app.video = None;
+    app.update_overlay(&ctx, false);
+    assert!(shown.get().is_some());
+}

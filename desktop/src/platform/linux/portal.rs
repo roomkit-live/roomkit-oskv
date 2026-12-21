@@ -24,12 +24,14 @@ pub struct Portal {
     pub remote: Proxy<'static>,
     pub path: OwnedObjectPath,
     pub monitor: Monitor,
+    pub(super) pointer: super::pointer::Mapping,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Monitor {
     pub node: u32,
     pub size: (u32, u32),
+    explicit_logical_size: bool,
 }
 
 impl Monitor {
@@ -40,6 +42,7 @@ impl Monitor {
         }
         let streams: Vec<(u32, Properties)> = response.remove("streams")?.try_into().ok()?;
         let [(node, mut info)] = streams.try_into().ok()?;
+        let explicit_logical_size = info.contains_key("logical_size");
         let (w, h): (i32, i32) = info
             .remove("logical_size")
             .or_else(|| info.remove("size"))?
@@ -50,6 +53,7 @@ impl Monitor {
         }
         Some(Self {
             node,
+            explicit_logical_size,
             size: (w as u32, h as u32),
         })
     }
@@ -171,6 +175,7 @@ impl Portal {
             Self {
                 remote,
                 path,
+                pointer: super::pointer::Mapping::new(monitor.size, monitor.explicit_logical_size),
                 monitor,
             },
             closed,
@@ -215,6 +220,7 @@ mod tests {
             Monitor::selected(grant(3, (1920, 1080), 1)),
             Some(Monitor {
                 node: 1,
+                explicit_logical_size: false,
                 size: (1920, 1080)
             })
         );

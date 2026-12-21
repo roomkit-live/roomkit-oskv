@@ -3,6 +3,7 @@
 mod focus;
 mod input;
 mod inspect;
+mod pointer;
 mod portal;
 mod video;
 

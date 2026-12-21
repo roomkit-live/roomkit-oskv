@@ -100,19 +100,18 @@ fn exercise_bar(x: &RustConnection, window: u32) {
 
     // A real click must restore keyboard focus for the next request.
     let root = x.get_geometry(window).unwrap().reply().unwrap().root;
+    let display = x.get_geometry(root).unwrap().reply().unwrap();
     let center = x
         .translate_coordinates(window, root, 150, 30)
         .unwrap()
         .reply()
         .unwrap();
-    send(
-        &Action::Click {
-            x: center.dst_x as u32,
-            y: center.dst_y as u32,
-        },
-        || Ok(()),
-    )
-    .unwrap();
+    let click = Action::Click {
+        x: center.dst_x as u32 * 1440 / u32::from(display.width),
+        y: center.dst_y as u32 * 900 / u32::from(display.height),
+    };
+    travel_to(click.point().unwrap());
+    send(&click, || Ok(())).unwrap();
     wait_for(|| x.get_input_focus().unwrap().reply().unwrap().focus == window);
     check_handoff(x, window);
 }
@@ -147,7 +146,7 @@ fn exercise_launcher(reader: &crate::frames::Reader, home: &std::path::Path) {
     assert!(matches!(click.begin(pid, replaced, observed), Err(STALE)));
     click.begin(pid, control, observed).unwrap();
     if home.join("fixture.html").exists() {
-        wait_for(|| chrome_visible(reader));
+        exercise_chrome(reader);
     } else {
         wait_for(|| home.join("opened").exists());
     }
@@ -160,17 +159,47 @@ fn travel_to(point: (u32, u32)) {
     }
 }
 
-fn chrome_visible(reader: &crate::frames::Reader) -> bool {
+// The fixture encodes the scroll position of a pane in the lower right in
+// its background color. A scroll delivered to the document cannot change it.
+fn chrome_position(reader: &crate::frames::Reader) -> Option<u8> {
     let frame = reader.after_input(Instant::now()).unwrap();
-    // Require a substantial area of the focused page's unique background.
-    frame
-        .screen
-        .pixels
-        .pixels()
-        .step_by(19)
-        .filter(|p| p.0 == [16, 207, 164])
-        .nth(5000)
-        .is_some()
+    // Browser popups can obscure individual pixels at either scale.
+    let mut counts = [0u16; 256];
+    for pixel in frame.screen.pixels.pixels().step_by(19) {
+        if let [red, 207, 164] = pixel.0 {
+            let count = &mut counts[usize::from(red)];
+            *count += 1;
+            if *count == 5000 {
+                return Some(red);
+            }
+        }
+    }
+    None
+}
+
+fn exercise_chrome(reader: &crate::frames::Reader) {
+    wait_for(|| chrome_position(reader) == Some(16));
+    for lines in [6, 6, -6] {
+        let previous = chrome_position(reader).unwrap();
+        let pid = front().unwrap();
+        let scroll = Action::Scroll {
+            x: 1050,
+            y: 700,
+            lines,
+        };
+        travel_to(scroll.point().unwrap());
+        scroll.begin(pid, None, None).unwrap();
+        wait_for(|| {
+            chrome_position(reader).is_some_and(|current| {
+                if lines > 0 {
+                    current > previous
+                } else {
+                    current < previous
+                }
+            })
+        });
+        sleep(Duration::from_millis(350));
+    }
 }
 
 #[test]
@@ -197,9 +226,10 @@ fn isolated_portal() {
     let (x, window) = test_bar();
     resume();
     wait_for(|| access() == (true, true));
-    exercise_bar(&x, window);
     let video = LiveScreen::start(Default::default());
     let reader = video.reader();
+    reader.after_input(Instant::now()).unwrap();
+    exercise_bar(&x, window);
     let click = Action::Click { x: 550, y: 225 };
     assert!(
         click

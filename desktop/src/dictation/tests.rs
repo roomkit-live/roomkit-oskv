@@ -99,7 +99,12 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
     let (mut session, words) = Conversation::test_input(2);
     let first = &mut session.turns[0];
     first.ended = Some(Instant::now() - Duration::from_secs(11));
-    first.wait = Some(Instant::now() - crate::frames::FRAME_TIMEOUT);
+    first.wait = Some(PostInput::new(
+        Instant::now() - crate::frames::FRAME_TIMEOUT,
+        1,
+        true,
+        None,
+    ));
     words.send((true, "Find Calculator".into())).unwrap();
     let result = session.poll(Some(&video.reader()), Mode::Live, false, |_| {
         panic!("no input")

@@ -59,10 +59,15 @@ impl App {
 
     pub(super) fn update_overlay(&mut self, ctx: &Context, reduced: bool) -> Option<paint::Inline> {
         let phase = self.phase();
-        // A portal image includes the overlay. Painting a halo over the
-        // proposed click before validation would change its target pixels.
+        // Portal captures include our windows. Keep both the planning and
+        // validation frames clear, especially for repeated gestures at the
+        // mouse position. Show the approach once dispatch starts.
         #[cfg(target_os = "linux")]
-        if phase == Phase::Approaching
+        if self.video.is_some()
+            && matches!(
+                phase,
+                Phase::Listening | Phase::Working | Phase::Approaching
+            )
             && self.pending.is_none()
             && let Some(cursor) = &mut self.cursor
         {

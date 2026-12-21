@@ -34,9 +34,13 @@ Text and voice use the same planner, RoomKit Cua gesture catalogue, approval pol
 
 The first **Allow** in Settings requests one RemoteDesktop session with keyboard, pointer and a ScreenCast monitor. Only a complete grant enables control. When available, a single-use restore token allows the portal to restore the grant at launch. The application keeps this session open. Each active `LiveScreen` opens its own restricted PipeWire connection and drops the reader at the end of the request. The offline demo opens neither.
 
-PipeWire pixels are sampled in the monitor's logical coordinate space. The writer sends gestures through the same portal session. OSKV returns focus using the window manager's stack and checks X focus and available AT-SPI window events. Native Wayland applications can share an X focus ID. When accessibility is unavailable, the writer relies on the composited display and local pixel checks. There is no macOS-style window geometry or sheet tracking. The primary shortcut modifier maps to Control on Linux.
+PipeWire pixels are sampled in the monitor's logical coordinate space. The writer sends gestures through the same portal session. For GNOME streams that report only `size`, the writer converts logical points to stream pixels. When an absolute coordinate exceeds the portal's logical bounds, the writer moves to an in-bounds point and finishes the motion with a relative offset. A change in stream dimensions invalidates the mapping until access is renewed. Linux hides the pointer halo during planning and target checks because the portal captures OSKV's own windows.
+
+OSKV returns focus using the window manager's stack and checks X focus and available AT-SPI window events. Native Wayland applications can share an X focus ID. When accessibility is unavailable, the writer relies on the composited display and local pixel checks. There is no macOS-style window geometry or sheet tracking. The primary shortcut modifier maps to Control on Linux.
 
 A GNOME dock button and a macOS menu bar item share the same target checks. OSKV compares the pixels around the proposed point and verifies the native item again during dispatch. On GNOME, OSKV matches the shell process on the session and accessibility buses, checks that its desktop matches the shared monitor and resolves a single visible, enabled button on the panel at that point. The identity includes its bounds and label. Changes elsewhere on screen can then be ignored for an ordinary click. Missing or ambiguous targets and sensitive actions retain the full display check on Linux.
+
+After a verified GNOME launcher click, voice and typed commands wait up to 2.5 seconds for a foreground change. The new foreground must stay stable for 200 ms before a fresh plan. If the focus ID stays the same, OSKV inspects the current image for an existing window or chooser. No gesture planned for the previous foreground is replayed.
 
 ## From speech to a desktop decision
 

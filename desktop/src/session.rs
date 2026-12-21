@@ -22,6 +22,8 @@ use std::{
 
 pub const EXPIRED: &str = "Timed out. Gesture cancelled.";
 const STOP: &str = "Command cancelled.";
+mod post_input;
+pub(crate) use post_input::PostInput;
 mod progress;
 pub(crate) use progress::Progress;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
@@ -210,17 +212,22 @@ struct PendingInput {
     needs_confirmation: bool,
 }
 impl PendingInput {
-    // Only a single rejected scroll can be replanned, before any input.
-    // Share the stale-frame budget and never retry a delivery error.
-    fn replan_invalid_scroll(&mut self, actions: &[Action]) -> Result<()> {
-        if !matches!(actions, [Action::Scroll { .. }]) {
+    // One fresh proposal before delivery, sharing the stale-frame budget.
+    // Never retry a delivery failure or replace a sensitive action.
+    fn replan_invalid(&mut self, actions: &[Action], sensitive: bool) -> Result<()> {
+        if sensitive || self.needs_confirmation {
             return Err(crate::action::INVALID);
         }
-        if self.refreshes != 0 {
-            return Err("Invalid scroll position or distance. Scroll cancelled.");
+        match actions {
+            [Action::Scroll { .. } | Action::Press { .. }] if self.refreshes == 0 => {
+                self.refreshes += 1;
+                Ok(())
+            }
+            [Action::Scroll { .. }] => {
+                Err("Invalid scroll position or distance. Scroll cancelled.")
+            }
+            _ => Err(crate::action::INVALID),
         }
-        self.refreshes += 1;
-        Ok(())
     }
 
     fn check(&self, action: &Action, sensitive: bool) -> Result<()> {
@@ -334,6 +341,17 @@ impl Worker {
         }
         Err("Could not confirm that the app quit. Check the screen.")
     }
+    fn post_input(&self, video: &Reader, mut wait: PostInput) -> Result<Arc<Frame>> {
+        let mut after = wait.after;
+        loop {
+            self.check()?;
+            let frame = video.after_input(after)?;
+            if wait.ready(&frame)? {
+                return Ok(frame);
+            }
+            after = frame.started + Duration::from_millis(1);
+        }
+    }
     // The approved click was already delivered. Observe through the sheet
     // animation and any focus gap without ever issuing another input.
     fn verify_sheet(
@@ -414,6 +432,7 @@ impl Worker {
         let mut sheet_watch: Option<SheetWatch> = None;
         let mut expected = None;
         let mut fence = None;
+        let mut dispatched: Option<PostInput> = None;
         let mut after_quit = false;
         let mut prepared = initial.filter(|_| !review);
         let mut round = 0;
@@ -423,11 +442,9 @@ impl Worker {
             // A Dock click or window close may switch apps asynchronously.
             // Resolve the next foreground from the post-input frame itself.
             let frame_wait = telemetry.stage("frame.wait");
-            let post = if expected.is_some() {
-                None
-            } else if let Some(after) = fence.take() {
+            let post = if let Some(wait) = dispatched.take().filter(|_| expected.is_none()) {
                 Some(if let Some(watch) = sheet_watch.take() {
-                    let (frame, result) = self.verify_sheet(&video, watch, after)?;
+                    let (frame, result) = self.verify_sheet(&video, watch, wait.after)?;
                     model.record_sheet_result(result);
                     trace(
                         &format!("approval_result state={result:?} frame={}", frame.number),
@@ -435,7 +452,7 @@ impl Worker {
                     );
                     frame
                 } else {
-                    video.after_input(after)?
+                    self.post_input(&video, wait)?
                 })
             } else {
                 None
@@ -574,9 +591,14 @@ impl Worker {
                         &format!("invalid kind={} sent={sent}", action.kind()),
                         round,
                     );
-                    pending.replan_invalid_scroll(&actions)?;
-                    trace("replan reason=InvalidScroll", round);
-                    model.record_rejected_scroll();
+                    pending.replan_invalid(&actions, request.is_some())?;
+                    if matches!(action, Action::Press { .. }) {
+                        trace("replan reason=InvalidPress", round);
+                        model.record_rejected_press();
+                    } else {
+                        trace("replan reason=InvalidScroll", round);
+                        model.record_rejected_scroll();
+                    }
                     expected = Some(pid);
                     fence = Some(Instant::now());
                     continue 'plan;
@@ -843,7 +865,10 @@ impl Worker {
                     || matches!(control, Some(Control::Panel { .. }))
                     || matches!(
                         action,
-                        Action::RightClick { .. } | Action::LongPress { .. } | Action::Move { .. }
+                        Action::RightClick { .. }
+                            | Action::LongPress { .. }
+                            | Action::Move { .. }
+                            | Action::Scroll { .. }
                     ) {
                     310
                 } else if multi {
@@ -851,7 +876,12 @@ impl Worker {
                 } else {
                     110
                 };
-                fence = Some(Instant::now() + Duration::from_millis(settle_ms));
+                dispatched = Some(PostInput::new(
+                    Instant::now() + Duration::from_millis(settle_ms),
+                    pid,
+                    !multi && !sensitive && matches!(action, Action::Click { .. }),
+                    control,
+                ));
             }
         }
     }
@@ -886,21 +916,37 @@ mod tests {
         };
         let click = Action::Click { x: 11, y: 8 };
         assert_eq!(
-            pending.replan_invalid_scroll(std::slice::from_ref(&click)),
+            pending.replan_invalid(std::slice::from_ref(&click), false),
             Err(crate::action::INVALID)
         );
         assert!(
             pending
-                .replan_invalid_scroll(&[scroll.clone(), click])
+                .replan_invalid(&[scroll.clone(), click], false)
                 .is_err()
         );
         let single = std::slice::from_ref(&scroll);
-        pending.replan_invalid_scroll(single).unwrap();
-        assert!(pending.replan_invalid_scroll(single).is_err());
+        pending.replan_invalid(single, false).unwrap();
+        assert!(pending.replan_invalid(single, false).is_err());
 
         let mut stale = PendingInput::default();
         stale.refresh(Change::Target, true).unwrap();
-        assert!(stale.replan_invalid_scroll(single).is_err());
+        assert!(stale.replan_invalid(single, false).is_err());
+        assert!(stale.needs_confirmation);
+    }
+
+    #[test]
+    fn unsupported_page_keys_can_be_replanned_once_without_sending_input() {
+        let mut pending = PendingInput::default();
+        let key = [Action::Press {
+            key: "PageDown".into(),
+        }];
+        assert!(key[0].validate((1920, 1080)).is_err());
+        assert!(pending.replan_invalid(&key, true).is_err());
+        pending.replan_invalid(&key, false).unwrap();
+        assert!(pending.replan_invalid(&key, false).is_err());
+        let mut stale = PendingInput::default();
+        stale.refresh(Change::Target, true).unwrap();
+        assert!(stale.replan_invalid(&key, false).is_err());
         assert!(stale.needs_confirmation);
     }
 

@@ -19,6 +19,7 @@ use crate::{
     planner::{Command, Decision, Planner},
     platform,
     providers::{SPEECH_ERROR as ERROR, Session},
+    session::PostInput,
 };
 use std::{
     collections::VecDeque,
@@ -71,7 +72,7 @@ struct Turn {
     ended: Option<Instant>,
     pid: Option<i32>,
     aim: Option<((u32, u32), Option<Control>)>,
-    wait: Option<Instant>,
+    wait: Option<PostInput>,
     receipts: Vec<String>,
     progress: crate::session::Progress,
 }
@@ -193,16 +194,18 @@ impl Turn {
             });
         });
     }
-    fn confirmed(&mut self, frame: &Frame) -> bool {
-        let Some(after) = self.wait else { return true };
-        if frame.started < after {
-            return false;
+    fn confirmed(&mut self, frame: &Frame) -> Result<bool> {
+        let Some(wait) = &mut self.wait else {
+            return Ok(true);
+        };
+        if !wait.ready(frame)? {
+            return Ok(false);
         }
         self.pid = Some(frame.pid);
         self.wait = None;
         self.trace.mark("frame.live");
         timing!("OSKV voice · post_input frame={}", frame.number);
-        true
+        Ok(true)
     }
     fn advance(
         &mut self,
@@ -212,7 +215,7 @@ impl Turn {
         dialogue: &Dialogue,
         allowed: impl Fn((u32, u32)) -> bool,
     ) -> Result<Option<Event>> {
-        if !self.confirmed(&frame) {
+        if !self.confirmed(&frame)? {
             return Ok(None);
         }
         if self.live.sent.is_some_and(|at| frame.started <= at) {
@@ -313,12 +316,18 @@ impl Turn {
                 drop(dispatch);
                 reply.trace.input(action.kind(), first, true);
                 let previous = action.description();
+                let click = matches!(action, Action::Click { .. });
                 self.live.commit(action);
                 self.pending = None;
                 self.receipts.push(format!(
                     "{previous} already sent. Check the screen and continue without repeating it."
                 ));
-                self.wait = Some(Instant::now() + post_input_delay(target, &self.live));
+                self.wait = Some(PostInput::new(
+                    Instant::now() + post_input_delay(target, &self.live),
+                    frame.pid,
+                    click,
+                    target,
+                ));
                 self.aim = None;
                 timing!(
                     "OSKV voice · click frame={} sent={} is_final={}",
@@ -634,8 +643,8 @@ impl Conversation {
             }
             // A missing post-click frame is a desktop failure. Keep the warm
             // recognizer and never replay the click or use a pre-input frame.
-            if let Some(after) = turn.wait {
-                if after.elapsed() >= crate::frames::FRAME_TIMEOUT {
+            if let Some(wait) = &turn.wait {
+                if wait.after.elapsed() >= crate::frames::FRAME_TIMEOUT {
                     timing!("OSKV video · post_input_timeout");
                     return Ok(Some(Event::Interrupted(NO_POST_INPUT_FRAME)));
                 }

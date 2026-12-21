@@ -82,6 +82,7 @@ impl Reader {
         let latest = Rc::new(RefCell::new(None));
         let destination = latest.clone();
         let size = portal.monitor.size;
+        let source = portal.clone();
         let listener = stream
             .add_local_listener::<VideoInfoRaw>()
             .param_changed(|_, info, id, param| {
@@ -106,6 +107,11 @@ impl Reader {
                 let start = chunk.offset() as usize;
                 let end = start + chunk.size() as usize;
                 let stride = chunk.stride();
+                let raw = info.size();
+                if !source.pointer.bind((raw.width, raw.height)) {
+                    *destination.borrow_mut() = None;
+                    return;
+                }
                 *destination.borrow_mut() = data
                     .data()
                     .and_then(|bytes| bytes.get(start..end))
@@ -191,8 +197,8 @@ fn formats() -> Option<Vec<u8>> {
     )
 }
 
-// Sample in the same logical units that NotifyPointerMotionAbsolute expects,
-// even when Mutter streams a physical HiDPI framebuffer with padded rows.
+// The planner and accessibility hit tests share logical monitor coordinates.
+// Only the portal writer converts them back to stream coordinates.
 fn rgb(
     data: &[u8],
     stride: i32,

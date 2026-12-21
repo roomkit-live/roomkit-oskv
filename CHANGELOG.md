@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On scaled GNOME displays, clicks and scrolls now reach the point shown by OSKV. After a verified dock click, OSKV waits for the application to appear before planning the next gesture.
+- Keep the Linux pointer halo out of target checks during repeated scrolls. Request one fresh plan if the model proposes an unsupported key for scrolling.
 - Add named OpenAI-compatible connections with Keychain tokens, searchable RoomKit model discovery and a model selection per connection.
 - Share the RoomKit client across voice previews and commands in the same call to avoid repeated Keychain prompts.
 - Keep displayed voice replies intact across follow-ups so contact details in the middle of an answer stay available when switching apps.

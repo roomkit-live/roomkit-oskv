@@ -28,20 +28,18 @@ impl Portal {
             .map_err(|_| FAILED)
         })
     }
-    pub(super) fn motion(&self, (x, y): (u32, u32)) -> Result<()> {
-        if x >= self.monitor.size.0 || y >= self.monitor.size.1 {
-            return Err(FAILED);
-        }
+    pub(super) fn motion(&self, point: (u32, u32)) -> Result<()> {
+        let motion = self.pointer.motion(point).ok_or(FAILED)?;
+        let (x, y) = motion.absolute;
         self.notify(
             "NotifyPointerMotionAbsolute",
-            (
-                &self.path,
-                Options::new(),
-                self.monitor.node,
-                f64::from(x),
-                f64::from(y),
-            ),
-        )
+            (&self.path, Options::new(), self.monitor.node, x, y),
+        )?;
+        let (dx, dy) = motion.remaining;
+        if dx != 0.0 || dy != 0.0 {
+            self.notify("NotifyPointerMotion", (&self.path, Options::new(), dx, dy))?;
+        }
+        Ok(())
     }
     fn button(&self, button: i32, down: bool) -> Result<()> {
         self.notify(

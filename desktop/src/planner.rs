@@ -131,6 +131,9 @@ impl Planner {
     pub fn record_rejected_scroll(&mut self) {
         self.history.push("Scroll rejected before delivery. No input sent. Choose a point inside the visible content and a nonzero distance within the scroll tool's limits.".into());
     }
+    pub fn record_rejected_press(&mut self) {
+        self.history.push("Unsupported key rejected before delivery. No input sent. For scrolling use scroll over the intended pane. Otherwise use only a supported key for the requested action or explain the limitation. Never repeat the rejected shortcut.".into());
+    }
     pub fn record_scroll_reversal(&mut self) {
         self.history.push("Another scroll reversal was withheld. No input sent. Check the current image. Do not reverse again in this pane without a new instruction. Use the visible target, finish if done, or ask the user which way to scroll.".into());
     }
@@ -437,6 +440,11 @@ fn tools(voice: bool) -> Vec<AiTool> {
         let def = gesture.definition();
         let mut tool = AiTool::new(&def.name, &def.description).expect("static gesture name");
         let mut schema = def.input_schema.clone();
+        if def.name == "press" {
+            schema["properties"]["key"]["description"] = json!(
+                "One letter a-z, digit 0-9, [, ], return, escape, tab, backspace, space, left, right, up or down. Optional modifiers cmd, alt, shift joined with +. Use the scroll tool to scroll."
+            );
+        }
         if classified(&def.name) {
             schema["properties"]["effect"] = json!({
                 "type":"string", "enum":["normal","delete","discard","send_message","send_email"],
@@ -633,6 +641,7 @@ mod tests {
         model.record_confirmation("Discard game");
         model.record_sheet_result(SheetResult::WindowGone);
         model.record_rejected_scroll();
+        model.record_rejected_press();
         model.record(&Action::Scroll {
             x: 8,
             y: 7,
@@ -655,6 +664,7 @@ mod tests {
                 "Use the last tab",
                 "Tab opened",
                 "Scroll rejected before delivery. No input sent.",
+                "Unsupported key rejected before delivery. No input sent.",
                 "Sent scroll down (+6 lines) at (8, 7).",
                 "Sent scroll up (-2 lines) at (8, 7).",
                 "Another scroll reversal was withheld. No input sent.",
