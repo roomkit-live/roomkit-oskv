@@ -8,6 +8,7 @@ Use an Apple silicon Mac with macOS 14 or later, Xcode Command Line Tools and ru
 
 ```sh
 make all
+make msrv
 cargo install cargo-deny --version 0.20.2 --locked
 make deny
 make demo

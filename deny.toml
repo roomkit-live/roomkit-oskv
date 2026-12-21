@@ -1,5 +1,5 @@
 [graph]
-targets = ["aarch64-apple-darwin"]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
 
 [advisories]
 yanked = "deny"
@@ -11,6 +11,11 @@ ignore = [
     { id = "RUSTSEC-2026-0543", reason = "Unmaintained chrono via Cua's Regorus dependency. No maintained version." },
     { id = "RUSTSEC-2026-0555", reason = "Unmaintained chrono-tz via Cua's Regorus dependency. No maintained version." },
     { id = "RUSTSEC-2024-0449", reason = "Unmaintained unsafe-libyaml via Cua's serde_yaml_ng and Regorus. OSKV loads no Cua policy files." },
+    # Linux only. zbus 6 absorbs these crates. AccessKit and atspi still need
+    # zbus 5. Remove the three entries once eframe and atspi migrate.
+    { id = "RUSTSEC-2026-0370", reason = "Unmaintained zvariant via zbus 5. No maintained version." },
+    { id = "RUSTSEC-2026-0371", reason = "Unmaintained zbus_names via zbus 5. No maintained version." },
+    { id = "RUSTSEC-2026-0372", reason = "Unmaintained zvariant_derive via zbus 5. No maintained version." },
 ]
 
 [licenses]
@@ -18,6 +23,10 @@ allow = [
     "Apache-2.0", "MIT", "MIT-0", "Zlib",
     "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "OFL-1.1",
     "MPL-2.0", "Ubuntu-font-1.0", "CDLA-Permissive-2.0",
+]
+# Build dependency of the PipeWire bindings. Nothing ships in the app.
+exceptions = [
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]
 
 [bans]

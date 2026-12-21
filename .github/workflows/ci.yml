@@ -34,6 +34,28 @@ jobs:
           ./oskv debug --version
           ./oskv debug --help
 
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the libraries listed in the README
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config libasound2-dev libdbus-1-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libclang-dev
+      - name: Set up the pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Check formatting, lint and test both languages
+        run: make all
+      - name: Check the minimum supported Rust version
+        run: |
+          rustup toolchain install "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' desktop/Cargo.toml)" --profile minimal
+          make msrv
+
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 15
