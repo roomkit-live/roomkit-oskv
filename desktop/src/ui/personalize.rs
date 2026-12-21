@@ -8,7 +8,14 @@ pub(super) fn shortcut_name(key: HotKey) -> String {
     let mut parts = Vec::new();
     for (flag, label) in [
         (Mods::CONTROL, "Ctrl"),
-        (Mods::ALT, "Option"),
+        (
+            Mods::ALT,
+            if cfg!(target_os = "linux") {
+                "Alt"
+            } else {
+                "Option"
+            },
+        ),
         (Mods::SHIFT, tr("Shift")),
         (Mods::SUPER, "Cmd"),
     ] {
@@ -92,8 +99,7 @@ impl App {
             self.recording_shortcut = false;
             return;
         }
-        // Carbon registers physical key codes. Consume the chord so it
-        // cannot also edit the text or activate a focused button.
+        // Consume the chord so it cannot also edit text or activate a focused button.
         let candidate = ui.input_mut(|i| {
             let mut candidate = None;
             i.events.retain(|event| match event {

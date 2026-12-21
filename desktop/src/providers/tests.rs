@@ -102,3 +102,98 @@ fn api_key_mode_still_uses_the_same_responses_planner() {
     assert_eq!(config.api, OpenAiApi::Responses);
     assert!(config.vision);
 }
+
+struct Conversation {
+    voice: bool,
+    unsolicited_click: bool,
+}
+
+impl HttpTransport for Conversation {
+    fn send(&self, _: reqwest::Client, request: reqwest::Request) -> HttpTransportFuture<'_> {
+        Box::pin(async move {
+            let body: Value =
+                serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+            let input = body["input"].to_string();
+            assert!(input.contains("What is the capital?"));
+            assert!(input.contains("Keep it short"));
+            assert!(!input.contains("input_image") && !input.contains("data:image"));
+            assert!(!input.contains("private receipt"));
+            assert_eq!(body["store"], false);
+            assert_eq!(body["stream"], true);
+            let tools = body["tools"].as_array().unwrap();
+            if self.voice {
+                assert!(input.contains("Canada"));
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0]["name"], "end_voice_session");
+            } else {
+                assert!(tools.is_empty());
+            }
+            let output = if self.unsolicited_click {
+                json!({"type":"function_call","id":"fc_test","call_id":"test",
+                    "name":"click","arguments":"{}","status":"completed"})
+            } else {
+                json!({"type":"message","id":"msg","role":"assistant","status":"completed",
+                    "content":[{"type":"output_text","text":"Ottawa.","annotations":[]}]})
+            };
+            let event = json!({"type":"response.completed","response":{
+                "id":"resp_test","status":"completed","model":DEFAULT_MODEL,
+                "output":[output],"usage":{"input_tokens":12,"output_tokens":5}
+            }});
+            let mut data = String::new();
+            if !self.unsolicited_click {
+                for delta in ["Otta", "wa."] {
+                    let part = json!({"type":"response.output_text.delta","item_id":"msg",
+                        "output_index":0,"content_index":0,"delta":delta});
+                    data.push_str(&format!("data: {part}\n\n"));
+                }
+            }
+            data.push_str(&format!("data: {event}\n\n"));
+            Ok(http::Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(data)
+                .unwrap()
+                .into())
+        })
+    }
+}
+
+#[test]
+fn conversation_streams_typed_and_spoken_replies_without_desktop_tools_or_images() {
+    use crate::session::{Event, Job, Outcome};
+    for (voice, unsolicited_click) in [(false, false), (true, false), (true, true)] {
+        let job = Job::conversation(move || {
+            let config =
+                configuration(DEFAULT_MODEL, None, || Ok("fixture-key".to_owned().into()))?;
+            let _enter = crate::runtime().enter();
+            let transport = Arc::new(Conversation {
+                voice,
+                unsolicited_click,
+            });
+            let client = OpenAi::with_transport(config, transport).unwrap();
+            let text = "What is the capital?".to_string();
+            let command = if voice {
+                Command::Transcript {
+                    text,
+                    receipts: vec!["private receipt".into()],
+                    dialogue: "Canada".into(),
+                }
+            } else {
+                Command::Text(text)
+            };
+            Ok(Planner::new(Arc::new(client), command).with_preferences("Keep it short".into()))
+        });
+        let mut streamed = String::new();
+        loop {
+            match job.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::Text(delta) => streamed.push_str(&delta),
+                Event::Finished(Ok(Outcome::Reply(answer))) if !unsolicited_click => {
+                    assert_eq!(streamed, "Ottawa.");
+                    assert_eq!(answer, streamed);
+                    break;
+                }
+                Event::Finished(Err(_)) if unsolicited_click => break,
+                _ => panic!("unexpected conversation event"),
+            }
+        }
+    }
+}

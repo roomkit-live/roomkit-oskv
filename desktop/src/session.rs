@@ -112,6 +112,26 @@ impl Job {
             ))
         })
     }
+    // Conversation jobs own no frame reader and have no dispatch or approval path.
+    pub fn conversation(build: impl FnOnce() -> Result<Planner> + Send + 'static) -> Self {
+        Self::spawn(move |worker| {
+            let model = build()?;
+            worker.check()?;
+            let reply = model.converse(|text| {
+                worker.check()?;
+                worker
+                    .tx
+                    .send(Event::Text(text.to_owned()))
+                    .map_err(|_| STOP)
+            })?;
+            match reply {
+                Decision::Done(text) => Ok(Outcome::Reply(text)),
+                Decision::HangUp => Ok(Outcome::HangUp),
+                _ => Err("Unexpected response. Command stopped."),
+            }
+        })
+    }
+
     // A speculative voice turn may compute its first decision, but it cannot
     // present it or send input until the same utterance reaches the endpoint.
     pub fn prepare(
@@ -123,8 +143,7 @@ impl Job {
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         let mut job = Self::spawn(move |worker| {
-            let mut model = Planner::new(crate::providers::planner(&preferences.model)?, command)
-                .with_preferences(preferences.instructions);
+            let mut model = Planner::configured(command, preferences)?;
             worker.run(&mut model, review, rx, initial, video)
         });
         job.commit = Some(tx);

@@ -202,7 +202,7 @@ impl App {
     pub(super) fn show_approval(&mut self, ctx: &Context, request: Approval) {
         let point = request
             .point
-            .or_else(|| self.cursor.as_ref().map(platform::Cursor::mouse_point))
+            .or_else(|| self.cursor.as_ref().and_then(overlay::Cursor::mouse_point))
             .unwrap_or_else(|| {
                 ctx.input(|i| {
                     let center = i.viewport().monitor_size.unwrap_or(vec2(1024., 768.)) * 0.5;

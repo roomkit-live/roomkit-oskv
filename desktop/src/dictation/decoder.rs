@@ -8,17 +8,25 @@ type Chunk = (bool, Vec<i16>);
 pub(super) struct Decoder {
     pub input: audio::Sender<Chunk>,
     pub output: Receiver<(bool, String)>,
-    pub warming: Option<Receiver<()>>,
+    pub warming: Option<Receiver<Result<()>>>,
     pub task: Option<JoinHandle<()>>,
 }
 impl Decoder {
     pub fn start() -> Result<Self> {
-        let provider = crate::providers::speech()?;
+        let files = crate::speech_setup::Installation::discover()?;
+        files.require_files()?;
         let (input, rx) = audio::channel(384);
         let (tx, output) = mpsc::channel();
         let (ready, warming) = mpsc::channel();
         let task = crate::runtime().spawn(async move {
-            if provider.warmup().await.is_ok() && ready.send(()).is_ok() {
+            let provider = match crate::providers::speech_for_capture(files).await {
+                Ok(provider) => provider,
+                Err(error) => {
+                    let _ = ready.send(Err(error));
+                    return;
+                }
+            };
+            if provider.warmup().await.is_ok() && ready.send(Ok(())).is_ok() {
                 timing!("OSKV speech · ready");
                 recognize(&provider, rx, tx).await;
             }

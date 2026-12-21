@@ -356,7 +356,7 @@ impl App {
             Page::Settings => tr("Changes take effect immediately."),
             Page::Voice => tr("You can type while voice setup runs."),
             Page::Keys | Page::Edit(_) => tr("Credentials are stored in the system keychain."),
-            Page::Personalize | Page::Model => tr("Changes are saved on this Mac."),
+            Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
             Page::Feedback => tr("Nothing is sent automatically."),
             _ => "OSKV  ·  © 2026 Sylvain Boily",
         };
@@ -451,7 +451,7 @@ mod tests {
             Page::Confirm,
         ] {
             app.navigate(page);
-            let frame = ctx.run(RawInput::default(), |ctx| app.layout(ctx));
+            let frame = ctx.run(RawInput::default(), |ctx| app.layout(ctx, 0.));
             let commands = &frame.viewport_output[&ViewportId::ROOT].commands;
             let expected = if matches!(page, Page::Bar | Page::Confirm) {
                 WindowLevel::AlwaysOnTop

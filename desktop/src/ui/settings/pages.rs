@@ -26,6 +26,10 @@ fn meta() -> String {
 }
 impl App {
     pub(super) fn general(&mut self, ui: &mut Ui) {
+        if !platform::DESKTOP_CONTROL {
+            self.conversation_settings(ui);
+            return;
+        }
         heading(
             ui,
             tr("General"),
@@ -108,6 +112,39 @@ impl App {
             }
         }
     }
+    fn conversation_settings(&mut self, ui: &mut Ui) {
+        heading(
+            ui,
+            tr("General"),
+            tr("Ask OSKV a question by voice or keyboard."),
+        );
+        section(ui, tr("Conversation"));
+        let [shortcut, desktop] = rows(
+            ui,
+            [
+                (
+                    tr("Voice shortcut"),
+                    tr("Start or end a conversation from the bar."),
+                ),
+                (
+                    tr("Desktop control"),
+                    tr("OSKV cannot see your screen or control your desktop."),
+                ),
+            ],
+        );
+        if link_row(
+            ui,
+            shortcut,
+            tr("Change shortcut"),
+            &self.shortcut_status(),
+            ACCENT,
+            Icon::Chevron,
+        ) {
+            self.navigate(Page::Personalize);
+        }
+        value(ui, desktop, tr("Unavailable"), SECONDARY);
+    }
+
     pub(super) fn key_editor(&mut self, ui: &mut Ui, p: Provider) {
         let saved = self.key_saved;
         let verb = if self.remove {
@@ -121,7 +158,7 @@ impl App {
             ui,
             &format!("{verb} {} {}", tr("the key"), p.name()),
             if self.remove {
-                tr("The key will be removed from this Mac’s keychain.")
+                tr("The key will be removed from the system keychain.")
             } else if self.demo() {
                 tr("Local demo. Use a placeholder.")
             } else {
@@ -294,7 +331,11 @@ impl App {
         heading(
             ui,
             tr("About"),
-            tr("Use OSKV to control your computer by voice or keyboard."),
+            if platform::DESKTOP_CONTROL {
+                tr("Use OSKV to control your computer by voice or keyboard.")
+            } else {
+                tr("Ask OSKV a question by voice or keyboard.")
+            },
         );
         section(ui, tr("OSKV by RoomKit"));
         let [v, sys] = rows(

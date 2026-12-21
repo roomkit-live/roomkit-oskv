@@ -4,11 +4,25 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-orange.svg)](desktop/Cargo.toml)
 
-OSKV is a desktop assistant for Apple silicon Macs. Type or speak a request in English or French, watch the pointer and approve actions next to their targets. You can interrupt a task or correct it while it runs.
+OSKV is a desktop assistant for English and French. On Apple silicon Macs, type or speak a request, watch the pointer and approve actions next to their targets. On [Linux](#linux-conversation), ask questions by keyboard or voice and read the replies in a floating bubble.
 
 **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · [Release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0) · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Website](https://www.roomkit.live/oskv/)
 
-## Install or update
+## Linux conversation
+
+Build from source with [Rust via rustup](https://rustup.rs/), a C++ compiler, CMake, pkg-config and the ALSA and D-Bus development libraries. On Ubuntu, install `build-essential cmake pkg-config libasound2-dev libdbus-1-dev`. Use a desktop session with a Secret Service keyring for saved credentials.
+
+1. Run `./oskv` from the checkout. Choose **Sign in with ChatGPT** or add an OpenAI API key. Select **Conversation model** if your account needs a different model. Click **Done**.
+2. Type a question and press **Enter**. The white bubble shows the reply as it arrives and keeps the latest four lines visible. Press **Esc** in the bar to cancel or dismiss it.
+3. For voice input, click the waveform. If prompted, download the [local speech model](docs/models.md#speech-on-linux), return to the bar and click again. Wait for **Listening** and speak. Pause to send each question. Use the red phone button or **Esc** to stop listening. **Ctrl + Space** also toggles listening where X11 shortcuts are available.
+
+OpenAI receives text, including final transcripts, custom instructions and recent voice context. Audio stays local. Linux conversation has no screen capture, desktop actions or spoken playback. With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. The halo follows your mouse. Replies stay where they opened and let clicks pass through. If a reply would cover the input, it appears in the middle of the screen and the bar stays in place.
+
+XWayland can lose track of the mouse over native Wayland windows. While the position is unavailable, the halo disappears and new replies open in the middle of the screen. Tracking resumes when the mouse returns to an X11 window. On native Wayland or without a compositor, the bubble appears below the bar. Wayland controls window placement and stacking. OSKV reads the GNOME animation preference at startup when available.
+
+Use `./oskv demo` for an offline simulation without a microphone or account.
+
+## Install or update on macOS
 
 Requires **macOS 14 or later on Apple silicon**. Quit any running copy of OSKV, unzip the download and move **OSKV.app** to Applications. Replace the previous app if prompted. Open OSKV from Applications. The app is signed with Developer ID and notarized by Apple.
 
@@ -16,7 +30,7 @@ Requires **macOS 14 or later on Apple silicon**. Quit any running copy of OSKV, 
 
 For future updates, choose **Settings → About → View releases**. To receive notifications, select **Watch → Custom → Releases** on the [GitHub repository](https://github.com/roomkit-live/roomkit-oskv).
 
-## Your first request
+## Your first request on macOS
 
 **Before using live control**, move private information off the main display. OSKV can use your real mouse and keyboard. OpenAI receives screen images, requests, recent context and custom instructions. Speech recognition runs on your Mac. Transcripts, including partial phrases when early planning is enabled, can go to OpenAI.
 
@@ -25,7 +39,7 @@ For future updates, choose **Settings → About → View releases**. To receive 
 3. **Allow desktop control.** Under **Settings → General**, grant Screen Recording and Accessibility in macOS System Settings. Reopen OSKV if macOS requests it.
 4. **Try typing first.** Open a blank TextEdit document, then type “Write a two-line welcome note in this document” in the OSKV bar. Review the proposed target. Press and release **Tab** to approve a gesture or press **Esc** to cancel.
 
-## Add voice input
+## Add voice input on macOS
 
 Voice is optional. The Cohere Transcribe 2.0 model needs about 2.1 GB plus space for the runtime and caches. OSKV handles the installation, including Python and uv if needed.
 
@@ -45,7 +59,7 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 
 ## Build from source
 
-Install Xcode Command Line Tools and [Rust via rustup](https://rustup.rs/). Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
+Install [Rust via rustup](https://rustup.rs/) and, on macOS, Xcode Command Line Tools. Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
 
 On macOS, RoomKit Tools runs [Cua Driver 0.82.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.82.0) inside OSKV for mouse and keyboard input. There is no separate driver installation or service to start. The optional local speech runtime has its own setup.
 
@@ -57,7 +71,7 @@ cd roomkit-oskv
 
 Type a sample request and press Return. Try **Tab** to approve and **Esc** to cancel. The demo simulates approval without a key, model request, microphone or desktop input.
 
-To run live control, build and open the local app.
+To run live control on macOS, build and open the local app.
 
 ```sh
 ./scripts/bundle.sh --local

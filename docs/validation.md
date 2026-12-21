@@ -16,7 +16,20 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
   --ignored roomkit_streams_before discarded_final_cannot_become synthetic_speech --test-threads=1
 ```
 
-## First run
+## Linux conversation
+
+Use `./oskv check-voice` with the [Linux model](models.md#speech-on-linux) installed. On a fresh profile, `./oskv` should open Providers and keys. Connect a test account, type a question and check the reply appears progressively. Click the waveform and wait for Listening. Speak a question and a follow-up. Each pause should produce one reply. Check that Esc releases the microphone and closes the bubble. No screen permissions or gesture prompts should appear. Check `./oskv demo` separately with no credentials.
+
+## Pointer and reply checks
+
+- In `./oskv demo`, type a short request, press Enter and approve with Tab. With the mouse over the input, expect a centered reply and the bar back at its original position. Dismiss it with Esc. Repeat with the mouse well away from the bar. Check that the reply stays at that position when you move the mouse. In both cases the system pointer should stay where you left it.
+- On macOS and composited X11, start simulated listening and move the mouse across the input and away. Check that the cyan halo surrounds the tip of the system cursor. Repeat during a reply, including over its text. Only the halo should follow the mouse.
+- On GNOME with XWayland, move from the OSKV bar to a native Wayland window and back while listening. If the mouse position is unavailable, the halo should disappear and resume at the new position on return. A reply already on screen should stay put. A new reply should open centered while the position is unknown.
+- On macOS and composited X11 or XWayland, check near the corners at normal and high display scales. Click a harmless control behind the bubble. It should receive the click. The overlay should never acquire focus.
+- Try a reply longer than four lines. Check the newest line remains visible, the bar stays put as the text grows and the bubble eventually disappears. With reduced motion enabled, restart and check the text appears without the typewriter effect.
+- On native Wayland or X11 without compositing, confirm the same text and badge appear below the input. No second window should open.
+
+## First run on macOS
 
 Use a clean macOS account with no adjacent RoomKit checkouts. Run `./oskv demo` before adding credentials. Verify that you can approve or cancel a simulated request. Check that typing works without a speech installation. Change the model, restart, verify the saved ID and confirm that a temporary `OSKV_MODEL` takes precedence without replacing the preference.
 

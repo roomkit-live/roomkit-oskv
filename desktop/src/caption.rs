@@ -47,7 +47,6 @@ impl Caption {
         &self.formatted.text[..self.shown]
     }
 
-    #[cfg(target_os = "macos")]
     pub fn styled(&self) -> StyledText {
         self.formatted.prefix(self.shown)
     }

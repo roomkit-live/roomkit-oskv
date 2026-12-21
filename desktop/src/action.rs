@@ -16,8 +16,10 @@ pub enum Delivery {
 
 pub(crate) const INVALID: &str = "This gesture is unsupported. No input sent.";
 const INPUT: &str = "Input interrupted. Check desktop access.";
+#[cfg(target_os = "macos")]
 const KEYBOARD_INTERRUPTED: &str =
     "Keyboard input interrupted. Release any held keys and check the active field.";
+#[cfg(target_os = "macos")]
 const INPUT_DENIED: &str = "Allow OSKV to control the Mac in Accessibility settings.";
 pub const STALE: &str = "Target changed. Remaining gestures cancelled.";
 

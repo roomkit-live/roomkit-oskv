@@ -3,14 +3,33 @@ use super::*;
 use crate::providers;
 use std::sync::mpsc;
 
+fn model_label() -> &'static str {
+    if platform::DESKTOP_CONTROL {
+        tr("Planning model")
+    } else {
+        tr("Conversation model")
+    }
+}
+
 impl App {
     pub(super) fn providers(&mut self, ui: &mut Ui) {
         heading(
             ui,
             tr("Providers and keys"),
-            tr("OpenAI receives text and screen images. Audio stays on this Mac."),
+            if platform::DESKTOP_CONTROL {
+                tr("OpenAI receives text and screen images. Audio stays on this Mac.")
+            } else {
+                tr("Audio stays on this computer. OpenAI receives text only.")
+            },
         );
-        section(ui, tr("Desktop control"));
+        section(
+            ui,
+            if platform::DESKTOP_CONTROL {
+                tr("Desktop control")
+            } else {
+                tr("Conversation")
+            },
+        );
         let override_active = !self.demo() && providers::model_override().is_some();
         let model = if override_active {
             providers::model_name(&self.preferences.model)
@@ -32,7 +51,7 @@ impl App {
             [
                 ("ChatGPT", self.account_label()),
                 ("OpenAI", key_hint),
-                (tr("Planning model"), &preview),
+                (model_label(), &preview),
             ],
         );
         self.account_row(ui, account);
@@ -61,7 +80,7 @@ impl App {
         } else if link_row(
             ui,
             selection,
-            tr("Planning model"),
+            model_label(),
             tr("Change"),
             ACCENT,
             Icon::Chevron,
@@ -75,8 +94,12 @@ impl App {
     pub(super) fn model_editor(&mut self, ui: &mut Ui) {
         heading(
             ui,
-            tr("Planning model"),
-            tr("Use a Responses model with vision, strict tools and low reasoning effort."),
+            model_label(),
+            if platform::DESKTOP_CONTROL {
+                tr("Use a Responses model with vision, strict tools and low reasoning effort.")
+            } else {
+                tr("Use a Responses model with streaming and low reasoning effort.")
+            },
         );
         section(ui, tr("OpenAI model ID"));
         let r = block(ui, 46.);

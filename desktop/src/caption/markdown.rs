@@ -29,7 +29,6 @@ impl StyledText {
         }
     }
 
-    #[cfg(target_os = "macos")]
     pub fn prefix(&self, end: usize) -> Self {
         let spans = self
             .spans

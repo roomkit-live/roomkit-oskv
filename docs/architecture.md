@@ -7,7 +7,7 @@ The desktop application owns the user experience, the current task and consent. 
 | Provider construction, model selection, speech paths and key lookup | `desktop/src/providers.rs`, `config.rs` and `speech_setup.rs` |
 | Audio device, channel conversion and resampling | RoomKit Providers `LocalMicSource` via `AudioCaptureSource` |
 | Utterance boundaries, silence, corrections and turn timing | OSKV `voice.rs`, `intent.rs` and `dictation/` |
-| Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` |
+| Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` on macOS or `TranscribeCppSttProvider` on Linux |
 | Browser sign-in, token rotation, plan catalog and revocation | RoomKit Auth `ChatGpt` via `desktop/src/chatgpt.rs` |
 | HTTP, bearer credentials, streaming events and function schemas on the wire | RoomKit Providers `OpenAi` via `DynAiProvider` |
 | Instructions, streaming checks, consent fields and evidence | OSKV `planner.rs` and `prompt.txt` |
@@ -18,7 +18,19 @@ The desktop application owns the user experience, the current task and consent. 
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session.rs`, `session/progress.rs` and `confirmation.rs` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
 
-## From speech to a decision
+## Pointer and replies
+
+`caption.rs` owns the incoming Markdown, grapheme timing and expiry. In `ui/overlay/`, the shared `Cursor` tracks the mouse during listening, work and replies. An explicit gesture can move the virtual pointer to a target. The halo is centered on the mouse hotspot. The reply and its badge stay anchored where the first letter appeared, even as the mouse crosses monitors. Neither overlay moves the system pointer.
+
+The shared scene uses logical points and clips text to the newest four lines. If the largest visible reply, badge or initial halo would overlap the input, the reply and badge open together in the center of the work area, clear of a manually positioned bar. Gesture targets can still move the bar out of the way.
+
+The `Host` adapter reports the mouse position and manages separate nonactivating windows for the pointer and reply. Each `Canvas` draws the shared scene with native glyph metrics. AppKit uses the rounded system font. The X11 host verifies that each transparent egui viewport has an empty input region before mapping it. On rootless XWayland the last coordinates can be stale when the pointer leaves all X11 windows. The host reports no position in that case. The shared cursor pauses the halo and centers new replies until the next valid position. On native Wayland, without a compositor or if the host fails, egui draws the same bubble under the bar. Neither adapter can dispatch a gesture.
+
+## Linux conversation
+
+The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. The job has no screen reader, gesture tools or input writer. A spoken request can use the single end-listening tool. The explicit `demo` command still uses simulated approvals on both platforms.
+
+## From speech to a desktop decision on macOS
 
 1. The UI warms the local recognizer before opening the microphone. Each utterance has a separate stream. OSKV uses Earshot to time the start, pauses and endpoint. A new hypothesis replaces the previous one.
 2. Dictation can prepare a proposal against the latest image. With full review turned off, ordinary pointer actions may run early through the same UI writer. Preparation during another task cannot send input. A new stop or redirection takes priority over a queued proposal.
