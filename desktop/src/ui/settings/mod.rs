@@ -3,6 +3,7 @@ mod account;
 mod controls;
 mod models;
 mod pages;
+mod usage;
 mod voice;
 pub(super) use account::AccountTask;
 pub(super) use voice::VoiceSetup;
@@ -15,6 +16,8 @@ use controls::*;
 pub(super) struct State {
     pub query: String,
     pub license_open: bool,
+    period: crate::usage::Period,
+    erase_history: bool,
     models: Vec<roomkit_auth::Model>,
     listing: Option<std::sync::mpsc::Receiver<Result<Vec<roomkit_auth::Model>>>>,
 }
@@ -34,7 +37,7 @@ struct Section {
     keywords: &'static str,
 }
 
-const SECTIONS: [Section; 6] = [
+const SECTIONS: [Section; 7] = [
     Section {
         page: Page::Settings,
         title: "General",
@@ -62,6 +65,13 @@ const SECTIONS: [Section; 6] = [
         group: WORKSPACE,
         glyph: Icon::Wave,
         keywords: "voice microphone speech mlx cohere transcription download model install",
+    },
+    Section {
+        page: Page::Usage,
+        title: "Usage and cost",
+        group: WORKSPACE,
+        glyph: Icon::Usage,
+        keywords: "usage cost price tokens cache requests previews billing history",
     },
     Section {
         page: Page::Feedback,
@@ -205,6 +215,7 @@ impl App {
                             Page::Keys => self.providers(ui),
                             Page::Model => self.model_editor(ui),
                             Page::Voice => self.voice_settings(ui),
+                            Page::Usage => self.usage_page(ui),
                             Page::Personalize => self.personalization(ui),
                             Page::Edit(p) => self.key_editor(ui, p),
                             Page::Feedback => self.report(ui),
@@ -354,6 +365,7 @@ impl App {
         let hint = match self.page {
             _ if self.demo() => tr("Local demo. Settings are temporary."),
             Page::Settings => tr("Changes take effect immediately."),
+            Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
             Page::Voice => tr("You can type while voice setup runs."),
             Page::Keys | Page::Edit(_) => tr("Credentials are stored in the system keychain."),
             Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
@@ -533,8 +545,10 @@ mod tests {
         assert_eq!(matching("API KEYS"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
+        assert_eq!(matching("tokens"), [Page::Usage]);
         assert_eq!(matching("telemetry"), [Page::Settings]);
         if crate::i18n::language() == "fr" {
+            assert_eq!(matching("cout jetons"), [Page::Usage]);
             assert_eq!(matching("telemetrie"), [Page::Settings]);
         }
         assert_eq!(matching("download cohere"), [Page::Voice]);

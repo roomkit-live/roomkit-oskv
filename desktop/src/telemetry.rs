@@ -43,6 +43,8 @@ struct Row {
     first_in_call: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<crate::usage::Sample>,
 }
 
 #[derive(Debug)]
@@ -59,6 +61,9 @@ struct Sink {
 
 #[derive(Clone, Debug, Default)]
 pub struct Trace {
+    // Follow the command even when detailed timing export is disabled.
+    pub meter: Option<mpsc::Sender<crate::usage::Message>>,
+    preview: bool,
     sink: Option<Arc<Sink>>,
     turn: u64,
     request: u64,
@@ -173,11 +178,11 @@ impl Drop for Recording {
 
 impl Trace {
     pub fn turn(&self, event: &'static str) -> Self {
-        let Some(sink) = &self.sink else {
-            return Self::default();
-        };
         let trace = Self {
-            turn: sink.next_turn.fetch_add(1, Relaxed),
+            turn: self
+                .sink
+                .as_ref()
+                .map_or(0, |s| s.next_turn.fetch_add(1, Relaxed)),
             ..self.clone()
         };
         trace.mark(event);
@@ -185,15 +190,41 @@ impl Trace {
     }
 
     pub fn request(&self, event: &'static str) -> Self {
-        let Some(sink) = &self.sink else {
-            return Self::default();
-        };
         let trace = Self {
-            request: sink.next_request.fetch_add(1, Relaxed),
+            preview: event == "llm.preview",
+            request: self
+                .sink
+                .as_ref()
+                .map_or(0, |s| s.next_request.fetch_add(1, Relaxed)),
             ..self.clone()
         };
         trace.mark(event);
         trace
+    }
+
+    pub fn account(
+        &self,
+        counts: crate::usage::Counts,
+        provider: &dyn roomkit_ai::DynAiProvider,
+        access: crate::usage::Access,
+    ) {
+        if self.sink.is_none() && self.meter.is_none() {
+            return;
+        }
+        let usage = counts.sample(provider, access, self.preview);
+        if self.sink.is_some() {
+            self.emit(
+                Instant::now(),
+                Row {
+                    event: "llm.usage",
+                    usage: Some(usage.clone()),
+                    ..Default::default()
+                },
+            );
+        }
+        if let Some(tx) = &self.meter {
+            let _ = tx.send(crate::usage::Message::Request(usage));
+        }
     }
 
     pub fn link(&self, event: &'static str, other: &Self) {

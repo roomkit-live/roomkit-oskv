@@ -57,11 +57,19 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 - Say “stop” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
 - Voice context covers up to eight recent successful exchanges. Muting or hanging up clears it. Local preferences and the OpenAI connection persist.
 
+## Check model usage and cost
+
+Open **Settings → Usage and cost** to see token counts and an estimate in USD since launch. The page works with timing logs turned off. It separates uncached input, cached input and output. The voice preview subtotal shows how much of the total came from early requests, including those that never produced a gesture.
+
+OSKV applies the standard API price in RoomKit's bundled model catalog to each request. For a ChatGPT connection, the number shows what the same usage would cost at API rates. [ChatGPT and API billing are separate](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform). Check [current OpenAI prices](https://developers.openai.com/api/docs/pricing/) and your account for actual charges. Unpriced or interrupted requests may still cost money. OSKV shows how many requests it could price.
+
+**Enable history** starts saving daily totals locally from that point. Choose **Today** or **Last 30 days** to review them after restarting OSKV. The private `usage.json` file sits beside `preferences.json`. It contains daily aggregates by model and access type, including preview subtotals. **Turn off and erase** removes that history after confirmation. The current launch stays in memory until quit. Timing logs have a separate switch and retention policy.
+
 ## Measure response time
 
 **Settings → General → Diagnostics → Local telemetry** is off by default. Turn it on before a session and turn it off to finish the file. **Open telemetry folder** shows the private JSONL files in `~/Library/Logs/OSKV/telemetry/`. The setting survives a restart. Each launch while enabled starts a new file. Delete old files in Finder when you are done.
 
-Telemetry stays on this Mac. It records timings, gesture types and counts. It excludes audio, screenshots, coordinates, typed text, transcripts and keys. It runs independently of the debug launcher.
+Telemetry stays on this Mac. It records timings, gesture types, model IDs, access types, token counts and estimated costs. It excludes audio, screenshots, coordinates, typed text, transcripts and keys. It runs independently of the debug launcher.
 
 From a source checkout, run `python3 scripts/telemetry.py` for the latest session. Add `--timeline` for individual stages or pass a file path to select a session. See [how to read the timings](docs/telemetry.md).
 

@@ -996,7 +996,10 @@ mod tests {
         let (go, start) = mpsc::channel();
         let job = Job::spawn(move |worker| {
             let mut model = Planner::new(
-                Arc::new(roomkit_ai::MockAiProvider::new(Default::default())),
+                (
+                    Arc::new(roomkit_ai::MockAiProvider::new(Default::default())),
+                    crate::usage::Access::Api,
+                ),
                 Command::Transcript {
                     text: "Continue".into(),
                     receipts: vec![],

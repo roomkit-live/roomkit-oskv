@@ -214,7 +214,7 @@ impl App {
                 let text = std::mem::take(&mut self.text);
                 self.submit(Command::Text(
                     text.trim().to_string(),
-                    self.recording.trace.turn("text"),
+                    self.command_trace().turn("text"),
                 ));
             }
         }

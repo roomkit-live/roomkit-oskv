@@ -137,7 +137,7 @@ impl App {
                     if self.preferences.telemetry && !self.recording.active() {
                         tr(crate::telemetry::ERROR)
                     } else {
-                        tr("Save timings and gesture types only on this Mac.")
+                        tr("Save timings, gestures, model usage and costs locally.")
                     },
                 )],
             );

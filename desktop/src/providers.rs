@@ -33,8 +33,15 @@ pub fn model_name(saved: &str) -> Result<String> {
     Ok(id)
 }
 
-pub fn planner(saved: &str) -> Result<Arc<dyn DynAiProvider>> {
-    openai(&model_name(saved)?, chatgpt::account()?.as_ref()).map(|client| Arc::new(client) as _)
+pub fn planner(saved: &str) -> Result<(Arc<dyn DynAiProvider>, crate::usage::Access)> {
+    let model = model_name(saved)?;
+    let account = chatgpt::account()?;
+    let access = if account.is_some() {
+        crate::usage::Access::ChatGpt
+    } else {
+        crate::usage::Access::Api
+    };
+    Ok((Arc::new(openai(&model, account.as_ref())?), access))
 }
 
 // Only an explicit click requests account metadata. A listing does not prove

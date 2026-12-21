@@ -117,6 +117,31 @@ def summarize(rows):
     }
 
 
+def usage_summary(rows):
+    """Show the known subtotal. An older trace has no usage to reconstruct."""
+    samples = {r["request"]: r["usage"] for r in rows if r["event"] == "llm.usage"}
+    if not samples:
+        return None
+    requests = {r["request"] for r in rows if r["event"] == "llm"} | samples.keys()
+    entries = list(samples.values())
+    previews = [u for u in entries if u["preview"]]
+
+    def amount(group):
+        priced = [u["estimated_usd"] for u in group if u["estimated_usd"] is not None]
+        return f"${sum(priced):.8f}" if priced else "—"
+
+    def tokens(key):
+        return sum(u[key] for u in entries)
+
+    priced = sum(u["estimated_usd"] is not None for u in entries)
+    preview_priced = sum(u["estimated_usd"] is not None for u in previews)
+    label = "API equivalent" if any(u["access"] == "chat_gpt" for u in entries) else "API estimate"
+    return (f"uncached {tokens('input_tokens')}  cached {tokens('cache_read_input_tokens')}  "
+            f"output {tokens('output_tokens')}  ·  {label} USD {amount(entries)} "
+            f"({priced}/{len(requests)} priced)  ·  previews incl. {amount(previews)} "
+            f"({preview_priced}/{len(previews)} priced)")
+
+
 def report(rows, detailed=False):
     turns = defaultdict(list)
     for r in rows:
@@ -134,6 +159,9 @@ def report(rows, detailed=False):
         print(f"\n#{turn} {s['mode']}  {s['status']}  ·  model calls {s['models']}  ·  "
               f"previews {s['previews']} ({s['selected']} used)  ·  proposals {s['proposals']}  ·  "
               f"tools executed {s['calls']}  ·  gestures {len(s['inputs'])}")
+        usage = usage_summary(events)
+        if usage:
+            print(f"  {usage}")
         if s["mode"] == "voice":
             print(f"  start → first partial {ms(s['first_partial'])}    end → first target or input {ms(s['cue'])}")
             print(f"  speech start → first gesture {ms(s['onset'])}    "
@@ -162,6 +190,11 @@ def report(rows, detailed=False):
             previous = r["at_us"]
     parallel = overlap(interval(r) for r in rows if r["event"] == "llm")
     print(f"\nSession · concurrent model calls {ms(parallel)} ms")
+    usage = usage_summary(rows)
+    if usage:
+        print(f"Session · {usage}")
+    else:
+        print("No token or cost counters in this trace.")
     if latencies:
         p95 = sorted(latencies)[ceil(0.95 * len(latencies)) - 1]
         print(f"Speech end → first gesture incl. approval · n={len(latencies)}  "
@@ -173,6 +206,12 @@ def timeline(rows):
     for r in sorted(rows, key=lambda item: interval(item)[0]):
         a, b = interval(r)
         extra = r.get("tool", r.get("value", ""))
+        if r["event"] == "llm.usage":
+            u = r["usage"]
+            cost = u["estimated_usd"]
+            price = f"${cost:.8f}" if cost is not None else "—"
+            extra = (f"{u['model']} {u['access']}  in {u['input_tokens']}  "
+                     f"cached {u['cache_read_input_tokens']}  out {u['output_tokens']}  USD {price}")
         print(f"{ms(a):>10} {ms(b):>10} {ms(r.get('duration_us')):>10} "
               f"{r['turn']:>6} {r['request']:>9}   {r['event']} {extra}")
 
