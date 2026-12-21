@@ -50,7 +50,6 @@ fn discarded_final_cannot_become_the_next_command() {
         .copied()
         .map(i16::from_le_bytes)
         .collect();
-    let screen = crate::frames::LiveScreen::produce(|| Ok(None));
     let mut session = Conversation::start().unwrap();
     let child = session.decoder.task.as_ref().unwrap().id();
     session.feed(&pcm[..pcm.len() / 2], false, Some(1)).unwrap();
@@ -63,13 +62,7 @@ fn discarded_final_cannot_become_the_next_command() {
     while session.pending() {
         assert!(Instant::now() < deadline);
         match session
-            .poll(
-                &screen.reader(),
-                Mode::Off,
-                false,
-                &Default::default(),
-                |_| false,
-            )
+            .poll(None, Mode::Off, false, &Default::default(), |_| false)
             .unwrap()
         {
             None => thread::sleep(Duration::from_millis(10)),
@@ -93,7 +86,7 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
     first.wait = Some(Instant::now() - crate::frames::FRAME_TIMEOUT);
     words.send((true, "Find Calculator".into())).unwrap();
     let result = session.poll(
-        &video.reader(),
+        Some(&video.reader()),
         Mode::Live,
         false,
         &Default::default(),
@@ -108,7 +101,7 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
     session.turns.push_back(Turn::new(Some(5)));
     words.send((true, "Next command".into())).unwrap();
     let result = session.poll(
-        &video.reader(),
+        Some(&video.reader()),
         Mode::Off,
         false,
         &Default::default(),
@@ -236,16 +229,11 @@ fn partial() -> Turn {
 
 #[test]
 fn closure_takes_over_before_the_next_gesture_even_with_a_queued_followup() {
-    let screen = crate::frames::LiveScreen::produce(|| Ok(None));
     let poll = |session: &mut Conversation, busy| {
         session
-            .poll(
-                &screen.reader(),
-                Mode::Off,
-                busy,
-                &Default::default(),
-                |_| panic!("unexpected input"),
-            )
+            .poll(None, Mode::Off, busy, &Default::default(), |_| {
+                panic!("unexpected input")
+            })
             .unwrap()
     };
     let (mut session, tx) = Conversation::test_input(2);
@@ -289,7 +277,7 @@ fn stop_retires_a_live_sequence_without_waiting_for_its_frame_or_decoder_final()
     let mut poll = || {
         session
             .poll(
-                &screen.reader(),
+                Some(&screen.reader()),
                 Mode::Live,
                 false,
                 &Default::default(),
@@ -325,7 +313,7 @@ fn a_short_stop_can_turn_into_a_targeted_request_in_the_same_segment() {
     let mut poll = || {
         session
             .poll(
-                &screen.reader(),
+                Some(&screen.reader()),
                 Mode::Prepare,
                 true,
                 &Default::default(),
@@ -425,10 +413,14 @@ fn microphone_waits_for_successful_warmup() {
     let (send, receive) = mpsc::channel();
     conversation.decoder.warming = Some(receive);
     assert_eq!(conversation.ready(), Ok(false));
-    send.send(()).unwrap();
+    send.send(Ok(())).unwrap();
     drop(send);
     assert_eq!(conversation.ready(), Ok(true));
     assert_eq!(conversation.ready(), Ok(true));
+    let (send, receive) = mpsc::channel();
+    conversation.decoder.warming = Some(receive);
+    send.send(Err(crate::speech_setup::CHECKSUM)).unwrap();
+    assert_eq!(conversation.ready(), Err(crate::speech_setup::CHECKSUM));
     conversation.decoder.warming = Some(mpsc::channel().1);
     assert_eq!(conversation.ready(), Err(ERROR));
 }

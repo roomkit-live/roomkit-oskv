@@ -16,7 +16,11 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
   --ignored roomkit_streams_before discarded_final_cannot_become synthetic_speech --test-threads=1
 ```
 
-## First run
+## Linux conversation
+
+Use `./oskv check-voice` with the [Linux model](models.md#speech-on-linux) installed. On a fresh profile, `./oskv` should open Providers and keys. Connect a test account, type a question and check the reply appears below the bar. Click the waveform and wait for Listening. Speak a question and a follow-up. Each pause should produce one reply. Check that Esc releases the microphone and closes the bubble. No screen permissions or gesture prompts should appear. Check `./oskv demo` separately with no credentials.
+
+## First run on macOS
 
 Use a clean macOS account with no adjacent RoomKit checkouts. Run `./oskv demo` before adding credentials. Verify that you can approve or cancel a simulated request. Check that typing works without a speech installation. Change the model, restart, verify the saved ID and confirm that a temporary `OSKV_MODEL` takes precedence without replacing the preference.
 

@@ -10,8 +10,11 @@ use roomkit::voice::{
 use roomkit_ai::{AiContext, AiProvider, DynAiProvider, ModelInfo, ProviderError};
 use roomkit_auth::Model;
 use roomkit_providers_local_audio::LocalMicSource;
+#[cfg(not(target_os = "linux"))]
 use roomkit_providers_mlx_audio::{MlxAudioSttOptions, MlxAudioSttProvider};
 use roomkit_providers_openai::{OpenAi, OpenAiApi, OpenAiConfig, TokenSource, set_strict_tools};
+#[cfg(target_os = "linux")]
+use roomkit_providers_transcribe_cpp::{TranscribeCppSttOptions, TranscribeCppSttProvider};
 
 use std::{sync::Arc, time::Duration};
 
@@ -49,7 +52,7 @@ pub fn list_models() -> Result<Vec<Model>> {
                 .list_models()
                 .await
                 .map_err(error)?;
-            Ok(model_ids(models)
+            Ok(model_ids(models, crate::platform::DESKTOP_CONTROL)
                 .into_iter()
                 .map(|id| Model {
                     name: id.clone(),
@@ -62,10 +65,10 @@ pub fn list_models() -> Result<Vec<Model>> {
     })
 }
 
-fn model_ids(models: Vec<ModelInfo>) -> Vec<String> {
+fn model_ids(models: Vec<ModelInfo>, require_vision: bool) -> Vec<String> {
     let mut ids: Vec<_> = models
         .into_iter()
-        .filter(|m| !m.deprecated && m.supports_vision != Some(false))
+        .filter(|m| !m.deprecated && (!require_vision || m.supports_vision != Some(false)))
         .map(|m| m.id)
         .filter(|id| crate::config::validate_model(id).is_ok())
         .collect();
@@ -125,16 +128,40 @@ pub fn error(error: ProviderError) -> &'static str {
 pub const SPEECH_ERROR: &str =
     "Local transcription unavailable. Check the speech runtime and model.";
 
-pub fn speech() -> Result<impl SttProvider> {
-    let install = crate::speech_setup::Installation::discover()?;
-    install.require_files()?;
-    let options = MlxAudioSttOptions {
-        language: std::env::var("OSKV_STT_LANGUAGE")
-            .unwrap_or_else(|_| crate::i18n::language().into()),
-        ..Default::default()
-    };
-    let local = MlxAudioSttProvider::new(install.weights, install.python, options)
-        .map_err(|_| SPEECH_ERROR)?;
+pub async fn speech_for_capture(
+    install: crate::speech_setup::Installation,
+) -> Result<impl SttProvider> {
+    // Other RoomKit applications share the Linux cache. Verify the GGUF before
+    // the native loader maps it, off the UI thread.
+    #[cfg(target_os = "linux")]
+    install
+        .prepare(crate::speech_setup::Operation::Check, &|_| {})
+        .await?;
+    speech(install)
+}
+
+pub fn speech(install: crate::speech_setup::Installation) -> Result<impl SttProvider> {
+    let language =
+        std::env::var("OSKV_STT_LANGUAGE").unwrap_or_else(|_| crate::i18n::language().into());
+    #[cfg(target_os = "linux")]
+    let local = TranscribeCppSttProvider::new(
+        install.weights,
+        &TranscribeCppSttOptions {
+            language,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| SPEECH_ERROR)?;
+    #[cfg(not(target_os = "linux"))]
+    let local = MlxAudioSttProvider::new(
+        install.weights,
+        install.python,
+        MlxAudioSttOptions {
+            language,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| SPEECH_ERROR)?;
 
     StreamingSttAdapter::new(Arc::new(local), StreamingSttAdapterOptions::default())
         .map_err(|_| SPEECH_ERROR)
@@ -156,17 +183,21 @@ pub fn microphone() -> Result<Arc<dyn AudioCaptureSource>> {
 fn model_listing_keeps_unknown_capabilities_without_guessing_by_name() {
     let mut text = ModelInfo::new("text");
     text.supports_vision = Some(false);
+    assert_eq!(model_ids(vec![text.clone()], false), ["text"]);
     let mut retired = ModelInfo::new("old");
     retired.deprecated = true;
     assert_eq!(
-        model_ids(vec![
-            text,
-            retired,
-            ModelInfo::new("z"),
-            ModelInfo::new("a"),
-            ModelInfo::new("z"),
-            ModelInfo::new("invalid id")
-        ]),
+        model_ids(
+            vec![
+                text,
+                retired,
+                ModelInfo::new("z"),
+                ModelInfo::new("a"),
+                ModelInfo::new("z"),
+                ModelInfo::new("invalid id")
+            ],
+            true
+        ),
         ["a", "z"]
     );
 }

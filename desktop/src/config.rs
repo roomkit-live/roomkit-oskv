@@ -138,7 +138,11 @@ impl Preferences {
         if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
             || mods == Modifiers::SUPER
         {
-            return Err("Add Ctrl or Option, or combine Cmd and Shift.");
+            return Err(if cfg!(target_os = "linux") {
+                "Add Ctrl or Alt."
+            } else {
+                "Add Ctrl or Option, or combine Cmd and Shift."
+            });
         }
         let key = self.shortcut.key.to_string();
         if !(key == "Space"

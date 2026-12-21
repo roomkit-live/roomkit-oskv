@@ -50,6 +50,18 @@ fn configured_model() -> String {
     providers::model_name(&preferences.model).unwrap_or_else(|_| "invalid OSKV_MODEL".into())
 }
 
+fn demo_mode(command: Option<&str>) -> bool {
+    command == Some("demo") || !cfg!(any(target_os = "macos", target_os = "linux"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_uses_the_real_profile_unless_demo_is_explicit() {
+    assert!(!demo_mode(None));
+    assert!(!demo_mode(Some("settings")));
+    assert!(demo_mode(Some("demo")));
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() > 1 {
@@ -95,7 +107,7 @@ fn main() -> ExitCode {
         }
         arg => {
             println!(
-                "OSKV · Control your desktop\n\n  oskv             Open the bar\n  oskv settings    OpenAI sign-in, model, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech (about 2.1 GB plus runtime)\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
+                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    OpenAI sign-in, model, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
             );
             return if matches!(arg, Some("--help" | "-h")) {
                 ExitCode::SUCCESS
@@ -104,7 +116,7 @@ fn main() -> ExitCode {
             };
         }
     };
-    let demo = !cfg!(target_os = "macos") || args.first().is_some_and(|arg| arg == "demo");
+    let demo = demo_mode(args.first().map(String::as_str));
     let profile = if demo {
         None
     } else {
@@ -118,9 +130,9 @@ fn main() -> ExitCode {
     };
     timing!("OSKV desktop · started · demo={demo}");
     timing!(
-        "OSKV speech · local transcription · {} · text and screenshots sent to OpenAI · real input={}",
+        "OSKV speech · local transcription · {} · desktop control={}",
         configured_model(),
-        !demo
+        !demo && platform::DESKTOP_CONTROL
     );
     if *timings::TRANSCRIPTS {
         timing!("OSKV voice · logging partial and final transcripts");

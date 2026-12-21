@@ -161,10 +161,15 @@ impl App {
             }
         };
         let input = rect(left, y - 16., tool.left() - left - 6., 32.);
-        let placeholder = if self.cursor.is_none() && !self.caption.visible().is_empty() {
+        let placeholder = if !cfg!(target_os = "linux")
+            && self.cursor.is_none()
+            && !self.caption.visible().is_empty()
+        {
             self.caption.visible()
         } else if self.demo() || state != Readiness::Ready {
             tr("Type…")
+        } else if !platform::DESKTOP_CONTROL {
+            tr("Ask a question…")
         } else {
             tr("Control your desktop")
         };

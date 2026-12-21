@@ -39,6 +39,11 @@ impl Binding {
     }
 
     pub fn register(key: HotKey, current: Option<&Self>) -> Option<Self> {
+        // The Linux implementation uses X11 even when the window runs on Wayland.
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty()) {
+            return None;
+        }
         let manager = match current {
             Some(old) => old.manager.clone(),
             None => Rc::new(GlobalHotKeyManager::new().ok()?),

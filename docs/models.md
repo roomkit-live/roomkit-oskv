@@ -1,15 +1,15 @@
 # Model setup
 
-## Planning on OpenAI
+## OpenAI connection
 
 Choose a connection in **Settings → Providers and keys**.
 
 - **Sign in with ChatGPT** opens the default browser through [RoomKit Auth](https://github.com/roomkit-live/roomkit-auth). Allow OSKV to use your ChatGPT plan and return to the app. Remain on the providers page until the browser finishes. Cancelling or leaving the page stops a pending sign-in. If a session expires or you declined plan access, choose **Sign in again**.
 - **OpenAI API key** uses the saved login Keychain entry first, then `OPENAI_API_KEY`. Key usage can incur separate API charges. While a ChatGPT registration exists, a failed request never switches to the key. **Sign out** removes the registration and reactivates any configured key. Sign in again to switch ChatGPT accounts. If remote revocation could not be confirmed, review connected apps in ChatGPT.
 
-Open **Planning model → Load account models** after connecting. ChatGPT lists the [models available to your plan](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) in catalog order. Select a display name to fill in the model ID, then save. The default `gpt-6.1-terra` may be unavailable on a given account. OSKV keeps your model choice when you switch connections.
+Open **Conversation model** on Linux or **Planning model** on macOS, then **Load account models**. ChatGPT lists the [models available to your plan](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) in catalog order. Select a display name to fill in the model ID, then save. The default `gpt-6.1-terra` may be unavailable on a given account. OSKV keeps your model choice when you switch connections.
 
-Settings → Providers and keys → Planning model stores an ID for the next request. The Default button restores the built-in choice after you save. Choose a model supporting Responses, vision, strict function calling and low reasoning effort. Account discovery runs only when requested. For API keys, it filters deprecated models and models explicitly marked as lacking vision. A model may be listed with incomplete metadata.
+The Default button restores the built-in choice after you save. Choose a model supporting Responses streaming and low reasoning effort. Voice sessions use strict function calling to end listening on request. macOS desktop control also needs vision. API key discovery filters deprecated models and, on macOS, models explicitly marked as lacking vision. A model may be listed with incomplete metadata.
 
 The effective ID comes from `OSKV_MODEL`, then the saved preference, then the built-in default. An environment override makes the selector read-only. Quit any running instance before launching from a terminal with overrides. Use `./oskv debug --version` to inspect the effective ID. Keep credentials in the key field or `OPENAI_API_KEY`. The model ID can appear in logs.
 
@@ -20,6 +20,12 @@ The effective ID comes from `OSKV_MODEL`, then the saved preference, then the bu
 | Request rejected | Verify support for the complete request format. OSKV keeps its tool constraints when you change models. |
 | List empty or timed out | Enter the exact model ID manually. |
 | Request limit reached | Check your account limits before retrying. |
+
+## Speech on Linux
+
+Run `./oskv setup-voice` or use **Settings → Voice input**. The embedded RoomKit transcribe.cpp provider uses the CPU and [Cohere Transcribe 2.0 Nano Q8_0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11) (528 MB). OSKV verifies the file before installing it and before opening the microphone. Run `./oskv check-voice` to check the model offline without opening the microphone.
+
+The default file is `~/.cache/roomkit/models/cohere-transcribe-2.0-nano-gguf/cohere-transcribe-2.0-nano-Q8_0.gguf`. OSKV respects `XDG_CACHE_HOME` and `ROOMKIT_MODELS_DIR`. To reuse a copy elsewhere, set `OSKV_STT_MODEL_DIR` to the absolute directory containing the same file. OSKV never replaces custom files. Set `OSKV_STT_LANGUAGE=fr` or `en` to override the interface language for recognition.
 
 ## Speech on this Mac
 

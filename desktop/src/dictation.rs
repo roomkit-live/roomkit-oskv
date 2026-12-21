@@ -462,7 +462,8 @@ impl Conversation {
     pub fn ready(&mut self) -> Result<bool> {
         if let Some(rx) = &self.decoder.warming {
             match rx.try_recv() {
-                Ok(()) => self.decoder.warming = None,
+                Ok(Ok(())) => self.decoder.warming = None,
+                Ok(Err(error)) => return Err(error),
                 Err(TryRecvError::Empty) => return Ok(false),
                 Err(TryRecvError::Disconnected) => return Err(ERROR),
             }
@@ -518,7 +519,7 @@ impl Conversation {
     }
     pub fn poll(
         &mut self,
-        video: &Reader,
+        video: Option<&Reader>,
         mode: Mode,
         busy: bool,
         preferences: &crate::config::Preferences,
@@ -576,7 +577,7 @@ impl Conversation {
         }
         // A second microphone segment does not cancel a pointer in flight.
         if mode != Mode::Off && (last || turn.aim.is_some() || turn.wait.is_some()) {
-            if let Some(frame) = video.current() {
+            if let Some(frame) = video.and_then(Reader::current) {
                 match turn.advance(frame, mode, preferences, &self.dialogue, allowed) {
                     Ok(Some(event)) => return Ok(Some(event)),
                     Ok(None) => {}

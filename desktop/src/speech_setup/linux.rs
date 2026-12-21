@@ -1,0 +1,141 @@
+//! The embedded RoomKit transcribe.cpp provider needs one local GGUF.
+use super::*;
+use std::{env, path::PathBuf};
+use tokio::io::AsyncWriteExt;
+
+pub const MODEL_TITLE: &str = "Cohere Transcribe 2.0 Nano · CPU";
+pub const MODEL_DETAIL: &str = "528 MB · audio stays on this computer";
+const MODEL: &str = "cohere-transcribe-2.0-nano-gguf";
+const WEIGHT: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
+const URL: &str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf";
+pub(super) const WEIGHT_BYTES: u64 = 527_797_280;
+pub(super) const WEIGHT_SHA256: &str =
+    "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89";
+
+pub struct Installation {
+    pub weights: PathBuf,
+    custom: bool,
+}
+
+impl Installation {
+    pub fn discover() -> Result<Self> {
+        let custom = env::var_os("OSKV_STT_MODEL_DIR");
+        let directory = custom
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::var_os("ROOMKIT_MODELS_DIR")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        directories::BaseDirs::new().map(|d| d.cache_dir().join("roomkit/models"))
+                    })
+                    .map(|dir| dir.join(MODEL))
+            })
+            .ok_or(MODEL_ERROR)?;
+        if !directory.is_absolute() {
+            return Err(CUSTOM_ERROR);
+        }
+        Ok(Self {
+            weights: directory.join(WEIGHT),
+            custom: custom.is_some(),
+        })
+    }
+
+    pub fn weights_present(&self) -> bool {
+        self.weights
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == WEIGHT_BYTES)
+    }
+
+    pub fn require_files(&self) -> Result<()> {
+        if self.weights_present() {
+            Ok(())
+        } else if self.custom {
+            Err(CUSTOM_ERROR)
+        } else {
+            Err(MODEL_ERROR)
+        }
+    }
+
+    async fn verify_weights(&self, progress: &impl Fn(Progress)) -> Result<()> {
+        match verify(&self.weights, progress).await {
+            Err(_) if self.custom => Err(CUSTOM_ERROR),
+            result => result,
+        }
+    }
+
+    pub(crate) async fn prepare(
+        &self,
+        operation: Operation,
+        progress: &impl Fn(Progress),
+    ) -> Result<()> {
+        if self.custom
+            || operation == Operation::Check
+            || (operation == Operation::Install && self.weights_present())
+        {
+            self.require_files()?;
+            return self.verify_weights(progress).await;
+        }
+        let dir = self.weights.parent().ok_or(MODEL_ERROR)?;
+        fs::create_dir_all(dir).map_err(|_| MODEL_ERROR)?;
+        let temporary = tempfile::NamedTempFile::new_in(dir).map_err(|_| MODEL_ERROR)?;
+        let (file, path) = temporary.into_parts();
+        download(tokio::fs::File::from_std(file), progress).await?;
+        // Keep incomplete or corrupt downloads out of the shared RoomKit cache.
+        verify(&path, progress).await?;
+        path.persist(&self.weights).map_err(|_| MODEL_ERROR)?;
+        Ok(())
+    }
+}
+
+async fn download(mut file: tokio::fs::File, progress: &impl Fn(Progress)) -> Result<()> {
+    progress(Progress::Download(0));
+    let tls = roomkit_providers_http::tls_config().map_err(|_| RUNTIME_ERROR)?;
+    let client = reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|_| RUNTIME_ERROR)?;
+    let mut response = client
+        .get(URL)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| RUNTIME_ERROR)?;
+    let mut report = weight_progress(Progress::Download, progress);
+    let mut bytes = 0;
+    while let Some(chunk) = response.chunk().await.map_err(|_| RUNTIME_ERROR)? {
+        bytes += chunk.len() as u64;
+        if bytes > WEIGHT_BYTES {
+            return Err(MODEL_ERROR);
+        }
+        file.write_all(&chunk).await.map_err(|_| MODEL_ERROR)?;
+        report(bytes);
+    }
+    file.flush().await.map_err(|_| MODEL_ERROR)?;
+    (bytes == WEIGHT_BYTES).then_some(()).ok_or(MODEL_ERROR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn custom_weights_are_never_repaired_or_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Installation {
+            weights: dir.path().join(WEIGHT),
+            custom: true,
+        };
+        fs::write(&files.weights, "partial").unwrap();
+        assert_eq!(
+            files.prepare(Operation::Repair, &|_| panic!()).await,
+            Err(CUSTOM_ERROR)
+        );
+        assert_eq!(fs::read(&files.weights).unwrap(), b"partial");
+        assert_eq!(verify(&files.weights, &|_| {}).await, Err(CHECKSUM));
+    }
+}

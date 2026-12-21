@@ -1,3 +1,6 @@
+/// Only the native macOS backend supports the complete capture and input loop.
+pub const DESKTOP_CONTROL: bool = cfg!(target_os = "macos");
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

@@ -3,6 +3,7 @@ mod bar;
 mod focus;
 mod permissions;
 mod personalize;
+mod reply;
 mod settings;
 mod theme;
 use super::{
@@ -49,10 +50,10 @@ enum Readiness {
 }
 
 impl Readiness {
-    fn check(has_openai: bool, access: (bool, bool)) -> Self {
+    fn check(has_openai: bool, access: Option<(bool, bool)>) -> Self {
         match (has_openai, access) {
             (false, _) => Self::MissingCredentials,
-            (true, (true, true)) => Self::Ready,
+            (true, None | Some((true, true))) => Self::Ready,
             _ => Self::MissingAccess,
         }
     }
@@ -244,6 +245,9 @@ impl App {
     fn demo(&self) -> bool {
         self.profile.is_none()
     }
+    fn controls_desktop(&self) -> bool {
+        platform::DESKTOP_CONTROL && !self.demo()
+    }
     fn configured(&self, p: Provider) -> bool {
         self.account_task.is_none()
             && match &self.account {
@@ -253,7 +257,7 @@ impl App {
             }
     }
     fn refresh_access(&mut self) {
-        if !self.demo() {
+        if self.controls_desktop() {
             self.access = platform::access();
             self.checked_access = Instant::now();
         }
@@ -262,7 +266,10 @@ impl App {
         if self.demo() {
             Readiness::Ready
         } else {
-            Readiness::check(self.configured(Provider::OpenAI), self.access)
+            Readiness::check(
+                self.configured(Provider::OpenAI),
+                self.controls_desktop().then_some(self.access),
+            )
         }
     }
     fn reload(&mut self) {
@@ -307,7 +314,7 @@ impl App {
         }
     }
     fn anticipate_followup(&mut self, initial: Option<Prepared>) {
-        if self.demo()
+        if !self.controls_desktop()
             || self.review
             || self.lookahead.is_some()
             || self.attempts >= 2
@@ -481,6 +488,9 @@ impl App {
                 Command::Text(label) => label,
                 _ => tr("Try approval").into(),
             })
+        } else if !self.controls_desktop() {
+            let preferences = self.preferences.clone();
+            Job::conversation(move || crate::planner::Planner::configured(command, preferences))
         } else {
             // A new spoken command needs the same focus restoration as a
             // typed one. Never undo an app switch initiated by a live click.
@@ -603,6 +613,21 @@ impl App {
         self.hang_up_check = None;
         timing!("OSKV voice · incorporated queued={}", self.queued.is_some());
     }
+    fn dictation_mode(&self) -> crate::dictation::Mode {
+        use crate::dictation::Mode;
+        if !self.controls_desktop()
+            || self.review
+            || self.page != Page::Bar
+            || self.queued.is_some()
+        {
+            Mode::Off
+        } else if self.job.is_none() {
+            Mode::Live
+        } else {
+            Mode::Prepare
+        }
+    }
+
     fn poll_dictation(&mut self, ctx: &Context) -> Result<()> {
         use crate::dictation::{Event as LiveEvent, Mode};
         if self.mic.is_none()
@@ -614,6 +639,8 @@ impl App {
             }
             self.mic = Some(Mic::start()?);
         }
+        let mode = self.dictation_mode();
+        let desktop = self.controls_desktop();
         let Some(mic) = self.mic.as_mut() else {
             return Ok(());
         };
@@ -634,22 +661,18 @@ impl App {
         if !conversation.pending() {
             return Ok(());
         }
-        let mode =
-            if self.review || self.page != Page::Bar || self.simulated || self.queued.is_some() {
-                Mode::Off
-            } else if self.job.is_none() {
-                Mode::Live
-            } else {
-                Mode::Prepare
-            };
-        let video = self
-            .video
-            .get_or_insert_with(crate::frames::LiveScreen::start)
-            .reader();
-        let update =
-            conversation.poll(&video, mode, self.job.is_some(), &self.preferences, |p| {
-                !intervening(ctx) && panel_clear(ctx, Some(p))
-            })?;
+        let video = desktop.then(|| {
+            self.video
+                .get_or_insert_with(crate::frames::LiveScreen::start)
+                .reader()
+        });
+        let update = conversation.poll(
+            video.as_ref(),
+            mode,
+            self.job.is_some(),
+            &self.preferences,
+            |p| !intervening(ctx) && panel_clear(ctx, Some(p)),
+        )?;
         if mode == Mode::Live && !conversation.aiming() {
             self.avoid = None;
         }
@@ -714,7 +737,7 @@ impl App {
     fn tick(&mut self, ctx: &Context) {
         self.poll_account(ctx);
         self.speech_setup.poll();
-        if !self.demo()
+        if self.controls_desktop()
             && matches!(self.page, Page::Bar | Page::Permissions | Page::Settings)
             && (self.checked_access.elapsed() >= Duration::from_secs(1)
                 || ctx.input(|i| i.events.contains(&eframe::egui::Event::WindowFocused(true))))
@@ -729,7 +752,7 @@ impl App {
         let front = platform::front();
         self.target = front.or(self.target);
         let missing = front.is_none()
-            && !self.demo()
+            && self.controls_desktop()
             && self.page == Page::Bar
             && self.text.is_empty()
             && (self.job.is_some() || self.speaking())
@@ -871,7 +894,7 @@ impl App {
         let clear = panel_clear(ctx, request.action.point());
         let traveling = request.action.point().is_some()
             && self.aimed.is_some_and(|t| t.elapsed() < platform::AIM_TIME);
-        let result = if self.demo() || self.page != Page::Bar || intervening(ctx) {
+        let result = if !self.controls_desktop() || self.page != Page::Bar || intervening(ctx) {
             Err("Gesture interrupted by desktop activity.")
         } else if let crate::action::Action::Press { key } = &request.action
             && key.parse::<HotKey>().ok() == Some(self.preferences.shortcut)
@@ -961,20 +984,20 @@ impl App {
                 .approval
                 .as_ref()
                 .map_or(size(self.page), |p| p.size(self.in_call())),
-            Page::Bar if self.job.is_some() && !self.speaking() => {
+            Page::Bar if self.job.is_some() && !self.speaking() && !self.has_inline_reply() => {
                 vec2(if self.in_call() { 216. } else { 176. }, 60.)
             }
             _ => size(self.page),
         }
     }
-    fn layout(&mut self, ctx: &Context) {
+    fn layout(&mut self, ctx: &Context, reply_height: f32) {
         let (screen, current) = ctx.input(|i| {
             (
                 i.viewport().monitor_size.unwrap_or(vec2(1024., 768.)),
                 i.viewport().outer_rect,
             )
         });
-        let mut next = self.dimensions();
+        let mut next = self.dimensions() + vec2(0., reply_height);
         if self.page.is_settings() {
             next = next.min((screen - vec2(16., 56.)).max(vec2(820., 535.)));
         }
@@ -1096,10 +1119,14 @@ impl eframe::App for App {
             };
             c.tick(phase, &self.caption)
         }
-        self.layout(ctx);
+        let bubble = reply::Bubble::for_bar(ctx, self);
+        let reply_height = bubble.as_ref().map_or(0., reply::Bubble::height);
+        self.layout(ctx, reply_height);
         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-            let bounds =
-                Rect::from_min_size(pos2(PAD, PAD), self.previous_size - Vec2::splat(2. * PAD));
+            let bounds = Rect::from_min_size(
+                pos2(PAD, PAD),
+                self.previous_size - vec2(0., reply_height) - Vec2::splat(2. * PAD),
+            );
             let time = (!reduced).then(|| ui.input(|i| i.time) as f32);
             if self.page == Page::Bar {
                 self.bar_surface(ui, bounds, time);
@@ -1118,6 +1145,9 @@ impl eframe::App for App {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag)
                 }
             }
+            if let Some(bubble) = bubble {
+                bubble.show(ui, bounds, &mut self.caption);
+            }
             match self.page {
                 Page::Bar => self.bar(&mut inner, time),
                 Page::Permissions => self.permissions(&mut inner),
@@ -1131,7 +1161,7 @@ impl eframe::App for App {
         let live =
             self.job.is_some() || self.mic.is_some() || self.simulated || self.caption.revealing();
         ctx.request_repaint_after(Duration::from_millis(if live { 16 } else { 85 }));
-        if self.dimensions() != self.previous_size {
+        if self.dimensions() + vec2(0., reply_height) != self.previous_size {
             ctx.request_repaint();
         }
     }
@@ -1334,6 +1364,19 @@ mod tests {
     }
 
     #[test]
+    fn dictation_without_desktop_control_never_starts_screen_capture() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (mic, _source) = Mic::test_input();
+        let (session, words) = crate::dictation::Conversation::test_input(1);
+        app.mic = Some(mic);
+        app.dictation = Some(session);
+        words.send((false, "Could you explain".into())).unwrap();
+        app.poll_dictation(&Context::default()).unwrap();
+        assert!(app.video.is_none());
+        assert!(app.job.is_none());
+    }
+
+    #[test]
     fn audio_device_failure_still_ends_the_call() {
         let mut app = App::initialize(None, Page::Bar, None, None);
         let (mic, source) = Mic::test_input();
@@ -1475,7 +1518,7 @@ mod tests {
             .unwrap()
             .monitor_size = Some(screen);
 
-        let initial = ctx.run(input.clone(), |ctx| app.layout(ctx));
+        let initial = ctx.run(input.clone(), |ctx| app.layout(ctx, 0.));
         let commands = &initial.viewport_output[&ViewportId::ROOT].commands;
         let expected = pos2((screen.x - size(Page::Bar).x) / 2., 32.);
         assert!(
@@ -1495,7 +1538,7 @@ mod tests {
             .get_mut(&ViewportId::ROOT)
             .unwrap()
             .outer_rect = Some(Rect::from_min_size(moved, size(Page::Bar)));
-        let next = ctx.run(input, |ctx| app.layout(ctx));
+        let next = ctx.run(input, |ctx| app.layout(ctx, 0.));
         assert_eq!(app.bar_pos, Some(moved));
         assert!(
             !next.viewport_output[&ViewportId::ROOT]
@@ -1533,25 +1576,34 @@ mod tests {
     }
 
     #[test]
+    fn conversation_requires_credentials_but_no_desktop_permissions() {
+        assert_eq!(
+            Readiness::check(false, None).on_launch(Page::Bar),
+            Page::Keys
+        );
+        assert_eq!(Readiness::check(true, None), Readiness::Ready);
+    }
+
+    #[test]
     fn saved_key_opens_the_bar_even_with_missing_system_access() {
         for access in [(false, false), (false, true), (true, false)] {
-            let state = Readiness::check(true, access);
+            let state = Readiness::check(true, Some(access));
             assert_eq!(state.on_launch(Page::Bar), Page::Bar);
             assert_eq!(state, Readiness::MissingAccess);
         }
-        assert_eq!(Readiness::check(true, (true, true)), Readiness::Ready);
+        assert_eq!(Readiness::check(true, Some((true, true))), Readiness::Ready);
     }
 
     #[test]
     fn first_run_and_explicit_views_keep_their_own_routes() {
         for access in [(false, false), (true, true)] {
             assert_eq!(
-                Readiness::check(false, access).on_launch(Page::Bar),
+                Readiness::check(false, Some(access)).on_launch(Page::Bar),
                 Page::Keys
             );
             for page in [Page::Settings, Page::About] {
                 for key in [false, true] {
-                    assert_eq!(Readiness::check(key, access).on_launch(page), page);
+                    assert_eq!(Readiness::check(key, Some(access)).on_launch(page), page);
                 }
             }
         }

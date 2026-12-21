@@ -84,7 +84,11 @@ impl App {
         heading(
             ui,
             tr("Voice input"),
-            tr("Your Mac transcribes your speech. Only text and screen images go to OpenAI."),
+            if platform::DESKTOP_CONTROL {
+                tr("Your Mac transcribes your speech. Only text and screen images go to OpenAI.")
+            } else {
+                tr("Audio stays on this computer. OpenAI receives text only.")
+            },
         );
         self.voice_card(ui);
         section(ui, tr("Using voice input"));
@@ -129,7 +133,7 @@ impl VoiceSetup {
         let text = origin + vec2(36., 0.);
         let button_rect =
             Rect::from_center_size(pos2(card_rect.right() - 104., origin.y), vec2(176., 34.));
-        let title = "Cohere Transcribe 2.0 · MLX";
+        let title = speech_setup::MODEL_TITLE;
         label(ui, text - vec2(0., 11.), title, strong(14.), TEXT);
         let detail = |message: &str, color| {
             let width = button_rect.left() - text.x - 10.;
@@ -139,10 +143,7 @@ impl VoiceSetup {
             ui.painter().galley(text + vec2(0., 3.), galley, color);
         };
         if demo {
-            detail(
-                tr("2.1 GB plus runtime · audio stays on this Mac"),
-                SECONDARY,
-            );
+            detail(tr(speech_setup::MODEL_DETAIL), SECONDARY);
             value(ui, card_rect, tr("Demo"), SECONDARY);
             return;
         }
@@ -202,7 +203,7 @@ impl VoiceSetup {
                 Operation::Install,
             ),
             _ => (
-                "2.1 GB plus runtime · audio stays on this Mac",
+                speech_setup::MODEL_DETAIL,
                 SECONDARY,
                 "Download model",
                 Operation::Install,

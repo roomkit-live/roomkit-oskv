@@ -7,7 +7,7 @@ The desktop application owns the user experience, the current task and consent. 
 | Provider construction, model selection, speech paths and key lookup | `desktop/src/providers.rs`, `config.rs` and `speech_setup.rs` |
 | Audio device, channel conversion and resampling | RoomKit Providers `LocalMicSource` via `AudioCaptureSource` |
 | Utterance boundaries, silence, corrections and turn timing | OSKV `voice.rs`, `intent.rs` and `dictation/` |
-| Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` |
+| Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` on macOS or `TranscribeCppSttProvider` on Linux |
 | Browser sign-in, token rotation, plan catalog and revocation | RoomKit Auth `ChatGpt` via `desktop/src/chatgpt.rs` |
 | HTTP, bearer credentials, streaming events and function schemas on the wire | RoomKit Providers `OpenAi` via `DynAiProvider` |
 | Instructions, tool descriptions, evidence and proposal validation | OSKV `planner.rs` and `prompt.txt` |
@@ -16,7 +16,11 @@ The desktop application owns the user experience, the current task and consent. 
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session.rs`, `session/progress.rs` and `confirmation.rs` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
 
-## From speech to a decision
+## Linux conversation
+
+The Linux bar uses the same account, preferences, microphone, turn detection and reply stream as the Mac. Only a typed question or a final transcript starts a conversation job. The job has no screen reader, gesture tools or input writer. A spoken request can use the single end-listening tool. The bar renders the caption in its own window and grows downward as the answer arrives. The explicit `demo` command still uses simulated approvals on both platforms.
+
+## From speech to a desktop decision on macOS
 
 1. The UI warms the local recognizer before opening the microphone. Each utterance has a separate stream. OSKV uses Earshot to time the start, pauses and endpoint. A new hypothesis replaces the previous one.
 2. Dictation can prepare a proposal against the latest image. With full review turned off, ordinary pointer actions may run early through the same UI writer. Preparation during another task cannot send input. A new stop or redirection takes priority over a queued proposal.
