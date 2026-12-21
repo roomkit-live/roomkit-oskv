@@ -130,14 +130,14 @@ pub fn has_modal_dialog(_: i32) -> bool {
 pub fn close_owner(_: (u32, u32)) -> Option<i32> {
     None
 }
-pub fn local_approval() -> bool {
+pub fn shortcuts_require_focus() -> bool {
     cfg!(target_os = "linux")
         && (std::env::var_os("WAYLAND_DISPLAY").is_some()
             || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"))
 }
 
 mod shortcut;
-pub use shortcut::{Binding, shortcut_matches};
+pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 
 #[cfg(target_os = "macos")]
 pub use hit_test::panel_hit;

@@ -7,10 +7,12 @@ use crate::{
 use std::{thread::sleep, time::Instant};
 use x11rb::{
     connection::Connection,
-    protocol::xproto::{ConnectionExt, CreateWindowAux, WindowClass},
+    properties::WmHints,
+    protocol::xproto::{AtomEnum, ConnectionExt, CreateWindowAux, WindowClass},
     rust_connection::RustConnection,
 };
 
+#[track_caller]
 fn wait_for(condition: impl Fn() -> bool) {
     let until = Instant::now() + Duration::from_secs(5);
     while !condition() {
@@ -46,6 +48,75 @@ fn test_bar() -> (RustConnection, u32) {
     (x, window)
 }
 
+fn check_handoff(x: &RustConnection, window: u32) {
+    let atom = |name: &[u8]| x.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let state = atom(b"_NET_WM_STATE");
+    let attention = atom(b"_NET_WM_STATE_DEMANDS_ATTENTION");
+    let above = atom(b"_NET_WM_STATE_ABOVE");
+    assert_eq!(front(), None);
+    restore(None);
+    wait_for(|| front().is_some());
+    let properties = x
+        .get_property(false, window, state, AtomEnum::ATOM, 0, 64)
+        .unwrap()
+        .reply()
+        .unwrap();
+    assert!(
+        !properties.value32().unwrap().any(|a| a == attention),
+        "returning focus requested a GNOME attention banner"
+    );
+    assert!(
+        properties.value32().unwrap().any(|a| a == above),
+        "the bar lost its always-on-top state"
+    );
+    let hints = WmHints::get(x, window)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .unwrap_or_default();
+    assert_ne!(
+        hints.input,
+        Some(false),
+        "the bar must still accept keyboard input"
+    );
+}
+
+fn exercise_bar(x: &RustConnection, window: u32) {
+    sleep(Duration::from_millis(500));
+    // Move off the GNOME hot corner before leaving the overview.
+    send(&Action::Move { x: 719, y: 411 }, || Ok(())).unwrap();
+    sleep(Duration::from_millis(300));
+    send(
+        &Action::Press {
+            key: "escape".into(),
+        },
+        || Ok(()),
+    )
+    .unwrap(); // exit GNOME overview
+    sleep(Duration::from_millis(700));
+    x.map_window(window).unwrap().check().unwrap();
+    wait_for(|| x.get_input_focus().unwrap().reply().unwrap().focus == window);
+    check_handoff(x, window);
+
+    // A real click must restore keyboard focus for the next request.
+    let root = x.get_geometry(window).unwrap().reply().unwrap().root;
+    let center = x
+        .translate_coordinates(window, root, 150, 30)
+        .unwrap()
+        .reply()
+        .unwrap();
+    send(
+        &Action::Click {
+            x: center.dst_x as u32,
+            y: center.dst_y as u32,
+        },
+        || Ok(()),
+    )
+    .unwrap();
+    wait_for(|| x.get_input_focus().unwrap().reply().unwrap().focus == window);
+    check_handoff(x, window);
+}
+
 #[test]
 #[ignore = "requires the private desktop created by scripts/test-linux-desktop.sh"]
 fn isolated_portal() {
@@ -70,22 +141,7 @@ fn isolated_portal() {
     let (x, window) = test_bar();
     resume();
     wait_for(|| access() == (true, true));
-    sleep(Duration::from_millis(500));
-    send(
-        &Action::Press {
-            key: "escape".into(),
-        },
-        || Ok(()),
-    )
-    .unwrap(); // exit GNOME overview
-    sleep(Duration::from_millis(700));
-    x.map_window(window).unwrap().check().unwrap();
-    wait_for(|| x.get_input_focus().unwrap().reply().unwrap().focus == window);
-
-    assert_eq!(front(), None);
-    restore(None);
-    wait_for(|| front().is_some());
-    assert!(front().is_some());
+    exercise_bar(&x, window);
     let video = LiveScreen::start(Default::default());
     let reader = video.reader();
     let click = Action::Click { x: 550, y: 225 };

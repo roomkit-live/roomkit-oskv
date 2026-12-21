@@ -148,7 +148,7 @@ pub struct App {
     target: Option<i32>,
     recovery: focus::Recovery,
     hotkey: Option<Binding>,
-    held: bool,
+    voice_key: platform::VoiceKey,
     preferences: Preferences,
     draft: Preferences,
     recording_shortcut: bool,
@@ -225,7 +225,7 @@ impl App {
             target: front,
             recovery: focus::Recovery::default(),
             hotkey,
-            held: false,
+            voice_key: platform::VoiceKey::default(),
             preferences: preferences.unwrap_or_default(),
             draft: Preferences::default(),
             recording_shortcut: false,
@@ -808,6 +808,35 @@ impl App {
             self.voice_failure(error);
         }
     }
+    fn poll_shortcuts(&mut self) {
+        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+            if let Some(prompt) = self.approval.as_mut() {
+                prompt.shortcut(event);
+            }
+            if self
+                .hotkey
+                .as_ref()
+                .is_none_or(|b| b.key.id() != event.id())
+            {
+                continue;
+            }
+            let down = event.state() == HotKeyState::Pressed;
+            let defer = platform::shortcuts_require_focus()
+                && self.page == Page::Bar
+                && self.text.is_empty()
+                && !self.in_call()
+                && !self.recording_shortcut;
+            if self.voice_key.trigger(down, defer) {
+                if self.recording_shortcut {
+                    self.draft.shortcut = self.preferences.shortcut;
+                    self.recording_shortcut = false;
+                    self.notice = None;
+                } else {
+                    self.voice()
+                }
+            }
+        }
+    }
     fn tick(&mut self, ctx: &Context) {
         self.poll_account(ctx);
         self.speech_setup.poll();
@@ -839,29 +868,7 @@ impl App {
             let requested = platform::restore_desktop();
             timing!("OSKV focus · previous={previous} exited=true desktop_requested={requested}");
         }
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if let Some(prompt) = self.approval.as_mut() {
-                prompt.shortcut(event);
-            }
-            if self
-                .hotkey
-                .as_ref()
-                .is_none_or(|b| b.key.id() != event.id())
-            {
-                continue;
-            }
-            let down = event.state() == HotKeyState::Pressed;
-            if down && !self.held {
-                if self.recording_shortcut {
-                    self.draft.shortcut = self.preferences.shortcut;
-                    self.recording_shortcut = false;
-                    self.notice = None;
-                } else {
-                    self.voice()
-                }
-            }
-            self.held = down;
-        }
+        self.poll_shortcuts();
         if self.planning.is_some() && self.planning != platform::front() {
             self.invalidate_lookahead();
         }

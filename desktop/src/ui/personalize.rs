@@ -86,7 +86,7 @@ impl App {
             save()?;
             self.hotkey = replacement;
         }
-        self.held = false;
+        self.voice_key = platform::VoiceKey::default();
         self.preferences = self.draft.clone();
         Ok(())
     }

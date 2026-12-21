@@ -11,6 +11,30 @@ pub fn shortcut_matches(key: &str, shortcut: HotKey) -> bool {
     key.parse::<HotKey>().ok() == Some(shortcut)
 }
 
+// Moving focus to a native Wayland application during a shortcut can
+// prevent XWayland from seeing key-up. Wait for release before starting
+// voice there. Stopping always acts on the first key-down.
+#[derive(Default)]
+pub enum VoiceKey {
+    #[default]
+    Idle,
+    Pending,
+    Handled,
+}
+
+impl VoiceKey {
+    pub fn trigger(&mut self, down: bool, defer: bool) -> bool {
+        if !down {
+            return matches!(std::mem::take(self), Self::Pending) && defer;
+        }
+        if !matches!(self, Self::Idle) {
+            return false;
+        }
+        *self = if defer { Self::Pending } else { Self::Handled };
+        !defer
+    }
+}
+
 pub struct Binding {
     pub key: HotKey,
     manager: Rc<GlobalHotKeyManager>,
@@ -163,5 +187,35 @@ mod mac {
                 UnregisterEventHotKey(self.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VoiceKey;
+
+    #[test]
+    fn voice_start_waits_for_release_when_focus_will_move() {
+        let mut key = VoiceKey::default();
+        for _ in 0..2 {
+            assert!(!key.trigger(true, true));
+            assert!(!key.trigger(true, true));
+            assert!(key.trigger(false, true));
+            assert!(!key.trigger(false, true));
+
+            // Stopping must not start a new call on repeat or release.
+            assert!(key.trigger(true, false));
+            assert!(!key.trigger(true, true));
+            assert!(!key.trigger(false, true));
+        }
+    }
+
+    #[test]
+    fn leaving_the_bar_cancels_a_pending_voice_start() {
+        let mut key = VoiceKey::default();
+        assert!(!key.trigger(true, true));
+        assert!(!key.trigger(false, false));
+        assert!(key.trigger(true, false));
+        assert!(!key.trigger(false, false));
     }
 }

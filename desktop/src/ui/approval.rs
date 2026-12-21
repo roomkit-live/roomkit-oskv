@@ -93,7 +93,7 @@ impl Prompt {
     fn arm(&mut self, ctx: &Context, current: Option<&Binding>) {
         if self.request.pid.is_some() {
             // XWayland grabs cannot intercept Tab in native Wayland apps.
-            if !platform::local_approval() {
+            if !platform::shortcuts_require_focus() {
                 self.approve = Binding::temporary(Code::Tab, current);
                 self.cancel = Binding::temporary(Code::Escape, self.approve.as_ref().or(current));
             }

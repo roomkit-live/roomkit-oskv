@@ -18,7 +18,7 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
 
 ## Linux desktop control
 
-Run `./scripts/test-linux-desktop.sh` on Ubuntu with GNOME Shell 50, XWayland, PipeWire, WirePlumber, xdg-desktop-portal-gnome, dbus-run-session, Python PyGObject, AT-SPI and GTK 3. The script runs a private headless compositor, session bus, portal and test app. It handles one consent dialog, restores the grant, validates live capture and focus, clicks a GTK button, types accented text, uses Control+A and closes the portal. No account or audio hardware is required.
+Run `./scripts/test-linux-desktop.sh` on Ubuntu with GNOME Shell 50, XWayland, PipeWire, WirePlumber, xdg-desktop-portal-gnome, dbus-run-session, Python PyGObject, AT-SPI and GTK 3. The script runs a private headless compositor, session bus, portal and test app. It handles one consent dialog, restores the grant, checks that returning focus twice keeps the bar on top without a GNOME attention banner, validates live capture, clicks a GTK button, types accented text, uses Control+A and closes the portal. No account or audio hardware is required.
 
 For a manual test, use an isolated desktop. Open `./oskv settings` with a test account. Refuse sharing and check that a typed request stays in the bar. Grant both access types under General and repeat. Ask OSKV to click a button and type in a disposable document. Repeat by voice with the [Linux model](models.md#speech-on-linux). Verify the approval prompt with **Review every gesture**, interrupt a gesture with Esc and stop sharing in GNOME. Verify that the next request points back to permissions. The offline demo must never request access.
 
