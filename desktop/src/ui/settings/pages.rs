@@ -297,6 +297,7 @@ impl App {
         match result {
             Ok(()) => {
                 self.key_saved = !self.remove;
+                self.key_error = None;
                 self.navigate(Page::Keys);
             }
             Err(e) => self.notice = Some(e),

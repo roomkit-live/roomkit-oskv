@@ -48,7 +48,9 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 }
 
 fn configured_model() -> String {
-    let preferences = config::Profile::saved_preferences().unwrap_or_default();
+    let Ok(preferences) = config::Profile::saved_preferences() else {
+        return "preferences unreadable".into();
+    };
     match preferences.selected() {
         Ok(Some(profile)) => profile.model.clone(),
         _ => providers::model_name(&preferences.model)

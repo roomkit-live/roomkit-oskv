@@ -26,6 +26,8 @@ Run `OSKV_TEST_SCALE=2 ./scripts/test-linux-desktop.sh --chrome` with `python3-d
 
 For a manual test, use an isolated desktop. Open `./oskv settings` with a test account. Refuse sharing and check that a typed request stays in the bar. Grant both access types under General and repeat. Ask OSKV to click a button and type in a disposable document. Repeat by voice with the [Linux model](models.md#speech-on-linux). Verify the approval prompt with **Review every gesture**, interrupt a gesture with Esc and stop sharing in GNOME. Verify that the next request points back to permissions. The offline demo must never request access.
 
+To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` that holds an invalid `oskv/preferences.json`. The panel must show its path and the bar must refuse to send. Correct the file and choose **Read again**. Damage `providers.json` and choose **Reset**. Verify that a copy remains, the other file is unchanged and **Providers and keys** opens.
+
 ## Pointer and reply checks
 
 - In `./oskv demo`, type a short request, press Enter and approve with Tab. With the mouse over the input, expect a centered reply and the bar back at its original position. Dismiss it with Esc. Repeat with the mouse well away from the bar. Check that the reply stays at that position when you move the mouse. In both cases the system pointer should stay where you left it.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Unreadable preferences no longer fall back to the defaults, which could send requests to OpenAI instead of the selected provider and overwrite saved instructions. OSKV sends and saves nothing until you read the file again or reset it. A reset keeps a copy.
+- OSKV no longer reads `OPENAI_API_KEY`. Save the key in **Providers and keys**. An unavailable keychain is now reported as such instead of as a missing key.
 - On scaled GNOME displays, clicks and scrolls now reach the point shown by OSKV. After a verified dock click, OSKV waits for the application to appear before planning the next gesture.
 - Keep the Linux pointer halo out of target checks during repeated scrolls. Request one fresh plan if the model proposes an unsupported key for scrolling.
 - Voice stops now work with an explanation (“Stop, not that one”), after an unfinished sentence and with “wait”. Taking back a request cancels its early click. With no task running, “arrête de…” is sent as a command.

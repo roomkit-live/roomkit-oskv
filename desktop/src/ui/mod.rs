@@ -4,11 +4,12 @@ mod focus;
 mod overlay;
 mod permissions;
 mod personalize;
+mod repair;
 mod settings;
 mod theme;
 use super::{
     caption::Caption,
-    config::{Preferences, Profile, Provider, Result, Secret},
+    config::{Damaged, Preferences, Profile, Provider, Result, Secret},
     dictation::Prepared,
     i18n::tr,
     planner::Command,
@@ -31,6 +32,7 @@ use theme::*;
 pub enum Page {
     Bar,
     Permissions,
+    Repair,
     Settings,
     Keys,
     Voice,
@@ -46,6 +48,7 @@ pub enum Page {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Readiness {
+    DamagedSettings,
     MissingCredentials,
     MissingAccess,
     Ready,
@@ -61,10 +64,11 @@ impl Readiness {
     }
 
     fn on_launch(self, requested: Page) -> Page {
-        if requested == Page::Bar && self == Self::MissingCredentials {
-            Page::Keys
-        } else {
-            requested
+        match self {
+            Self::DamagedSettings if requested == Page::Bar => Page::Repair,
+            Self::DamagedSettings => requested.unless_damaged(true),
+            Self::MissingCredentials if requested == Page::Bar => Page::Keys,
+            _ => requested,
         }
     }
 }
@@ -79,13 +83,17 @@ impl Page {
     }
 
     fn is_settings(self) -> bool {
-        !matches!(self, Self::Bar | Self::Permissions | Self::Confirm)
+        !matches!(
+            self,
+            Self::Bar | Self::Permissions | Self::Repair | Self::Confirm
+        )
     }
 }
 pub fn size(page: Page) -> Vec2 {
     match page {
         Page::Bar => vec2(337., 70.),
         Page::Permissions => vec2(568., 258.),
+        Page::Repair => vec2(568., 306.),
         Page::Confirm => vec2(224., 60.),
         _ => vec2(972., 666.),
     }
@@ -139,6 +147,7 @@ pub struct App {
     recording: crate::telemetry::Recording,
     ledger: Option<crate::usage::Ledger>,
     key_saved: bool,
+    key_error: Option<&'static str>,
     account: Result<Option<roomkit_auth::Account>>,
     account_task: Option<settings::AccountTask>,
     access: (bool, bool),
@@ -150,6 +159,7 @@ pub struct App {
     hotkey: Option<Binding>,
     voice_key: platform::VoiceKey,
     preferences: Preferences,
+    damaged: Option<Damaged>,
     draft: Preferences,
     recording_shortcut: bool,
     muted: bool,
@@ -186,7 +196,9 @@ impl App {
                 platform::register(cc);
                 platform::resume();
             }
-            app.hotkey = Binding::register(app.preferences.shortcut, None);
+            if app.damaged.is_none() {
+                app.hotkey = Binding::register(app.preferences.shortcut, None);
+            }
         }
         app
     }
@@ -197,9 +209,11 @@ impl App {
         hotkey: Option<Binding>,
     ) -> Self {
         let review = profile.as_ref().is_none_or(Profile::review);
-        let preferences = profile
-            .as_ref()
-            .map_or_else(|| Ok(Preferences::default()), Profile::preferences);
+        let (preferences, damaged) = match profile.as_ref().map(Profile::preferences) {
+            Some(Err(damaged)) => (Preferences::default(), Some(damaged)),
+            Some(Ok(preferences)) => (preferences, None),
+            None => Default::default(),
+        };
         let mut app = Self {
             profile,
             page,
@@ -216,17 +230,19 @@ impl App {
             recording: Default::default(),
             ledger: None,
             key_saved: false,
+            key_error: None,
             account: Ok(None),
             account_task: None,
             access: (true, true),
             checked_access: Instant::now(),
             remove: false,
-            notice: preferences.as_ref().err().copied(),
+            notice: None,
             target: front,
             recovery: focus::Recovery::default(),
             hotkey,
             voice_key: platform::VoiceKey::default(),
-            preferences: preferences.unwrap_or_default(),
+            preferences,
+            damaged,
             draft: Preferences::default(),
             recording_shortcut: false,
             muted: false,
@@ -248,19 +264,25 @@ impl App {
             caption: Caption::default(),
         };
         if !app.demo() {
-            app.reload();
             app.ledger = Profile::directory()
                 .ok()
                 .and_then(|dir| crate::usage::Ledger::open(dir).ok());
             app.speech_setup.refresh();
             app.refresh_access();
-            app.page = app.readiness().on_launch(page);
-            match crate::telemetry::Recording::open(app.preferences.telemetry) {
-                Ok(recording) => app.recording = recording,
-                Err(error) => app.notice = Some(error),
+            if app.damaged.is_none() {
+                app.start_services();
             }
+            app.page = app.readiness().on_launch(page);
         }
         app
+    }
+    // What depends on the saved settings: the provider and local timings.
+    fn start_services(&mut self) {
+        self.reload();
+        match crate::telemetry::Recording::open(self.preferences.telemetry) {
+            Ok(recording) => self.recording = recording,
+            Err(error) => self.notice = Some(error),
+        }
     }
     fn command_trace(&self) -> crate::telemetry::Trace {
         let mut trace = self.recording.trace.clone();
@@ -273,18 +295,18 @@ impl App {
     fn controls_desktop(&self) -> bool {
         platform::DESKTOP_CONTROL && !self.demo()
     }
-    fn configured(&self, p: Provider) -> bool {
+    fn configured(&self) -> bool {
         self.account_task.is_none()
             && match &self.account {
                 Ok(Some(account)) => crate::chatgpt::active(account).is_ok(),
-                Ok(None) => self.key_saved || (!self.demo() && p.environment()),
+                Ok(None) => self.key_saved,
                 Err(_) => false,
             }
     }
     fn provider_ready(&self) -> bool {
         match self.preferences.connections.active {
             Some(_) => self.key_saved,
-            None => self.configured(Provider::OpenAI),
+            None => self.configured(),
         }
     }
     fn refresh_access(&mut self) {
@@ -294,7 +316,9 @@ impl App {
         }
     }
     fn readiness(&self) -> Readiness {
-        if self.demo() {
+        if self.damaged.is_some() {
+            Readiness::DamagedSettings
+        } else if self.demo() {
             Readiness::Ready
         } else {
             Readiness::check(
@@ -305,6 +329,9 @@ impl App {
     }
     fn reload(&mut self) {
         self.key_saved = false;
+        if self.notice == self.key_error.take() {
+            self.notice = None;
+        }
         let result = match self.preferences.selected() {
             Ok(Some(provider)) => {
                 self.account = Ok(None);
@@ -318,10 +345,23 @@ impl App {
         };
         match result {
             Ok(saved) => self.key_saved = saved,
-            Err(e) => self.notice = Some(e),
+            Err(e) => {
+                self.key_error = Some(e);
+                self.notice = Some(e);
+            }
         }
     }
+    // A locked keychain is not a missing key. Name the actual problem.
+    fn credential_problem(&self) -> &'static str {
+        match &self.account {
+            Err(error) => Some(*error),
+            Ok(Some(account)) => crate::chatgpt::active(account).err(),
+            Ok(None) => self.key_error,
+        }
+        .unwrap_or("Choose a provider and check its credentials.")
+    }
     fn navigate(&mut self, page: Page) {
+        let page = page.unless_damaged(self.damaged.is_some());
         if page != Page::Bar {
             self.caption.clear();
         }
@@ -347,7 +387,7 @@ impl App {
         } else {
             Preferences::default()
         };
-        self.notice = None;
+        self.notice = self.key_error.filter(|_| page == Page::Keys);
         self.secret = Secret::default();
         self.remove = false;
         self.copied = false;
@@ -542,11 +582,18 @@ impl App {
     }
     fn available(&mut self) -> bool {
         self.refresh_access();
+        if self.readiness() == Readiness::MissingCredentials
+            && (self.key_error.is_some() || self.account.is_err())
+        {
+            // The user may have unlocked the keychain since the last attempt.
+            self.reload();
+        }
         match self.readiness() {
             Readiness::Ready => return true,
+            Readiness::DamagedSettings => self.navigate(Page::Repair),
             Readiness::MissingCredentials => {
                 self.navigate(Page::Keys);
-                self.notice = Some("Choose a provider and check its credentials.");
+                self.notice = Some(self.credential_problem());
             }
             Readiness::MissingAccess => self.navigate(Page::Permissions),
         }
@@ -1156,7 +1203,7 @@ impl App {
         let mut pos = (screen - next) * 0.5;
         if let Some(prompt) = &self.approval {
             pos = prompt.position(screen, next).to_vec2();
-        } else if matches!(self.page, Page::Bar | Page::Permissions) {
+        } else if matches!(self.page, Page::Bar | Page::Permissions | Page::Repair) {
             pos = place_panel(screen, next, self.bar_anchor(screen), self.avoid).to_vec2();
         } else {
             pos = pos.max(vec2(0., 28.)).min((screen - next).max(Vec2::ZERO));
@@ -1260,6 +1307,7 @@ impl eframe::App for App {
             match self.page {
                 Page::Bar => self.bar(&mut inner, time),
                 Page::Permissions => self.permissions(&mut inner),
+                Page::Repair => self.repair(&mut inner),
                 Page::Confirm => self.confirm(&mut inner, bounds),
                 _ => self.settings_panel(&mut inner, bounds),
             }
@@ -1755,6 +1803,57 @@ mod tests {
             assert_eq!(state, Readiness::MissingAccess);
         }
         assert_eq!(Readiness::check(true, Some((true, true))), Readiness::Ready);
+    }
+
+    #[test]
+    fn unreadable_settings_block_sending_and_every_page_that_would_save_defaults() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        app.damaged = Some(Damaged {
+            files: vec!["preferences.json"],
+            connections: false,
+        });
+        assert!(!app.available());
+        assert_eq!(app.page, Page::Repair);
+        app.navigate(Page::Bar);
+        app.voice();
+        assert!(app.page == Page::Repair && !app.in_call() && app.job.is_none());
+        for page in [
+            Page::Settings,
+            Page::Personalize,
+            Page::Keys,
+            Page::Model,
+            Page::Compatible,
+            Page::Edit(Provider::OpenAI),
+            Page::Voice,
+            Page::Usage,
+        ] {
+            app.navigate(page);
+            assert_eq!(app.page, Page::Repair);
+            assert_eq!(app.readiness().on_launch(page), Page::Repair);
+        }
+        assert_eq!(app.readiness().on_launch(Page::Bar), Page::Repair);
+        assert_eq!(app.readiness().on_launch(Page::About), Page::About);
+        app.damaged = None;
+        app.navigate(Page::Settings);
+        assert_eq!(app.page, Page::Settings);
+    }
+
+    #[test]
+    fn a_locked_keychain_is_reported_instead_of_a_missing_key() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let missing = app.credential_problem();
+        app.key_error = Some(crate::config::VAULT_ERROR);
+        assert!(!app.configured());
+        assert_eq!(app.credential_problem(), crate::config::VAULT_ERROR);
+        app.navigate(Page::Keys);
+        assert_eq!(app.notice, app.key_error);
+        app.navigate(Page::Settings);
+        assert!(app.notice.is_none());
+        app.account = Err("Unavailable");
+        assert_eq!(app.credential_problem(), "Unavailable");
+        app.account = Ok(None);
+        app.key_error = None;
+        assert_eq!(app.credential_problem(), missing);
     }
 
     #[test]

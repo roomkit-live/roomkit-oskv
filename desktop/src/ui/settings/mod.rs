@@ -7,6 +7,7 @@ mod pages;
 mod usage;
 mod voice;
 pub(super) use account::AccountTask;
+pub(super) use controls::{Kind, button};
 pub(super) use voice::VoiceSetup;
 
 use super::*;

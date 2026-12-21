@@ -158,29 +158,34 @@ impl App {
                 end + 11.
             }
             Readiness::Ready => 60.,
-            Readiness::MissingAccess | Readiness::MissingCredentials => {
-                let status = if state == Readiness::MissingAccess {
-                    tr("Access required")
-                } else {
-                    tr("Connect")
+            Readiness::DamagedSettings
+            | Readiness::MissingAccess
+            | Readiness::MissingCredentials => {
+                let (status, width) = match state {
+                    Readiness::DamagedSettings => (tr("Preferences unreadable"), 160.),
+                    Readiness::MissingAccess => (tr("Access required"), 106.),
+                    _ => (tr("Connect"), 106.),
                 };
-                let area = rect(51., y - 15., 106., 30.);
+                let area = rect(51., y - 15., width, 30.);
                 let button = hit(ui, area, "setup", status);
                 if button.hovered() {
                     card(ui, area, 10, SLATE, CLEAR)
                 }
                 label(ui, pos2(57., y), status, strong(12.), AMBER);
-                icon(ui, pos2(146., y), Icon::Chevron, AMBER, 14.);
+                icon(ui, pos2(area.right() - 11., y), Icon::Chevron, AMBER, 14.);
                 if button.clicked() {
                     self.available();
                     return;
                 }
-                line(ui, pos2(161., y - 9.), pos2(161., y + 9.), LINE);
-                172.
+                let end = area.right() + 4.;
+                line(ui, pos2(end, y - 9.), pos2(end, y + 9.), LINE);
+                end + 11.
             }
         };
         let input = rect(left, y - 16., tool.left() - left - 6., 32.);
-        let placeholder = if self.demo() || state != Readiness::Ready {
+        let placeholder = if state == Readiness::DamagedSettings {
+            ""
+        } else if self.demo() || state != Readiness::Ready {
             tr("Type…")
         } else if !platform::DESKTOP_CONTROL {
             tr("Ask a question…")

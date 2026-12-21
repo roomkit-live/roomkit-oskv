@@ -314,18 +314,18 @@ mod tests {
         let original = Preferences::default()
             .with_connection(fixture(), "private-key")
             .unwrap();
-        crate::config::write_settings(dir.path(), "preferences.json", &original.connections)
-            .unwrap();
+        std::fs::write(
+            dir.path().join("preferences.json"),
+            serde_json::to_vec(&original.connections).unwrap(),
+        )
+        .unwrap();
         let loaded = Preferences::read(dir.path()).unwrap();
         assert_eq!(loaded, original);
         loaded.write(dir.path()).unwrap();
         assert_eq!(Preferences::read(dir.path()).unwrap(), original);
-        crate::config::write_settings(
-            dir.path(),
-            "providers.json",
-            &crate::config::Connections::default(),
-        )
-        .unwrap();
+        Preferences::default()
+            .write_connections(dir.path())
+            .unwrap();
         assert_eq!(
             Preferences::read(dir.path()).unwrap(),
             Preferences::default()

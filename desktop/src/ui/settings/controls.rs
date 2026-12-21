@@ -13,12 +13,12 @@ pub(super) const SUCCESS: Color32 = Color32::from_rgb(154, 218, 177);
 pub(super) const WARNING: Color32 = Color32::from_rgb(231, 201, 128);
 pub(super) const ERROR: Color32 = Color32::from_rgb(255, 164, 173);
 
-pub(super) enum Kind {
+pub(in crate::ui) enum Kind {
     Normal,
     Primary,
     Danger,
 }
-pub(super) fn button(ui: &mut Ui, r: Rect, name: &str, kind: Kind) -> bool {
+pub(in crate::ui) fn button(ui: &mut Ui, r: Rect, name: &str, kind: Kind) -> bool {
     let response = hit(ui, r, name, name);
     let hover = response.hovered();
     let (fill, edge, fg) = match kind {

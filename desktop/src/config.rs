@@ -1,21 +1,23 @@
 //! Secrets never enter the preferences file, CLI arguments or diagnostics.
 mod compatible;
+mod store;
 pub use compatible::{Compatible, ConnectionId, validate_compatible_model};
 use directories::ProjectDirs;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use keyring::{Entry, Error};
 use serde::{Deserialize, Serialize};
 use std::{
-    env,
     fs::{self, File},
     path::PathBuf,
 };
+pub use store::Damaged;
 use zeroize::Zeroizing;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub type Secret = Zeroizing<String>;
 const SERVICE: &str = "live.roomkit.oskv";
-const VAULT_ERROR: &str = "Cannot access Keychain. Check permissions.";
+pub const VAULT_ERROR: &str =
+    "Cannot access the system keychain. Unlock it or check its permissions, then try again.";
 const FILE_ERROR: &str = "Cannot save preferences.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,27 +30,23 @@ impl Provider {
             Self::OpenAI => "OpenAI",
         }
     }
-    fn var(self) -> &'static str {
+    // The name of the keychain entry. Renaming it would lose saved keys.
+    fn account(self) -> &'static str {
         match self {
             Self::OpenAI => "OPENAI_API_KEY",
         }
     }
     fn entry(self) -> Result<Entry> {
-        Entry::new(SERVICE, self.var()).map_err(|_| VAULT_ERROR)
+        Entry::new(SERVICE, self.account()).map_err(|_| VAULT_ERROR)
     }
     pub fn saved(self) -> Result<bool> {
         #[cfg(target_os = "macos")]
-        return present(SERVICE, self.var());
+        return present(SERVICE, self.account());
         #[cfg(not(target_os = "macos"))]
         Ok(read(&self.entry()?)?.is_some())
     }
-    pub fn environment(self) -> bool {
-        env::var(self.var()).is_ok_and(|v| !v.trim().is_empty())
-    }
     pub fn load(self) -> Result<Secret> {
-        let key = read(&self.entry()?)?
-            .or_else(|| env::var(self.var()).ok().map(Zeroizing::new))
-            .ok_or("Add your OpenAI key in Settings.")?;
+        let key = read(&self.entry()?)?.ok_or("Add your OpenAI key in Settings.")?;
         validate(&key)?;
         Ok(key)
     }
@@ -153,8 +151,11 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
+        self.validate_general()?;
+        self.validate_connections()
+    }
+    fn validate_general(&self) -> Result<()> {
         validate_model(&self.model)?;
-        self.validate_connections()?;
         let mods = self.shortcut.mods;
         if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
             || mods == Modifiers::SUPER
@@ -180,49 +181,6 @@ impl Preferences {
         }
         Ok(())
     }
-
-    fn read(dir: &std::path::Path) -> Result<Self> {
-        let mut prefs: Self = read_settings(dir, "preferences.json")?.unwrap_or_default();
-        if let Some(connections) = read_settings(dir, "providers.json")? {
-            prefs.connections = connections;
-        }
-        prefs.validate()?;
-        Ok(prefs)
-    }
-
-    fn write(&self, dir: &std::path::Path) -> Result<()> {
-        self.validate()?;
-        if !self.connections.compatible.is_empty() && !dir.join("providers.json").exists() {
-            write_settings(dir, "providers.json", &self.connections)?;
-        }
-        write_settings(dir, "preferences.json", self)
-    }
-}
-
-fn read_settings<T: serde::de::DeserializeOwned>(
-    dir: &std::path::Path,
-    name: &str,
-) -> Result<Option<T>> {
-    match fs::read(dir.join(name)) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| "Invalid preferences."),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("Cannot read preferences."),
-    }
-}
-
-fn write_settings(dir: &std::path::Path, name: &str, settings: &impl Serialize) -> Result<()> {
-    let tmp = dir.join(name).with_extension("tmp");
-    let bytes = serde_json::to_vec(settings).map_err(|_| FILE_ERROR)?;
-    let mut options = File::options();
-    options.write(true).truncate(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&tmp).map_err(|_| FILE_ERROR)?;
-    std::io::Write::write_all(&mut file, &bytes).map_err(|_| FILE_ERROR)?;
-    file.sync_all().map_err(|_| FILE_ERROR)?;
-    fs::rename(tmp, dir.join(name)).map_err(|_| FILE_ERROR)
 }
 
 pub struct Profile {
@@ -236,7 +194,7 @@ impl Profile {
             .ok_or(FILE_ERROR)
     }
     pub fn saved_preferences() -> Result<Preferences> {
-        Preferences::read(&Self::directory()?)
+        Preferences::read(&Self::directory()?).map_err(|_| store::UNREADABLE)
     }
     pub fn open() -> Result<Self> {
         let dir = Self::directory()?;
@@ -248,15 +206,20 @@ impl Profile {
             _instance: file,
         })
     }
-    pub fn preferences(&self) -> Result<Preferences> {
+    pub fn preferences(&self) -> std::result::Result<Preferences, Damaged> {
         Preferences::read(&self.dir)
+    }
+    pub fn set_aside(&self, damaged: &Damaged) -> Result<()> {
+        damaged.set_aside(&self.dir)
+    }
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
     }
     pub fn save_preferences(&self, preferences: &Preferences) -> Result<()> {
         preferences.write(&self.dir)
     }
     pub fn save_connections(&self, preferences: &Preferences) -> Result<()> {
-        preferences.validate()?;
-        write_settings(&self.dir, "providers.json", &preferences.connections)
+        preferences.write_connections(&self.dir)
     }
     pub fn review(&self) -> bool {
         // A missing or corrupt file always selects explicit approval.

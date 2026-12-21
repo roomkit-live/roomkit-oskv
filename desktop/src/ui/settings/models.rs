@@ -58,8 +58,8 @@ impl App {
         self.account_row(ui, account);
         let (status, color) = if self.key_saved {
             (tr("Saved"), SUCCESS)
-        } else if !self.demo() && Provider::OpenAI.environment() {
-            (tr("Environment"), SUCCESS)
+        } else if self.key_error.is_some() {
+            (tr("Unavailable"), WARNING)
         } else {
             (tr("Add key"), ACCENT)
         };
@@ -150,8 +150,10 @@ impl App {
             tr("Load account models"),
             Kind::Normal,
         ) {
-            if !self.configured(Provider::OpenAI) {
-                self.notice = Some("Sign in with ChatGPT or add an OpenAI API key.");
+            if !self.configured() {
+                self.notice = self
+                    .key_error
+                    .or(Some("Sign in with ChatGPT or add an OpenAI API key."));
                 return;
             }
             let (tx, rx) = mpsc::channel();

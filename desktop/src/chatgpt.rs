@@ -1,6 +1,6 @@
 //! OSKV keeps one registration in a private RoomKit Auth store. A disconnected
 //! registration still selects ChatGPT until the user explicitly signs out.
-use crate::config::{Profile, Result};
+use crate::config::{Profile, Result, VAULT_ERROR};
 use roomkit_auth::{Account, ChatGpt, Error, SignOut, Storage};
 use roomkit_providers_openai::{TokenError, TokenFuture, TokenSource};
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,7 @@ pub const PLAN: &str = "Sign in again and allow OSKV to use your ChatGPT plan.";
 
 fn message(error: Error) -> &'static str {
     match error {
-        Error::KeychainUnavailable => "Cannot access Keychain. Check permissions.",
+        Error::KeychainUnavailable => VAULT_ERROR,
         Error::Storage | Error::Busy => STORAGE,
         Error::Identity | Error::SignInRequired | Error::Http(401) => SIGN_IN,
         Error::PlanUsageRequired => PLAN,

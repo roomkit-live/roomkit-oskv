@@ -158,18 +158,18 @@ mod tests {
             plan_usage: true,
         };
         app.account = Ok(Some(account.clone()));
-        assert!(app.configured(Provider::OpenAI));
+        assert!(app.configured());
         app.key_saved = true;
         account.plan_usage = false;
         app.account = Ok(Some(account.clone()));
-        assert!(!app.configured(Provider::OpenAI));
+        assert!(!app.configured());
         account.connected = false;
         app.account = Ok(Some(account));
-        assert!(!app.configured(Provider::OpenAI));
+        assert!(!app.configured());
         app.account = Err("Unavailable");
-        assert!(!app.configured(Provider::OpenAI));
+        assert!(!app.configured());
         app.account = Ok(None);
-        assert!(app.configured(Provider::OpenAI));
+        assert!(app.configured());
     }
 
     #[test]
