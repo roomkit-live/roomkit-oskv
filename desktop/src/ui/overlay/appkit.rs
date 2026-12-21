@@ -30,6 +30,16 @@ impl AppKit {
             NSSize::new(rect.width() as f64, rect.height() as f64),
         )
     }
+
+    fn bounds(&self, frame: NSRect) -> Rect {
+        Rect::from_min_size(
+            pos2(
+                frame.origin.x as f32,
+                (self.height - frame.origin.y - frame.size.height) as f32,
+            ),
+            vec2(frame.size.width as f32, frame.size.height as f32),
+        )
+    }
 }
 
 define_class!(
@@ -141,16 +151,13 @@ impl Canvas for AppKit {
     }
 }
 
-pub(super) struct Window {
+struct Surface {
     window: Retained<NSWindow>,
     view: Retained<RoomKitPointerView>,
-    screen: AppKit,
 }
 
-impl Window {
-    pub fn new() -> Option<Self> {
-        let mtm = MainThreadMarker::new()?;
-        let size = NSScreen::screens(mtm).firstObject()?.frame().size;
+impl Surface {
+    fn new(mtm: MainThreadMarker, level: NSWindowLevel) -> Self {
         let rect = NSRect::new(NSPoint::default(), NSSize::new(420., 140.));
         // SAFETY: own the window via Retained. Closing does not release it.
         let window = unsafe {
@@ -168,7 +175,7 @@ impl Window {
         window.setBackgroundColor(Some(&NSColor::clearColor()));
         window.setHasShadow(false);
         window.setIgnoresMouseEvents(true);
-        window.setLevel(NSPopUpMenuWindowLevel);
+        window.setLevel(level);
         window.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::IgnoresCycle,
         );
@@ -177,12 +184,47 @@ impl Window {
         let view: Retained<RoomKitPointerView> =
             unsafe { msg_send![super(view),initWithFrame:rect] };
         window.setContentView(Some(&view));
+        Self { window, view }
+    }
+
+    fn hide(&mut self) {
+        if self.view.ivars().take().is_some() {
+            self.window.orderOut(None);
+        }
+    }
+
+    fn show(&mut self, screen: &AppKit, scene: Option<Scene>) {
+        let Some(scene) = scene else {
+            self.hide();
+            return;
+        };
+        if self.view.ivars().borrow().as_ref() == Some(&scene) {
+            return;
+        }
+        let frame = screen.rect(scene.frame);
+        let opening = self.view.ivars().replace(Some(scene)).is_none();
+        self.window.setFrame_display(frame, false);
+        self.view.setNeedsDisplay(true);
+        if opening {
+            self.window.orderFrontRegardless();
+        }
+    }
+}
+
+pub(super) struct Window {
+    pointer: Surface,
+    reply: Surface,
+    screen: AppKit,
+}
+
+impl Window {
+    pub fn new() -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        let height = NSScreen::screens(mtm).firstObject()?.frame().size.height;
         Some(Self {
-            window,
-            view,
-            screen: AppKit {
-                height: size.height,
-            },
+            pointer: Surface::new(mtm, NSPopUpMenuWindowLevel + 1),
+            reply: Surface::new(mtm, NSPopUpMenuWindowLevel),
+            screen: AppKit { height },
         })
     }
 }
@@ -193,35 +235,23 @@ impl Host for Window {
         Some(pos2(mouse.x as f32, (self.screen.height - mouse.y) as f32))
     }
 
-    fn area(&self, _: Pos2) -> Option<Rect> {
-        let frame = NSScreen::screens(self.view.mtm())
-            .firstObject()?
-            .visibleFrame();
-        Some(Rect::from_min_size(
-            pos2(
-                frame.origin.x as f32,
-                (self.screen.height - frame.origin.y - frame.size.height) as f32,
-            ),
-            vec2(frame.size.width as f32, frame.size.height as f32),
-        ))
+    fn area(&self, tip: Pos2) -> Option<Rect> {
+        let screens = NSScreen::screens(self.pointer.view.mtm());
+        let screen = screens
+            .iter()
+            .find(|s| self.screen.bounds(s.frame()).contains(tip))
+            .or_else(|| screens.firstObject())?;
+        Some(self.screen.bounds(screen.visibleFrame()))
     }
 
     fn hide(&mut self) {
-        self.view.ivars().take();
-        self.window.orderOut(None);
+        self.pointer.hide();
+        self.reply.hide();
     }
 
-    fn present(&mut self, _: &Context, scene: Scene) -> bool {
-        if self.view.ivars().borrow().as_ref() == Some(&scene) {
-            return true;
-        }
-        let frame = self.screen.rect(scene.frame);
-        let opening = self.view.ivars().replace(Some(scene)).is_none();
-        self.window.setFrame_display(frame, false);
-        self.view.setNeedsDisplay(true);
-        if opening {
-            self.window.orderFrontRegardless();
-        }
+    fn present(&mut self, _: &Context, pointer: Option<Scene>, reply: Option<Scene>) -> bool {
+        self.reply.show(&self.screen, reply);
+        self.pointer.show(&self.screen, pointer);
         true
     }
 }

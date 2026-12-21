@@ -1140,8 +1140,11 @@ impl eframe::App for App {
         if editing && !matches!(self.page, Page::Edit(_)) {
             ctx.data_mut(|d| d.remove::<text_edit::TextEditState>(Id::new("secret")));
         }
-        let live =
-            self.job.is_some() || self.mic.is_some() || self.simulated || self.caption.revealing();
+        let live = self.job.is_some()
+            || self.mic.is_some()
+            || self.simulated
+            || self.caption.revealing()
+            || (self.cursor.is_some() && !self.caption.visible().is_empty());
         ctx.request_repaint_after(Duration::from_millis(if live { 16 } else { 85 }));
         if self.dimensions() + vec2(0., reply_height) != self.previous_size {
             ctx.request_repaint();

@@ -5,7 +5,7 @@ fn reply(tip: Pos2, area: Rect, bar: Rect) -> Scene {
         text: "Response".into(),
         ..StyledText::default()
     };
-    Scene::new(tip, area, caption, "Reply", true, 1., bar)
+    Scene::reply(tip, area, caption, "Reply", bar)
 }
 
 #[test]
@@ -48,16 +48,36 @@ fn short_text_hugs_its_contents_and_growth_keeps_the_same_anchor() {
 fn a_menu_target_is_not_shifted_into_the_work_area() {
     let area = Rect::from_min_size(pos2(0., 30.), vec2(1024., 720.));
     let tip = pos2(90., 12.);
-    let scene = Scene::new(
-        tip,
-        area,
-        StyledText::default(),
-        "Target",
-        true,
-        1.,
-        Rect::NOTHING,
-    );
+    let scene = Scene::pointer(tip, area, "Target", true, 1.);
     assert_eq!(scene.frame.min + scene.tip.to_vec2(), tip);
+}
+
+#[test]
+fn only_the_pointer_draws_a_halo_and_centers_it_on_the_mouse() {
+    #[derive(Default)]
+    struct Probe(std::cell::Cell<Option<Pos2>>);
+    impl Canvas for Probe {
+        fn caption(&self, _: &Scene) {}
+        fn badge(&self, _: &Scene, _: &str) {}
+        fn arrow(&self, _: [Pos2; 4], _: Color32, _: Stroke, _: Stroke) {
+            panic!("the native cursor already provides the arrow");
+        }
+        fn circle(&self, center: Pos2, _: f32, _: Color32, _: Stroke) {
+            self.0.set(Some(center));
+        }
+    }
+
+    let area = Rect::from_min_size(pos2(-1440., 28.), vec2(1440., 900.));
+    let mouse = pos2(-372.5, 312.5);
+    let canvas = Probe::default();
+    let pointer = Scene::pointer(mouse, area, "", true, 1.);
+    pointer.paint(&canvas);
+    assert_eq!(
+        canvas.0.take().unwrap() + pointer.frame.min.to_vec2(),
+        mouse
+    );
+    reply(mouse, area, Rect::NOTHING).paint(&canvas);
+    assert!(canvas.0.get().is_none());
 }
 
 #[test]

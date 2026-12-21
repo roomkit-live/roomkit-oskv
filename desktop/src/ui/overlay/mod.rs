@@ -1,4 +1,4 @@
-//! A read-only pointer and its caption. The host owns the window and
+//! A read-only pointer and its caption. The host owns the windows and
 //! converts desktop coordinates. It never receives input or moves the mouse.
 #[cfg(target_os = "macos")]
 mod appkit;
@@ -15,9 +15,10 @@ use std::time::Instant;
 
 trait Host {
     fn refresh(&mut self, _ctx: &Context) {}
+    // Return None when the desktop cannot report a current position.
     fn mouse(&self) -> Option<Pos2>;
     fn area(&self, tip: Pos2) -> Option<Rect>;
-    fn present(&mut self, ctx: &Context, scene: Scene) -> bool;
+    fn present(&mut self, ctx: &Context, pointer: Option<Scene>, reply: Option<Scene>) -> bool;
     fn hide(&mut self);
 }
 
@@ -26,13 +27,16 @@ enum Phase {
     Idle,
     Listening,
     Working,
+    Replying,
     Approaching,
     Reviewing,
 }
 
 impl App {
     fn phase(&self) -> Phase {
-        if self.approval.is_some() {
+        if !self.caption.visible().is_empty() {
+            Phase::Replying
+        } else if self.approval.is_some() {
             Phase::Reviewing
         } else if self.job.is_some() {
             if self.aimed.is_some() {
@@ -71,6 +75,7 @@ impl App {
 pub(super) struct Cursor {
     host: Box<dyn Host>,
     pointer: Pointer,
+    reply_anchor: Option<Pos2>,
 }
 
 impl Cursor {
@@ -85,6 +90,7 @@ impl Cursor {
         Some(Self {
             host: Box::new(host),
             pointer: Pointer::default(),
+            reply_anchor: None,
         })
     }
 
@@ -93,14 +99,15 @@ impl Cursor {
     }
 
     pub(super) fn aim(&mut self, (x, y): (u32, u32), label: &'static str) {
+        let end = pos2(x as f32, y as f32);
         let start = self
             .pointer
             .position
             .or_else(|| self.host.mouse())
-            .unwrap_or_default();
+            .unwrap_or(end);
         self.pointer.motion = Some(Motion {
             start,
-            end: pos2(x as f32, y as f32),
+            end,
             since: Instant::now(),
             label,
             clicked: false,
@@ -133,31 +140,44 @@ impl Cursor {
         reduced: bool,
         bar: Rect,
     ) -> bool {
-        if phase == Phase::Idle && caption.visible().is_empty() {
-            if self.pointer.position.is_some() {
-                self.host.hide();
-            }
+        if phase == Phase::Idle {
+            self.host.hide();
             self.pointer = Pointer::default();
+            self.reply_anchor = None;
             return true;
         }
         self.host.refresh(ctx);
-        let Some(mouse) = self.host.mouse() else {
-            return false;
+        let mouse = self.host.mouse();
+        let pointer = if let Some((tip, label, pulse)) = self.pointer.advance(mouse, phase, reduced)
+        {
+            let Some(area) = self.host.area(tip) else {
+                return false;
+            };
+            Some(Scene::pointer(tip, area, label, self.pointer.shared, pulse))
+        } else {
+            None
         };
-        let (tip, label, pulse) = self.pointer.advance(mouse, phase, caption, reduced);
-        let Some(area) = self.host.area(tip) else {
-            return false;
+        let reply = if phase == Phase::Replying {
+            // Only the reply stays where it opened. With no mouse position,
+            // use the same centered placement as a reply over the input.
+            let anchor = *self
+                .reply_anchor
+                .get_or_insert_with(|| mouse.unwrap_or(bar.center()));
+            let Some(area) = self.host.area(anchor) else {
+                return false;
+            };
+            Some(Scene::reply(
+                anchor,
+                area,
+                caption.styled(),
+                caption.label(),
+                bar,
+            ))
+        } else {
+            self.reply_anchor = None;
+            None
         };
-        let scene = Scene::new(
-            tip,
-            area,
-            caption.styled(),
-            label,
-            self.pointer.shared,
-            pulse,
-            bar,
-        );
-        self.host.present(ctx, scene)
+        self.host.present(ctx, pointer, reply)
     }
 }
 
@@ -179,38 +199,44 @@ struct Motion {
 impl Pointer {
     fn advance(
         &mut self,
-        mouse: Pos2,
+        mouse: Option<Pos2>,
         phase: Phase,
-        caption: &Caption,
         reduced: bool,
-    ) -> (Pos2, &'static str, f32) {
-        let mut pulse = 1.;
-        let mut arriving = false;
-        let (tip, label) = if !caption.visible().is_empty() {
-            // A response stays where it started even if the user moves away.
-            self.motion = None;
-            (self.position.unwrap_or(mouse), caption.label())
-        } else if phase == Phase::Listening {
-            self.motion = None;
-            (mouse, tr("Listening"))
-        } else if let Some(m) = &self.motion
-            && !(m.clicked && m.since.elapsed().as_secs_f64() > 0.55)
+    ) -> Option<(Pos2, &'static str, f32)> {
+        if matches!(phase, Phase::Listening | Phase::Replying)
+            || self
+                .motion
+                .as_ref()
+                .is_some_and(|m| m.clicked && m.since.elapsed().as_secs_f64() > 0.55)
         {
-            let elapsed = m.since.elapsed().as_secs_f64();
-            let (t, arrived) = glide(elapsed, phase == Phase::Approaching, reduced);
-            arriving = arrived;
-            if m.clicked && !reduced {
-                pulse = (elapsed / 0.38) as f32;
-            }
-            (m.start.lerp(m.end, t as f32), m.label)
-        } else {
             self.motion = None;
-            (mouse, tr("Working"))
+        }
+        let Some(m) = &self.motion else {
+            self.position = mouse;
+            self.shared = mouse.is_some();
+            let label = match phase {
+                Phase::Listening => tr("Listening"),
+                Phase::Working => tr("Working"),
+                _ => "",
+            };
+            return mouse.map(|tip| (tip, label, 1.));
+        };
+        let elapsed = m.since.elapsed().as_secs_f64();
+        let (t, arrived) = glide(elapsed, phase == Phase::Approaching, reduced);
+        let tip = m.start.lerp(m.end, t as f32);
+        let pulse = if m.clicked && !reduced {
+            (elapsed / 0.38) as f32
+        } else {
+            1.
         };
         self.position = Some(tip);
-        self.shared = arriving || share_pointer(tip, mouse, self.shared);
-        let reviewing = phase == Phase::Reviewing && caption.visible().is_empty();
-        (tip, if reviewing { "" } else { label }, pulse)
+        self.shared = arrived || mouse.is_some_and(|pos| share_pointer(tip, pos, self.shared));
+        let label = if phase == Phase::Reviewing {
+            ""
+        } else {
+            m.label
+        };
+        Some((tip, label, pulse))
     }
 }
 

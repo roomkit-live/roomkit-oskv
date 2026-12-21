@@ -8,12 +8,16 @@ use x11rb::{
     protocol::{
         randr::ConnectionExt as _,
         shape::{ConnectionExt as _, SK},
-        xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, Window as Xid},
+        xproto::{
+            AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, StackMode,
+            Window as Xid,
+        },
     },
     rust_connection::RustConnection,
 };
 
-const TITLE: &str = "OSKV pointer";
+const POINTER: &str = "OSKV pointer";
+const REPLY: &str = "OSKV reply";
 
 pub(super) struct Window {
     connection: RustConnection,
@@ -22,7 +26,10 @@ pub(super) struct Window {
     scale: f32,
     monitors: Vec<Rect>,
     work_area: Option<Rect>,
-    mapped: bool,
+    xwayland: bool,
+    pointer_mapped: bool,
+    reply_mapped: bool,
+    restack: bool,
 }
 
 impl Window {
@@ -56,14 +63,23 @@ impl Window {
         {
             return None;
         }
+        let xwayland = connection
+            .query_extension(b"XWAYLAND")
+            .ok()?
+            .reply()
+            .ok()?
+            .present;
         Some(Self {
             connection,
+            xwayland,
             root,
             bar,
             scale: ctx.pixels_per_point(),
             monitors: Vec::new(),
             work_area: None,
-            mapped: false,
+            pointer_mapped: false,
+            reply_mapped: false,
+            restack: false,
         })
     }
 
@@ -120,7 +136,7 @@ impl Window {
 
     // eframe only gives us the main window handle. All winit windows
     // share its X client ID, outside the server's resource ID mask.
-    fn viewport(&self) -> Option<Xid> {
+    fn viewport(&self, title: &str) -> Option<Xid> {
         let x = &self.connection;
         let client_mask = !x.setup().resource_id_mask;
         let children = x.query_tree(self.root).ok()?.reply().ok()?.children;
@@ -131,12 +147,12 @@ impl Window {
             x.get_property(false, id, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 64)
                 .ok()
                 .and_then(|reply| reply.reply().ok())
-                .is_some_and(|name| name.value == TITLE.as_bytes())
+                .is_some_and(|name| name.value == title.as_bytes())
         })
     }
 
-    fn prepare(&self) -> Option<()> {
-        let id = self.viewport()?;
+    fn prepare(&self, title: &str) -> Option<()> {
+        let id = self.viewport(title)?;
         let x = &self.connection;
         if !x
             .shape_get_rectangles(id, SK::INPUT)
@@ -156,12 +172,22 @@ impl Window {
         .check()
         .ok()
     }
+
+    fn raise_pointer(&self) -> Option<()> {
+        let id = self.viewport(POINTER)?;
+        let above = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+        self.connection
+            .configure_window(id, &above)
+            .ok()?
+            .check()
+            .ok()
+    }
 }
 
 impl Host for Window {
     fn refresh(&mut self, ctx: &Context) {
         let scale = ctx.pixels_per_point();
-        if !self.mapped || self.scale != scale {
+        if self.monitors.is_empty() || self.scale != scale {
             self.scale = scale;
             self.monitors = self.monitors();
             self.work_area = self.work_area();
@@ -180,8 +206,9 @@ impl Host for Window {
             .ok()?
             .reply()
             .ok()?;
-        mouse
-            .same_screen
+        // Rootless XWayland keeps the last X11 coordinates after the
+        // pointer leaves all X11 surfaces. A bare X11 root is still valid.
+        (mouse.same_screen && (!self.xwayland || mouse.child != 0))
             .then(|| pos2(mouse.root_x as f32, mouse.root_y as f32) / self.scale)
     }
 
@@ -200,12 +227,36 @@ impl Host for Window {
 
     fn hide(&mut self) {
         // eframe drops an immediate viewport when it is no longer requested.
-        self.mapped = false;
+        self.pointer_mapped = false;
+        self.reply_mapped = false;
+        self.restack = false;
+        self.monitors.clear();
     }
 
-    fn present(&mut self, ctx: &Context, scene: Scene) -> bool {
+    fn present(&mut self, ctx: &Context, pointer: Option<Scene>, reply: Option<Scene>) -> bool {
+        // winit raises new windows after the frame. Restore the pointer
+        // above the reply once both windows have been mapped.
+        let both = pointer.is_some() && reply.is_some();
+        if self.restack && both && self.raise_pointer().is_none() {
+            return false;
+        }
+        self.restack = both && !(self.pointer_mapped && self.reply_mapped);
+        let shown = reply
+            .as_ref()
+            .is_none_or(|s| self.show(ctx, REPLY, s, self.reply_mapped))
+            && pointer
+                .as_ref()
+                .is_none_or(|s| self.show(ctx, POINTER, s, self.pointer_mapped));
+        self.reply_mapped = reply.is_some();
+        self.pointer_mapped = pointer.is_some();
+        shown
+    }
+}
+
+impl Window {
+    fn show(&self, ctx: &Context, title: &str, scene: &Scene, mapped: bool) -> bool {
         let builder = ViewportBuilder::default()
-            .with_title(TITLE)
+            .with_title(title)
             .with_window_type(X11WindowType::Tooltip)
             .with_visible(false)
             .with_active(false)
@@ -216,16 +267,15 @@ impl Host for Window {
             .with_resizable(false)
             .with_inner_size(scene.frame.size())
             .with_position(scene.frame.min);
-        ctx.show_viewport_immediate(ViewportId::from_hash_of(TITLE), builder, |ctx, class| {
+        ctx.show_viewport_immediate(ViewportId::from_hash_of(title), builder, |ctx, class| {
             if class == ViewportClass::Embedded {
                 return false;
             }
-            if !self.mapped {
-                if self.prepare().is_none() {
+            if !mapped {
+                if self.prepare(title).is_none() {
                     return false;
                 }
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                self.mapped = true;
             }
             scene.paint(&ctx.layer_painter(LayerId::background()));
             true

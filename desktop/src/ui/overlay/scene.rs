@@ -115,13 +115,26 @@ pub(super) struct Scene {
 }
 
 impl Scene {
-    pub fn new(
+    pub fn pointer(tip: Pos2, area: Rect, label: &'static str, shared: bool, pulse: f32) -> Self {
+        // A gesture may target the menu bar or Dock outside the work area.
+        let frame = Rect::from_center_size(tip, vec2(420., 140.));
+        Self {
+            frame,
+            area: area.translate(-frame.min.to_vec2()),
+            caption: StyledText::default(),
+            tip: tip - frame.min.to_vec2(),
+            label,
+            shared,
+            pulse,
+            centered_bottom: None,
+        }
+    }
+
+    pub fn reply(
         tip: Pos2,
         area: Rect,
         caption: StyledText,
         label: &'static str,
-        shared: bool,
-        pulse: f32,
         bar: Rect,
     ) -> Self {
         let mut scene = Self {
@@ -130,22 +143,18 @@ impl Scene {
             caption,
             tip,
             label,
-            shared,
-            pulse,
+            shared: false,
+            pulse: 1.,
             centered_bottom: None,
         };
-        scene.frame = scene.place(bar);
+        scene.frame = scene.place_reply(bar);
         let offset = -scene.frame.min.to_vec2();
         scene.area = area.translate(offset);
         scene.tip += offset;
         scene
     }
 
-    fn place(&mut self, bar: Rect) -> Rect {
-        // A gesture may target the menu bar or Dock outside the work area.
-        if self.caption.text.is_empty() {
-            return Rect::from_center_size(self.tip, vec2(420., 140.));
-        }
+    fn place_reply(&mut self, bar: Rect) -> Rect {
         let viewport = vec2(520., 400.);
         // Reserve the maximum visible text and badge from the first letter.
         // Transparent margins of the viewport may safely overlap the bar.
@@ -237,8 +246,7 @@ impl Scene {
     pub fn paint(&self, canvas: &impl Canvas) {
         if !self.caption.text.is_empty() {
             canvas.caption(self);
-        }
-        if self.centered_bottom.is_none() {
+        } else {
             self.paint_pointer(canvas);
         }
         if !self.label.is_empty() {
@@ -248,11 +256,8 @@ impl Scene {
 
     fn paint_pointer(&self, canvas: &impl Canvas) {
         let outline = Color32::from_rgba_unmultiplied(10, 20, 38, 138);
-        let (center, radius) = if self.shared {
-            (self.tip + vec2(3., 5.), 14.)
-        } else {
-            (self.tip, 6.)
-        };
+        let center = self.tip;
+        let radius = if self.shared { 14. } else { 6. };
         if self.shared {
             canvas.circle(
                 center,

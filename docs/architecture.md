@@ -18,9 +18,11 @@ The desktop application owns the user experience, the current task and consent. 
 
 ## Pointer and replies
 
-`caption.rs` owns the incoming Markdown, grapheme timing and expiry. In `ui/overlay/`, the pointer follows the mouse during listening and work, then holds its position while the reply is visible. The shared scene places the badge and bubble in logical points and clips text to the newest four lines. The scene checks the largest visible reply, badge and pointer against the full input bar before showing the first letter. If they would overlap, the reply and badge appear together at the center of the work area, clear of any manually positioned bar. Gesture targets can still move the bar out of the way. The reply never moves the system pointer.
+`caption.rs` owns the incoming Markdown, grapheme timing and expiry. In `ui/overlay/`, the shared `Cursor` tracks the mouse during listening, work and replies. An explicit gesture can move the virtual pointer to a target. The halo is centered on the mouse hotspot. The reply and its badge stay anchored where the first letter appeared, even as the mouse crosses monitors. Neither overlay moves the system pointer.
 
-The `Host` adapter reads the pointer and manages a nonactivating window. The `Canvas` adapter draws the shared scene with native glyph metrics. AppKit keeps the rounded system font and the macOS popup level. The X11 host uses a transparent egui viewport and verifies its empty input region before mapping it. On native Wayland, without a compositor or if the host fails, egui draws the same bubble under the bar. Neither adapter can dispatch a gesture.
+The shared scene uses logical points and clips text to the newest four lines. If the largest visible reply, badge or initial halo would overlap the input, the reply and badge open together in the center of the work area, clear of a manually positioned bar. Gesture targets can still move the bar out of the way.
+
+The `Host` adapter reports the mouse position and manages separate nonactivating windows for the pointer and reply. Each `Canvas` draws the shared scene with native glyph metrics. AppKit uses the rounded system font. The X11 host verifies that each transparent egui viewport has an empty input region before mapping it. On rootless XWayland the last coordinates can be stale when the pointer leaves all X11 windows. The host reports no position in that case. The shared cursor pauses the halo and centers new replies until the next valid position. On native Wayland, without a compositor or if the host fails, egui draws the same bubble under the bar. Neither adapter can dispatch a gesture.
 
 ## Linux conversation
 
