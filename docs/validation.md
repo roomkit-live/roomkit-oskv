@@ -26,6 +26,8 @@ With Ubuntu Dock installed, the test also changes a maximized window while targe
 
 Run `OSKV_TEST_SCALE=2 ./scripts/test-linux-desktop.sh --chrome` with `python3-dbus` installed to repeat the same checks at 200%. Only the private virtual monitor changes scale.
 
+Run `./scripts/bench-linux.sh` in the same environment to check the planner benchmark harness. It runs three tasks with a scripted planner, so no account or key is needed, and prints a verdict for each. See [benchmark](benchmark.md).
+
 On GNOME, focus a text editor, start `./oskv debug` and click the waveform. Mute and unmute several times. Check that the bar stays visible, the editor retains keyboard focus and the log shows no remap during those clicks. Hang up, click the command field and verify that it accepts typing. Close OSKV and check the exit status in the log printed at startup.
 
 For a manual test, use an isolated desktop. Open `./oskv settings` with a test account. Refuse sharing and check that a typed request stays in the bar. Grant both access types under General and repeat. Ask OSKV to click a button and type in a disposable document. Repeat by voice with the [Linux model](models.md#speech-on-linux). Verify the approval prompt with **Review every gesture**, interrupt a gesture with Esc and stop sharing in GNOME. Verify that the next request points back to permissions. The offline demo must never request access.

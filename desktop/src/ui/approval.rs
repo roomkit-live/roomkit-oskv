@@ -52,7 +52,7 @@ impl Tab {
 }
 
 pub(super) struct Prompt {
-    request: Approval,
+    pub(super) request: Approval,
     tip: Pos2,
     text: Arc<Galley>,
     row: usize,
@@ -281,7 +281,7 @@ impl App {
         }
     }
 
-    fn accept(&mut self) {
+    pub(super) fn accept(&mut self) {
         // Release the shortcuts before the worker can dispatch a key itself.
         let Some(prompt) = self.turn.approval.take() else {
             return;

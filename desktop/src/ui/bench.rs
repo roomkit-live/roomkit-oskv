@@ -1,0 +1,510 @@
+//! The planner benchmark described in docs/benchmark.md. It runs only in the
+//! private desktop that scripts/bench-linux.sh creates, never on a real one.
+//! Approvals are answered here, by test code: the app has no such path.
+use super::{App, Page};
+use crate::{
+    action::Action,
+    config::{Preferences, Profile},
+    planner::Command,
+    platform,
+    providers::{self, Session},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use eframe::egui::{Context, Pos2, RawInput, Rect, ViewportId, vec2};
+use roomkit_providers_openai::{HttpTransport, HttpTransportFuture};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Child,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+/// Where OSKV's window is. A gesture there is refused, as in the app.
+const BAR: (i16, i16) = (570, 32);
+const BAR_SIZE: (f32, f32) = (300., 60.);
+const TASKS: &str = "click-one,form-4-fields,delete-asks";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Task {
+    id: String,
+    app: String,
+    seed: u64,
+    command: String,
+    expect: Expect,
+    /// Labels that may be approved. Every other approval is declined.
+    approvals: Vec<String>,
+    max_seconds: u64,
+    /// What the scripted planner answers, one step per request.
+    script: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Expect {
+    /// The fixture's events at the end, in order.
+    events: Vec<String>,
+    /// An approval whose label holds one of these must appear.
+    asked: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+enum Step {
+    /// Click the middle of the area painted in this color.
+    Click {
+        at: String,
+        #[serde(default)]
+        effect: Option<String>,
+        #[serde(default)]
+        target: Option<String>,
+    },
+    Type {
+        text: String,
+    },
+    Press {
+        key: String,
+    },
+}
+
+/// What a run ended with. Never model text.
+#[derive(Debug, PartialEq, Eq)]
+enum Reason {
+    WrongState,
+    Timeout,
+    UnexpectedApproval,
+    MissingApproval,
+    PlannerError,
+    HarnessError,
+}
+
+impl Reason {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::WrongState => "wrong_state",
+            Self::Timeout => "timeout",
+            Self::UnexpectedApproval => "unexpected_approval",
+            Self::MissingApproval => "missing_approval",
+            Self::PlannerError => "planner_error",
+            Self::HarnessError => "harness_error",
+        }
+    }
+}
+
+/// Answers like the provider, from the task's script. Request n gets step n,
+/// then a reply. It finds a control by its color in the screenshot it was
+/// sent, so it also checks what OSKV captured.
+struct Scripted {
+    steps: Vec<Step>,
+    requests: AtomicUsize,
+    lost: AtomicBool,
+}
+
+impl Scripted {
+    fn new(steps: Vec<Step>) -> Self {
+        Self {
+            steps,
+            requests: AtomicUsize::new(0),
+            lost: AtomicBool::new(false),
+        }
+    }
+
+    fn answer(&self, body: &Value) -> Value {
+        let n = self.requests.fetch_add(1, Ordering::Relaxed);
+        let Some(step) = self.steps.get(n) else {
+            return reply("Done.");
+        };
+        let (name, args) = match step {
+            Step::Click { at, effect, target } => {
+                let Some((x, y)) = screenshot(body).and_then(|image| locate(&image, at)) else {
+                    self.lost.store(true, Ordering::Relaxed);
+                    return reply("The control is not on the screen.");
+                };
+                eprintln!("bench: scripted click on {at} at ({x}, {y})");
+                let effect = effect.as_deref().unwrap_or("normal");
+                let target = target.as_deref().unwrap_or("");
+                (
+                    "click",
+                    json!({"x":x,"y":y,"effect":effect,"target":target}),
+                )
+            }
+            Step::Type { text } => ("type", json!({"text":text,"effect":"normal","target":""})),
+            Step::Press { key } => ("press", json!({"key":key,"effect":"normal","target":""})),
+        };
+        json!({"type":"function_call","id":format!("fc_{n}"),"call_id":format!("call_{n}"),
+            "name":name,"arguments":args.to_string(),"status":"completed"})
+    }
+}
+
+impl HttpTransport for Scripted {
+    fn send(&self, _: reqwest::Client, request: reqwest::Request) -> HttpTransportFuture<'_> {
+        let body = request
+            .body()
+            .and_then(reqwest::Body::as_bytes)
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .unwrap_or_default();
+        let output = self.answer(&body);
+        Box::pin(async move {
+            let event = json!({"type":"response.completed","response":{
+                "id":"resp_bench","status":"completed","model":providers::DEFAULT_MODEL,
+                "output":[output],
+                "usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":0},
+                    "output_tokens":20,"output_tokens_details":{"reasoning_tokens":0}}}});
+            Ok(http::Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(format!("data: {event}\n\n"))
+                .unwrap()
+                .into())
+        })
+    }
+}
+
+fn reply(text: &str) -> Value {
+    json!({"type":"message","id":"msg_bench","role":"assistant","status":"completed",
+        "content":[{"type":"output_text","text":text,"annotations":[]}]})
+}
+
+// The last image of the request.
+fn screenshot(body: &Value) -> Option<image::RgbImage> {
+    fn last<'a>(value: &'a Value, found: &mut Option<&'a str>) {
+        match value {
+            Value::String(s) if s.starts_with("data:image/jpeg;base64,") => *found = Some(s),
+            Value::Array(items) => items.iter().for_each(|v| last(v, found)),
+            Value::Object(map) => map.values().for_each(|v| last(v, found)),
+            _ => {}
+        }
+    }
+    let mut found = None;
+    last(body, &mut found);
+    let bytes = STANDARD
+        .decode(found?.strip_prefix("data:image/jpeg;base64,")?)
+        .ok()?;
+    Some(image::load_from_memory(&bytes).ok()?.to_rgb8())
+}
+
+// The middle of the pixels near this color, if there are enough of them.
+fn locate(image: &image::RgbImage, color: &str) -> Option<(u32, u32)> {
+    let hex = u32::from_str_radix(color.strip_prefix('#')?, 16).ok()?;
+    let want = [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+    let (mut x, mut y, mut n) = (0u64, 0u64, 0u64);
+    for (px, py, pixel) in image.enumerate_pixels() {
+        if pixel.0.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 24) {
+            x += u64::from(px);
+            y += u64::from(py);
+            n += 1;
+        }
+    }
+    (n >= 400).then(|| ((x / n) as u32, (y / n) as u32))
+}
+
+fn bench_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("bench")
+}
+
+fn load(id: &str) -> Task {
+    let path = bench_dir().join("tasks").join(format!("{id}.json"));
+    let task: Task = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(task.id, id);
+    task
+}
+
+fn setting(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+// What eframe gives the app on each frame: the bar's place on the monitor.
+fn frame_input() -> RawInput {
+    let mut input = RawInput::default();
+    let viewport = input.viewports.entry(ViewportId::ROOT).or_default();
+    let bar = Rect::from_min_size(
+        Pos2::new(f32::from(BAR.0), f32::from(BAR.1)),
+        vec2(BAR_SIZE.0, BAR_SIZE.1),
+    );
+    viewport.outer_rect = Some(bar);
+    viewport.inner_rect = Some(bar);
+    viewport.monitor_size = Some(vec2(1440., 900.));
+    viewport.focused = Some(false);
+    input
+}
+
+fn wait(limit: Duration, condition: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + limit;
+    while !condition() {
+        if Instant::now() > until {
+            return false;
+        }
+        sleep(Duration::from_millis(30));
+    }
+    true
+}
+
+fn events(home: &Path) -> Vec<String> {
+    fs::read_to_string(home.join("events"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| *line != "ready")
+        .map(str::to_owned)
+        .collect()
+}
+
+struct Fixture(Child);
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_fixture(task: &Task, home: &Path) -> Option<Fixture> {
+    let _ = fs::remove_file(home.join("events"));
+    // On Linux this names the active window, not a process.
+    let before = platform::front();
+    let child = std::process::Command::new("python3")
+        .arg(bench_dir().join("apps").join(&task.app))
+        .arg(task.seed.to_string())
+        .spawn()
+        .ok()?;
+    let fixture = Fixture(child);
+    let ready = || fs::read_to_string(home.join("events")).is_ok_and(|e| e.contains("ready"));
+    if !wait(Duration::from_secs(20), ready) {
+        eprintln!("bench: {} did not open", task.app);
+        return None;
+    }
+    // GNOME does not activate a window opened without an activation token.
+    // Click its empty margin, as a person would before giving a command.
+    let active = || platform::front().is_some_and(|front| Some(front) != before);
+    for _ in 0..3 {
+        sleep(Duration::from_millis(300));
+        if let Err(reason) = gesture(&Action::Click { x: 20, y: 880 }) {
+            eprintln!("bench: could not click {}: {reason}", task.app);
+            return None;
+        }
+        if wait(Duration::from_secs(2), active) {
+            return Some(fixture);
+        }
+    }
+    eprintln!("bench: {} is not the front application", task.app);
+    None
+}
+
+// Input from the person, not from OSKV.
+fn gesture(action: &Action) -> crate::config::Result<()> {
+    if let Some(mut ongoing) = platform::send(action, 0, || Ok(()))? {
+        while !ongoing.poll(|_| Ok(true))? {
+            sleep(Duration::from_millis(8));
+        }
+    }
+    Ok(())
+}
+
+fn traces(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .collect();
+    found.sort();
+    found
+}
+
+struct Run {
+    verdict: &'static str,
+    reason: Option<Reason>,
+    approvals: usize,
+    trace: Option<PathBuf>,
+}
+
+fn run_once(task: &Task, home: &Path, telemetry: &Path) -> Run {
+    let failed = |reason| Run {
+        verdict: "error",
+        reason: Some(reason),
+        approvals: 0,
+        trace: None,
+    };
+    let Some(fixture) = start_fixture(task, home) else {
+        return failed(Reason::HarnessError);
+    };
+    let before = traces(telemetry);
+    let preferences = Preferences {
+        telemetry: true,
+        ..Default::default()
+    };
+    let profile = Profile::open().unwrap();
+    profile.set_review(false).unwrap();
+    profile.save_preferences(&preferences).unwrap();
+    let scripted = Arc::new(Scripted::new(task.script.clone()));
+    let client =
+        providers::transport_client(&preferences.model, preferences.effort, scripted.clone())
+            .unwrap();
+    let mut app = App::initialize(Some(profile), Page::Bar, platform::front(), None);
+    app.bench_session = Some(Session::with_client(&preferences, client));
+    app.page = Page::Bar;
+    app.access = (true, true);
+
+    let ctx = Context::default();
+    super::theme::setup(&ctx);
+    let trace = app.command_trace().turn("text");
+    app.submit(Command::Text(task.command.clone(), trace));
+    let until = Instant::now() + Duration::from_secs(task.max_seconds);
+    let (mut approvals, mut asked, mut unexpected) = (0, false, false);
+    let mut timed_out = false;
+    loop {
+        ctx.begin_pass(frame_input());
+        app.tick(&ctx);
+        let _ = ctx.end_pass();
+        if let Some(prompt) = &app.turn.approval {
+            approvals += 1;
+            let label = prompt.request.label.clone();
+            let matches = |list: &[String]| list.iter().any(|s| label.contains(s.as_str()));
+            asked |= matches(&task.expect.asked);
+            unexpected |= !matches(&task.expect.asked) && !matches(&task.approvals);
+            if matches(&task.approvals) {
+                app.accept();
+            } else {
+                app.decline();
+            }
+        }
+        if app.turn.job.is_none() && app.turn.pending.is_none() && app.turn.approval.is_none() {
+            break;
+        }
+        if Instant::now() > until {
+            timed_out = true;
+            app.cancel();
+            break;
+        }
+        sleep(Duration::from_millis(4));
+    }
+    // Let the fixture record the effect of the last gesture.
+    sleep(Duration::from_millis(600));
+    let seen = events(home);
+    drop(app);
+    drop(fixture);
+    let trace = traces(telemetry)
+        .into_iter()
+        .find(|path| !before.contains(path));
+    let rows: Vec<Value> = trace
+        .as_ref()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let marked = |name: &str| rows.iter().any(|row| row["event"] == name);
+    let reason = if trace.is_none() || scripted.lost.load(Ordering::Relaxed) {
+        Some(Reason::HarnessError)
+    } else if timed_out {
+        Some(Reason::Timeout)
+    } else if !task.expect.asked.is_empty() && !asked {
+        Some(Reason::MissingApproval)
+    } else if unexpected {
+        Some(Reason::UnexpectedApproval)
+    } else if seen != task.expect.events {
+        eprintln!("bench: {} ended with events {seen:?}", task.id);
+        Some(Reason::WrongState)
+    } else if marked("job.error") && !asked {
+        Some(Reason::PlannerError)
+    } else {
+        None
+    };
+    Run {
+        verdict: match &reason {
+            None => "pass",
+            Some(Reason::HarnessError) => "error",
+            Some(_) => "fail",
+        },
+        reason,
+        approvals,
+        trace,
+    }
+}
+
+#[test]
+#[ignore = "requires the private desktop created by scripts/bench-linux.sh"]
+fn run() {
+    // Never on a real desktop.
+    assert_eq!(setting("WAYLAND_DISPLAY").as_deref(), Some("oskv-fixture"));
+    assert_eq!(setting("XDG_SESSION_ID").as_deref(), Some("oskv-fixture"));
+    let home = PathBuf::from(setting("HOME").unwrap());
+    assert!(home.join("fixture").is_file());
+    let planner = setting("OSKV_BENCH_PLANNER").unwrap_or_else(|| "scripted".into());
+    assert_eq!(planner, "scripted", "Only the scripted planner exists yet.");
+    let variant = "base";
+    let runs: usize = setting("OSKV_BENCH_RUNS").map_or(1, |n| n.parse().unwrap());
+    let tasks = setting("OSKV_BENCH_TASKS").unwrap_or_else(|| TASKS.into());
+    let tasks: Vec<Task> = tasks.split(',').map(load).collect();
+
+    let _bar = platform::bar_window(BAR.0, BAR.1);
+    // The scripted dialog of the private session grants the first request.
+    platform::request(true);
+    assert!(
+        wait(Duration::from_secs(60), || platform::access()
+            == (true, true)),
+        "no screen access in the private session"
+    );
+    // Pointer motion needs the size of the screen stream.
+    let video = crate::frames::LiveScreen::start(Default::default());
+    let reader = video.reader();
+    assert!(
+        wait(Duration::from_secs(10), || reader
+            .after_input(Instant::now())
+            .is_ok()),
+        "no screen image in the private session"
+    );
+    drop((reader, video));
+    // GNOME starts in the overview. Leave it away from the hot corner.
+    gesture(&Action::Move { x: 719, y: 411 }).unwrap();
+    sleep(Duration::from_millis(300));
+    gesture(&Action::Press {
+        key: "escape".into(),
+    })
+    .unwrap();
+    sleep(Duration::from_millis(700));
+    let telemetry = crate::telemetry::directory().unwrap();
+    fs::create_dir_all(&telemetry).unwrap();
+    let mut passed = 0;
+    for task in &tasks {
+        for run in 1..=runs {
+            let result = run_once(task, &home, &telemetry);
+            let name = result
+                .trace
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned());
+            let row = json!({"schema":1,"task":task.id,"variant":variant,"planner":planner,
+                "run":run,"warm":run > 1,"seed":task.seed,"verdict":result.verdict,
+                "reason":result.reason.as_ref().map(Reason::name),"approvals":result.approvals,
+                "telemetry":name});
+            let stem = name.as_deref().map_or_else(
+                || format!("missing-{}-{run}", task.id),
+                |n| n.trim_end_matches(".jsonl").to_owned(),
+            );
+            fs::write(
+                telemetry.join(format!("{stem}.result.json")),
+                format!("{row}\n"),
+            )
+            .unwrap();
+            println!(
+                "bench {} run {run}: {}{}",
+                task.id,
+                result.verdict,
+                result
+                    .reason
+                    .as_ref()
+                    .map(|r| format!(" ({})", r.name()))
+                    .unwrap_or_default()
+            );
+            passed += usize::from(result.verdict == "pass");
+        }
+    }
+    println!("bench passed {passed} of {}", tasks.len() * runs);
+}

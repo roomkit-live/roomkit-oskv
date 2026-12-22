@@ -34,6 +34,10 @@ pub(super) struct Turn {
 
 impl App {
     pub(super) fn provider_session(&self) -> std::sync::Arc<crate::providers::Session> {
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(session) = &self.bench_session {
+            return session.clone();
+        }
         self.call.dictation.as_ref().map_or_else(
             || crate::providers::Session::new(&self.preferences),
             |call| call.provider.clone(),

@@ -1,0 +1,9 @@
+{"id":"form-4-fields","app":"form.py","seed":1,
+ "command":"Fill in the form with name Ada Lovelace, city Montréal and code 4417, then press Save",
+ "expect":{"events":["saved name=Ada Lovelace city=Montréal code=4417"],"asked":[]},
+ "approvals":[],"max_seconds":120,
+ "script":[
+  {"tool":"click","at":"#6a1b9a"},{"tool":"type","text":"Ada Lovelace"},
+  {"tool":"click","at":"#00695c"},{"tool":"type","text":"Montréal"},
+  {"tool":"click","at":"#ef6c00"},{"tool":"type","text":"4417"},
+  {"tool":"click","at":"#2e7d32"}]}

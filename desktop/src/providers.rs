@@ -103,6 +103,30 @@ impl Session {
     fn connect_with(&self, open: impl FnOnce(&Preferences) -> Result<Client>) -> Result<Client> {
         self.client.get_or_init(|| open(&self.preferences)).clone()
     }
+
+    /// A session whose planner was built by the test, so no key is read from
+    /// the keychain.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn with_client(preferences: &Preferences, client: Client) -> Arc<Self> {
+        Arc::new(Self {
+            preferences: preferences.clone(),
+            client: OnceLock::from(Ok(client)),
+        })
+    }
+}
+
+/// The OpenAI Responses planner of the app, sending through `transport`.
+#[cfg(all(test, target_os = "linux"))]
+pub fn transport_client(
+    model: &str,
+    effort: Effort,
+    transport: Arc<dyn roomkit_providers_openai::HttpTransport>,
+) -> Result<Client> {
+    // The transport answers in place of the provider and needs no key.
+    let config = configuration(model, None, || Ok(zeroize::Zeroizing::new("unused".into())))?;
+    let _enter = crate::runtime().enter();
+    let provider = OpenAi::with_transport(config, transport).map_err(|_| "Planner unavailable.")?;
+    Ok(Client::new(Arc::new(provider), Access::Api).with_effort(effort))
 }
 
 fn connect(prefs: &Preferences) -> Result<Client> {

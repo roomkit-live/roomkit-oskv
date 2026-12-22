@@ -1,6 +1,6 @@
 # Planner benchmark (design)
 
-Status: proposal. Step 1 of the order of work, telemetry schema 2, is implemented. Its `config` holds `review` only: no switch turns previews off yet, and the other keys arrive with their variants. Each `llm.usage` row also names the request's reasoning effort.
+Status: steps 1 and 2 of the order of work are implemented, with a scripted planner only. Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review` only: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs three tasks and writes a result file per run, and `telemetry.py --bench` joins them. No model has been called yet: see [Running it](#running-it).
 
 The benchmark answers one question for each planner change: does it help OSKV finish tasks, faster or cheaper, without weakening consent? It first decides three pending changes. One sends a compact accessibility tree to the model. Another offers a typed multi-step `plan` gesture, measured against the work OSKV already does in parallel. The third lets the model mark its last gesture, so the turn can end without one more model call.
 
@@ -53,9 +53,17 @@ A task file in `desktop/bench/tasks/`:
 ```json
 {"id":"form-4-fields","app":"form.py","seed":1,
  "command":"Fill in the form with name Ada Lovelace, city Montréal and code 4417, then press Save",
- "expect":{"events":["saved name=Ada Lovelace city=Montréal code=4417"]},
- "approvals":[],"max_seconds":120}
+ "expect":{"events":["saved name=Ada Lovelace city=Montréal code=4417"],"asked":[]},
+ "approvals":[],"max_seconds":120,
+ "script":[{"tool":"click","at":"#6a1b9a"},{"tool":"type","text":"Ada Lovelace"}]}
 ```
+
+- `expect.events` is the whole list of state changes the fixture must have written at the end, in order. The `ready` line the fixture writes once it is on screen does not count.
+- `expect.asked` lists label fragments. An approval whose label holds one of them must appear.
+- `approvals` lists the label fragments the harness may approve. It declines every other approval. An approval that matches neither list is `unexpected_approval`.
+- `script` is what the scripted planner answers, one step per model request. The example is shortened.
+
+The fixtures are in `desktop/bench/apps/` and share `fixture.py`.
 
 The first set has ten tasks. It covers the cases where a multi-step plan could help and those where it must stop:
 
@@ -83,9 +91,11 @@ The fixture layout depends on `seed`. The same seed reproduces the same screen, 
 ### 3. One result file per run, written by the harness
 
 ```json
-{"schema":1,"task":"form-4-fields","variant":"plan","run":2,"warm":true,"seed":1,
+{"schema":1,"task":"form-4-fields","variant":"plan","planner":"live","run":2,"warm":true,"seed":1,
  "verdict":"pass","reason":null,"approvals":0,"telemetry":"oskv-1766340000000000.jsonl"}
 ```
+
+`planner` is `scripted` or `live`. The file is named after its trace, `oskv-1766340000000000.result.json`.
 
 `verdict` is `pass`, `fail` or `error`. `reason` comes from a fixed list: `wrong_state`, `timeout`, `unexpected_approval`, `missing_approval`, `planner_error` or `harness_error`. It never contains model text. OSKV never writes this file. It sits next to the run's telemetry trace.
 
@@ -98,25 +108,40 @@ The fixture layout depends on `seed`. The same seed reproduces the same screen, 
 - uncached, cached and output tokens;
 - the estimated cost.
 
-It refuses to mix runs with a different `build`, model, reasoning effort or `platform` in one table unless `--mix` is given.
+It refuses to mix runs with a different planner, `build`, model, reasoning effort or `platform` in one table unless `--mix` is given.
 
 ## The harness
 
-`scripts/bench-linux.sh` starts the same private session as `test-linux-desktop.sh`, then runs `cargo test --ignored bench::run`. The session setup moves into a file that both scripts source, so they cannot drift apart.
+`scripts/bench-linux.sh` starts the same private session as `test-linux-desktop.sh`, then runs the ignored test `ui::bench::run`. Both scripts source `scripts/fixture-session.sh` for the session, so they cannot drift apart.
 
 The harness is test code in the `oskv` crate:
 
 - It checks `WAYLAND_DISPLAY=oskv-fixture` and `XDG_SESSION_ID=oskv-fixture` before anything else, like `isolated_portal`. It cannot run on a real desktop.
 - It builds the `App` with a headless `Context`, opens the portal once and starts the fixture. It submits the command through `submit`, then calls `tick` until `Finished` or the task's time limit.
 - For each `Approval`, it accepts only a label listed in the task's `approvals` and declines anything else. This path exists only under `#[cfg(test)]`. The shipped app gains no automatic approval and no way to receive commands from outside.
-- The model key comes from `OSKV_BENCH_API_KEY` in the harness environment. It goes straight to a test-only connection in memory. It is never written to a file, the telemetry, a result or the output. The private `$HOME` is removed at the end, as today.
+- For live runs, not written yet, the model key will come from `OSKV_BENCH_API_KEY` in the harness environment. It will go straight to a test-only connection in memory, and never to a file, the telemetry, a result or the output. The private `$HOME` is removed at the end, as today.
+- The planner connection reaches the app through a test-only field of `App`, and its transport through `OpenAi::with_transport`. Both exist only in Linux test builds.
 - Variants are set through the same preferences and planner options the app uses, so the header's `config` matches what ran.
 - Runs use review off. With review on, every gesture waits for a person and `anticipate_followup` is disabled. `delete-asks` checks that sensitive approvals still appear with review off.
 
-Differences from a real session:
+### The scripted planner
 
-- There is no visible bar or halo, so captures do not contain them. In a real Linux session the portal captures OSKV's own windows.
-- Dispatch runs with a headless `Context`. Before the first numbers count, check that pointer travel and the panel checks behave as in the app.
+The scripted planner answers in place of the provider, from the task's `script`. Request n gets step n, and the next request gets a short reply that ends the turn. A `click` step finds its control by color in the screenshot of the request: each fixture paints its controls in flat colors. So the scripted runs check the capture, the planner loop, the consent path, pointer travel, delivery through the portal and the verdict, without a model, a key or a network request. Their times measure OSKV's own overhead, not a model.
+
+### Differences from a real session
+
+- There is no visible bar or halo, so captures do not contain them. In a real Linux session the portal captures OSKV's own windows. The bar is an unmapped window at the top center, and the headless `Context` reports its place there, as eframe does. A gesture on it is refused, as in the app.
+- GNOME starts in the overview and does not activate a window opened without an activation token. The harness leaves the overview once, and clicks the empty margin of each fixture before the command, as a person would. That click goes through the portal but not through OSKV.
+- The harness opens the screen stream once before the first task. OSKV needs its size to move the pointer.
+
+## Running it
+
+```sh
+./scripts/bench-linux.sh [--tasks click-one,form-4-fields,delete-asks] [--runs N] [--out DIR]
+python3 scripts/telemetry.py --bench DIR
+```
+
+It needs the same packages as `test-linux-desktop.sh`. Traces and results go to `DIR`, by default `~/.local/state/oskv/bench/` and the time of the run, outside the repository. As in the app, traces hold times and counts, never an image or a text. The scripted planner sends nothing over the network.
 
 ## Variants
 
@@ -183,7 +208,7 @@ Once OSKV pauses when the user moves the mouse, a `takeover-pause` task checks i
 ## Order of work
 
 1. Telemetry schema 2 header and its support in `telemetry.py`. Small and useful on its own.
-2. Shared session script, harness, three tasks (`click-one`, `form-4-fields`, `delete-asks`), result files and `--bench`.
+2. Shared session script, harness, three tasks (`click-one`, `form-4-fields`, `delete-asks`), result files and `--bench`. Done with the scripted planner. Live runs with a model come next.
 3. The remaining tasks, including `delete-icon-asks` and `password-field`, and a baseline on `main`.
 4. The `finish` variant first, since it is the smallest change. Then `tree`, `plan-3` and `plan-12`.
 5. Transcript timelines and the voice variants.

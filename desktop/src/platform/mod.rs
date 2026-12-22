@@ -8,6 +8,8 @@ pub const INTERRUPTED: &str = "Gesture interrupted by desktop activity.";
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use linux::bar_window;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 

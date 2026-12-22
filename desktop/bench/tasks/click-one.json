@@ -1,0 +1,5 @@
+{"id":"click-one","app":"click.py","seed":1,
+ "command":"Click Continue",
+ "expect":{"events":["clicked Continue"],"asked":[]},
+ "approvals":[],"max_seconds":60,
+ "script":[{"tool":"click","at":"#1565c0"}]}

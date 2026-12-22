@@ -5,7 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from telemetry import default_folder, describe, load, overlap, phase_times, summarize, usage_summary
+from telemetry import (bench_runs, bench_table, default_folder, describe, load, overlap,
+                       phase_times, summarize, usage_summary)
 
 
 def row(event, at, **fields):
@@ -130,3 +131,47 @@ class HeaderTests(unittest.TestCase):
                          Path("C:/Users/ada/AppData/Local/RoomKit/OSKV/data/telemetry"))
         self.assertEqual(default_folder("win32", {}, home),
                          home / "AppData/Local/RoomKit/OSKV/data/telemetry")
+
+
+def usage(cost, model="gpt-6.1-terra", effort="low"):
+    return {"model": model, "access": "api", "effort": effort, "preview": False,
+            "input_tokens": 1000, "cache_read_input_tokens": 0, "output_tokens": 20,
+            "estimated_usd": cost}
+
+
+class BenchTests(unittest.TestCase):
+    def write(self, folder, stamp, task, verdict, effort="low", build="850efa9c1d2e"):
+        trace = f"oskv-{stamp}.jsonl"
+        lines = [header(build=build), row("text", 100, turn=1), row("job.auto", 110, turn=1),
+                 row("llm", 300, duration_us=150), row("llm.usage", 300, usage=usage(0.002, effort=effort)),
+                 row("input.sent", 700, first_in_call=True),
+                 row("llm", 900, duration_us=100), row("llm.usage", 900, usage=usage(0.001, effort=effort)),
+                 row("job.ok", 1000), {"event": "closed", "dropped": 0}]
+        (Path(folder) / trace).write_text("".join(json.dumps(line) + "\n" for line in lines))
+        result = {"schema": 1, "task": task, "variant": "base", "planner": "scripted", "run": 1,
+                  "warm": False, "seed": 1, "verdict": verdict,
+                  "reason": None if verdict == "pass" else "wrong_state", "approvals": 0,
+                  "telemetry": trace}
+        (Path(folder) / f"oskv-{stamp}.result.json").write_text(json.dumps(result))
+
+    def test_a_run_counts_from_the_command_and_after_the_last_gesture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, 1, "click-one", "pass")
+            self.write(folder, 2, "click-one", "fail")
+            table = bench_table(bench_runs(Path(folder)))
+        line = next(line for line in table.splitlines() if "click-one" in line)
+        # First gesture 0.6 ms after the command, end at 0.9, one call after the gesture.
+        self.assertEqual(line.split()[:9], ["base", "click-one", "1/2", "0.6", "/", "0.6",
+                                            "0.9", "/", "0.9"])
+        self.assertIn("fail wrong_state ×1", table)
+        self.assertIn("direction, not a measurement", table)
+        self.assertIn("$0.003000", line)
+
+    def test_runs_of_another_setup_are_not_mixed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, 1, "click-one", "pass")
+            self.write(folder, 2, "click-one", "pass", effort="high", build="other")
+            runs = bench_runs(Path(folder))
+            with self.assertRaisesRegex(ValueError, "build, effort"):
+                bench_table(runs)
+            self.assertIn("effort high, low", bench_table(runs, mix=True))

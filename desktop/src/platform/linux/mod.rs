@@ -108,3 +108,5 @@ pub fn restore_desktop() -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::bar_window;

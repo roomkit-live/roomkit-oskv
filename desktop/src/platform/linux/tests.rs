@@ -79,6 +79,11 @@ fn deliver(
 // adds its own shadow or frame to any other kind, and reparents a framed
 // window that becomes a dock.
 fn test_bar() -> (RustConnection, u32) {
+    bar_window(200, 50)
+}
+
+/// An unmapped bar window like OSKV's own, registered as the bar.
+pub(crate) fn bar_window(left: i16, top: i16) -> (RustConnection, u32) {
     let (x, screen) = x11rb::connect(None).unwrap();
     let screen = &x.setup().roots[screen];
     let argb = screen
@@ -98,8 +103,8 @@ fn test_bar() -> (RustConnection, u32) {
         32,
         window,
         screen.root,
-        200,
-        50,
+        left,
+        top,
         300,
         60,
         0,

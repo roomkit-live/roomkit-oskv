@@ -1,5 +1,7 @@
 mod approval;
 mod bar;
+#[cfg(all(test, target_os = "linux"))]
+mod bench;
 mod call;
 mod display;
 mod focus;
@@ -98,6 +100,9 @@ pub struct App {
     video: Option<crate::frames::LiveScreen>,
     cursor: Option<overlay::Cursor>,
     caption: Caption,
+    /// The planner of a benchmark run. Tests only: the app never builds one.
+    #[cfg(all(test, target_os = "linux"))]
+    bench_session: Option<std::sync::Arc<crate::providers::Session>>,
 }
 impl App {
     pub fn new(
@@ -165,6 +170,8 @@ impl App {
             video: None,
             cursor: None,
             caption: Caption::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            bench_session: None,
         };
         if !app.demo() {
             app.ledger = Profile::directory()

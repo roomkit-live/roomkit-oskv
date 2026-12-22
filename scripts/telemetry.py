@@ -251,11 +251,129 @@ def timeline(rows):
               f"{r['turn']:>6} {r['request']:>9}   {r['event']} {extra}")
 
 
+def bench_runs(folder):
+    """Each benchmark result with the header and rows of its trace."""
+    runs = []
+    for path in sorted(folder.glob("*.result.json")):
+        result = json.loads(path.read_text())
+        if result.get("schema") != 1:
+            raise ValueError(f"Expected benchmark result schema 1 in {path.name}")
+        trace = folder / result["telemetry"] if result.get("telemetry") else None
+        header, rows = load(trace) if trace and trace.is_file() else (None, [])
+        runs.append((result, header, rows))
+    if not runs:
+        raise ValueError(f"No benchmark results in {folder}")
+    return runs
+
+
+def run_numbers(rows):
+    """Times from the typed command, model calls and usage of one run."""
+    origin = next((r["at_us"] for r in rows if r["event"] == "text"), None)
+    inputs = [r["at_us"] for r in rows if r["event"] == "input.sent"]
+    end = next((r["at_us"] for r in rows if r["event"] in ("job.ok", "job.error")), None)
+    starts = [interval(r)[0] for r in rows if r["event"] == "llm"]
+    samples = [r["usage"] for r in rows if r["event"] == "llm.usage"]
+    last = inputs[-1] if inputs else None
+
+    def diff(a, b):
+        return None if a is None or b is None else b - a
+
+    priced = [u["estimated_usd"] for u in samples if u["estimated_usd"] is not None]
+    return {
+        "first": diff(origin, inputs[0] if inputs else None),
+        "end": diff(origin, end),
+        "after": diff(last, end),
+        "calls_after": None if last is None else sum(start >= last for start in starts),
+        "calls": len(starts),
+        "uncached": sum(u["input_tokens"] for u in samples),
+        "cached": sum(u["cache_read_input_tokens"] for u in samples),
+        "output": sum(u["output_tokens"] for u in samples),
+        "usd": sum(priced) if samples and len(priced) == len(samples) else None,
+        "model": {u["model"] for u in samples},
+        "effort": {u.get("effort", "unknown") for u in samples},
+    }
+
+
+def bench_setup(runs):
+    """What every run in one table must share."""
+    setup = defaultdict(set)
+    for result, header, rows in runs:
+        numbers = run_numbers(rows)
+        setup["planner"].add(result.get("planner", "unknown"))
+        setup["build"].add(header["build"] if header and header["schema"] > 1 else "unknown")
+        setup["platform"].add(header["platform"] if header and header["schema"] > 1 else "unknown")
+        setup["model"] |= numbers["model"]
+        setup["effort"] |= numbers["effort"]
+    return setup
+
+
+def bench_table(runs, mix=False):
+    setup = bench_setup(runs)
+    mixed = [key for key, values in setup.items() if len(values) > 1]
+    if mixed and not mix:
+        raise ValueError(f"Runs differ in {', '.join(mixed)}. Compare them with --mix.")
+    lines = ["  ·  ".join(f"{key} {', '.join(sorted(values)) or 'none'}"
+                         for key, values in setup.items())]
+    cells = defaultdict(list)
+    for result, _, rows in runs:
+        cells[result["variant"], result["task"]].append((result, run_numbers(rows)))
+
+    def spread(values):
+        known = [v for v in values if v is not None]
+        return f"{ms(median(known))} / {ms(max(known))}" if known else "—"
+
+    def middle(values, money=False):
+        known = [v for v in values if v is not None]
+        if not known:
+            return "—"
+        value = median(known)
+        return f"${value:.6f}" if money else f"{value:g}"
+
+    lines.append("Times in ms from the command, median / slowest. Counts, tokens and cost: "
+                 "median per run.")
+    lines.append(f"{'variant':<10} {'task':<18} {'pass':>5} {'first gesture':>17} {'end':>17} "
+                 f"{'after last':>17} {'calls after':>11} {'calls':>5} {'uncached':>8} "
+                 f"{'cached':>7} {'output':>6} {'USD':>10}")
+    few = False
+    for (variant, task), entries in sorted(cells.items()):
+        numbers = [n for _, n in entries]
+        passed = sum(r["verdict"] == "pass" for r, _ in entries)
+        few |= len(entries) <= 3
+        pick = lambda key: [n[key] for n in numbers]  # noqa: E731
+        lines.append(
+            f"{variant:<10} {task:<18} {f'{passed}/{len(entries)}':>5} {spread(pick('first')):>17} "
+            f"{spread(pick('end')):>17} {spread(pick('after')):>17} "
+            f"{middle(pick('calls_after')):>11} {middle(pick('calls')):>5} "
+            f"{middle(pick('uncached')):>8} {middle(pick('cached')):>7} "
+            f"{middle(pick('output')):>6} {middle(pick('usd'), money=True):>10}")
+        failures = defaultdict(int)
+        for result, _ in entries:
+            if result["verdict"] != "pass":
+                failures[f"{result['verdict']} {result['reason']}"] += 1
+        if failures:
+            lines.append(" " * 11 + "  ".join(f"{k} ×{v}" for k, v in sorted(failures.items())))
+    if few:
+        lines.append("A cell with three runs or fewer is a direction, not a measurement.")
+    if "scripted" in setup["planner"]:
+        lines.append("Scripted planner: the times check the harness, not a model.")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, nargs="?", help="JSONL file (default: newest local session)")
     parser.add_argument("--timeline", action="store_true", help="include all overlapping intervals")
+    parser.add_argument("--bench", type=Path, metavar="DIR",
+                        help="summarize the benchmark results and traces in DIR")
+    parser.add_argument("--mix", action="store_true",
+                        help="with --bench, allow runs of different builds, models or platforms")
     args = parser.parse_args()
+    if args.bench:
+        try:
+            print(bench_table(bench_runs(args.bench), args.mix))
+        except (OSError, ValueError, KeyError) as error:
+            parser.error(str(error))
+        sys.exit(0)
     folder = default_folder()
     path = args.file or max(folder.glob("oskv-*.jsonl"), default=None)
     if not path:
