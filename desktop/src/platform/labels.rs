@@ -18,8 +18,8 @@ fn name(Labels { names, answered }: Labels) -> Option<String> {
     names.into_iter().nth(shown)
 }
 
-/// The effect of the button at a point, and its name.
-pub fn button(point: (u32, u32)) -> (Option<Observed>, Option<String>) {
+/// The effect of the control at a point, and its name.
+pub fn control(point: (u32, u32)) -> (Option<Observed>, Option<String>) {
     let labels = DESKTOP.labels_at(point);
     (effect(&labels), name(labels))
 }
@@ -33,7 +33,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_button_is_named_by_its_effect_or_its_innermost_label() {
+    fn a_control_is_named_by_its_effect_or_its_innermost_label() {
         let name = |names: &[&str], answered| {
             let names = names.iter().map(|s| (*s).to_owned()).collect();
             name(Labels { names, answered })

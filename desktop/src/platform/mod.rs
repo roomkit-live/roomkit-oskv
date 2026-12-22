@@ -19,7 +19,7 @@ mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-pub use labels::{button, focused_effect};
+pub use labels::{control, focused_effect};
 pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use tests::bar_window;
@@ -156,6 +156,11 @@ pub fn tab_held() -> bool {
 
 pub fn front() -> Option<i32> {
     DESKTOP.foreground()
+}
+
+/// The name of the application in front, for the journal of an agent.
+pub fn application_name(pid: i32) -> Option<String> {
+    DESKTOP.application_name(pid)
 }
 
 pub fn focused_pid() -> Option<i32> {

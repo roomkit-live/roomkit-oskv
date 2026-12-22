@@ -20,6 +20,8 @@ pub(super) struct Turn {
     pub(super) job: Option<Job>,
     // The agent that waits for the outcome of the job.
     pub(super) caller: Option<crate::mcp::Call>,
+    // The application in front, as the agent knows it.
+    pub(super) front: Option<agent::Front>,
     pub(super) approval: Option<approval::Prompt>,
     // A gesture that waits for the pointer or for the bar to move away.
     pub(super) pending: Option<Delivery>,
@@ -371,6 +373,7 @@ impl App {
             Event::Approval(request) => self.show_approval(ctx, request),
             Event::Dispatch(request) => {
                 self.invalidate_lookahead();
+                self.look_for_agent(request.pid);
                 self.deliver(ctx, Delivery::new(request));
             }
         }
@@ -409,6 +412,7 @@ impl App {
             self.tell_agent_stopped(&delivery);
         }
         self.turn.caller = None;
+        self.turn.front = None;
         self.turn.avoid = None;
         self.turn.aimed = None;
         self.turn.approval = None;

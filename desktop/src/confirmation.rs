@@ -179,7 +179,7 @@ impl Observed {
         Self::settle_named(action).0
     }
 
-    /// Like `settle`, with the name of the button under a click.
+    /// Like `settle`, with the name of the control under a click.
     pub fn settle_named(action: &Action) -> (Option<Self>, Option<String>) {
         const PATIENCE: Duration = Duration::from_millis(250);
         let deadline = Instant::now() + PATIENCE;
@@ -203,7 +203,7 @@ impl Observed {
     fn detect_named(action: &Action) -> (Option<Self>, Option<String>) {
         match action {
             Action::Click { x, y } | Action::DoubleClick { x, y } | Action::LongPress { x, y } => {
-                platform::button((*x, *y))
+                platform::control((*x, *y))
             }
             _ => (Self::detect_key(action), None),
         }

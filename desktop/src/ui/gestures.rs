@@ -1,5 +1,5 @@
 //! Bring the gestures of a task and of a call to the desktop.
-use super::{agent::describe, *};
+use super::*;
 
 impl App {
     pub(super) fn aim(&mut self, tip: Pos2, review: bool) {
@@ -97,7 +97,7 @@ impl App {
                     call.dialogue.refresh(&mut self.turn.queued);
                     call.desktop_changed();
                 }
-                self.tell_agent(describe(&request));
+                self.tell_agent_sent(&request);
                 let _ = reply.send(Ok(receipt));
             }
         }

@@ -30,7 +30,7 @@ pub(super) struct Gesture<'a> {
     // It belongs to a sequence.
     multi: bool,
     observed: Option<Observed>,
-    // The button under a click.
+    // The control under a click.
     name: Option<String>,
     // What the approval prompt says, for a gesture that needs one.
     label: Option<String>,

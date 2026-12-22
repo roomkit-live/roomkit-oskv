@@ -5,6 +5,15 @@ use crate::mcp::Call;
 
 const BUSY: &str = "OSKV is in use. Try again when it is free.";
 
+/// The application in front during a command.
+pub(super) struct Front {
+    pid: i32,
+    name: Option<String>,
+    // The journal does not have it yet. It waits for a gesture, since an agent
+    // must not find a line where nothing was done.
+    untold: Option<String>,
+}
+
 impl App {
     /// Start the next command of the agent, and leave with it.
     pub(super) fn poll_agent(&mut self, ctx: &Context) {
@@ -50,12 +59,48 @@ impl App {
         }
     }
 
-    /// The same for a gesture that stopped before its end.
-    pub(super) fn tell_agent_stopped(&self, delivery: &Delivery) {
+    /// Add a gesture that was sent.
+    pub(super) fn tell_agent_sent(&mut self, request: &Request) {
+        self.tell_agent_done(describe(request));
+    }
+
+    /// Add a gesture that stopped before its end.
+    pub(super) fn tell_agent_stopped(&mut self, delivery: &Delivery) {
         if delivery.begun() {
             let gesture = describe(&delivery.request);
-            self.tell_agent(format!("{gesture} (stopped, may be partly done)"));
+            self.tell_agent_done(format!("{gesture} (stopped, may be partly done)"));
         }
+    }
+
+    fn tell_agent_done(&mut self, gesture: String) {
+        let front = self.turn.front.as_mut();
+        if let Some(line) = front.and_then(|front| front.untold.take()) {
+            self.tell_agent(line);
+        }
+        self.tell_agent(gesture);
+    }
+
+    /// Name the application that receives the next gesture. A gesture can bring
+    /// another one forward, so ask before it.
+    pub(super) fn look_for_agent(&mut self, pid: i32) {
+        let known = self.turn.front.as_ref().is_some_and(|f| f.pid == pid);
+        if self.turn.caller.is_some() && !known {
+            self.now_in_front(pid, platform::application_name(pid));
+        }
+    }
+
+    fn now_in_front(&mut self, pid: i32, name: Option<String>) {
+        let name = name.as_deref().and_then(quote);
+        let previous = self.turn.front.take();
+        let untold = match previous {
+            Some(front) if front.name == name => front.untold,
+            None if name.is_none() => None,
+            _ => Some(match &name {
+                Some(name) => format!("{name} is in front"),
+                None => "another application is in front, its name is unknown".into(),
+            }),
+        };
+        self.turn.front = Some(Front { pid, name, untold });
     }
 
     // The person at the computer comes first: never replace a command, a call,
@@ -86,8 +131,9 @@ impl App {
 
 /// What a gesture did, in English like the rest of the protocol. The text typed
 /// stays out: OSKV can have read it on the screen.
-pub(super) fn describe(request: &Request) -> String {
-    let name = request.name.as_deref().map(quote).unwrap_or_default();
+fn describe(request: &Request) -> String {
+    let name = request.name.as_deref().and_then(quote);
+    let name = name.map_or_else(String::new, |name| name + " ");
     match &request.action {
         Action::Click { x, y } => format!("clicked {name}at ({x}, {y})"),
         Action::DoubleClick { x, y } => format!("double-clicked {name}at ({x}, {y})"),
@@ -109,7 +155,7 @@ pub(super) fn describe(request: &Request) -> String {
 
 // Any page can name its buttons. Keep a name short, on its line and inside its
 // quotes, so it cannot pass for another line of the journal.
-fn quote(name: &str) -> String {
+fn quote(name: &str) -> Option<String> {
     const LIMIT: usize = 60;
     let plain = |c: char| match c {
         '"' => '\'',
@@ -123,11 +169,7 @@ fn quote(name: &str) -> String {
     if short.len() < name.len() {
         short.push('…');
     }
-    if short.is_empty() {
-        short
-    } else {
-        format!("\"{short}\" ")
-    }
+    (!short.is_empty()).then(|| format!("\"{short}\""))
 }
 
 #[cfg(test)]
@@ -243,6 +285,46 @@ mod tests {
                 "clicked at (12, 34)",
                 "typed 10 characters",
                 "pressed cmd+s (stopped, may be partly done)",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_journal_names_the_application_only_when_it_changes_and_receives_a_gesture() {
+        let (_calls, inbox, agent) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        app.poll_agent(&Context::default());
+        let click = || delivery(Action::Click { x: 1, y: 2 }).0;
+        // Not one line for an application that received nothing.
+        app.now_in_front(1, Some("Terminal".into()));
+        app.tell_agent_stopped(&click());
+        for (pid, name) in [
+            (2, Some("Notes")),
+            (2, Some("Notes")),
+            (3, Some("Notes")),
+            (4, None),
+            (4, None),
+            (2, Some("Notes")),
+        ] {
+            app.now_in_front(pid, name.map(str::to_owned));
+            app.sent(click().request, InputReceipt::Sent);
+        }
+        app.clear_turn();
+        assert!(app.turn.front.is_none());
+        let click = "clicked at (1, 2)";
+        let unknown = "another application is in front, its name is unknown";
+        assert_eq!(
+            agent.journal.try_iter().collect::<Vec<_>>(),
+            [
+                "\"Notes\" is in front",
+                click,
+                click,
+                click,
+                unknown,
+                click,
+                click,
+                "\"Notes\" is in front",
+                click,
             ]
         );
     }
