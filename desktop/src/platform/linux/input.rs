@@ -1,9 +1,9 @@
 use super::{current, portal::Portal};
 use crate::{
-    action::{Action, STALE},
+    action::Action,
     cause::{logged, report},
     config::Result,
-    platform::INTERRUPTED,
+    platform::{INTERRUPTED, typing::Typing},
 };
 use std::collections::HashMap;
 use std::{
@@ -14,9 +14,9 @@ use zbus::zvariant::Value;
 
 type Options = HashMap<&'static str, Value<'static>>;
 const FAILED: &str = "Input interrupted. Check desktop access.";
+const LAYOUT: &str = "This text cannot be typed with the active keyboard layout.";
 const LEFT: i32 = 0x110;
 const RIGHT: i32 = 0x111;
-const SPACE: i32 = 32;
 
 impl Portal {
     fn notify<B: serde::Serialize + zbus::zvariant::Type>(
@@ -96,7 +96,7 @@ fn keys(shortcut: &str) -> Result<Vec<i32>> {
                 "escape" => 0xff1b,
                 "tab" => 0xff09,
                 "backspace" => 0xff08,
-                "space" => SPACE,
+                "space" => 32,
                 "left" => 0xff51,
                 "up" => 0xff52,
                 "right" => 0xff53,
@@ -160,63 +160,10 @@ impl Drop for PointerHold {
     }
 }
 
-/// The rest of a text. Every key is up between two steps.
-pub struct Typing {
-    portal: Arc<Portal>,
-    symbols: std::vec::IntoIter<i32>,
-    last: Instant,
-    // Since when the application does not name the control of the next key.
-    unanswered: Option<Instant>,
-}
-impl Typing {
-    fn start(portal: Arc<Portal>, text: &str) -> Result<Self> {
-        let symbols: Vec<_> = text.chars().map(unicode_key).collect();
-        if super::focus::supports(&symbols) != Some(true) {
-            return Err("This text cannot be typed with the active keyboard layout.");
-        }
-        let symbols = symbols.into_iter();
-        Ok(Self {
-            portal,
-            symbols,
-            last: Instant::now(),
-            unanswered: None,
-        })
-    }
-    fn poll(&mut self, ready: impl Fn(bool) -> Result<bool>) -> Result<bool> {
-        // The UI draws and listens between two steps.
-        const STEP: Duration = Duration::from_millis(16);
-        // The last character can move the keyboard to a button. Give the
-        // application some time to tell before a space activates it.
-        const SETTLE: Duration = Duration::from_millis(10);
-        const PATIENCE: Duration = Duration::from_secs(2);
-        let start = Instant::now();
-        while start.elapsed() < STEP {
-            let Some(&symbol) = self.symbols.as_slice().first() else {
-                break;
-            };
-            if symbol == SPACE {
-                std::thread::sleep(SETTLE.saturating_sub(self.last.elapsed()));
-            }
-            if !ready(symbol == SPACE)? {
-                let since = self.unanswered.get_or_insert_with(Instant::now);
-                if since.elapsed() > PATIENCE {
-                    return Err(STALE);
-                }
-                break;
-            }
-            self.unanswered = None;
-            self.symbols.next();
-            self.portal.chord(&[symbol])?;
-            self.last = Instant::now();
-        }
-        Ok(self.symbols.as_slice().is_empty())
-    }
-}
-
 /// An input that takes several steps. Dropping it leaves nothing held down.
 pub enum Ongoing {
     Hold(PointerHold),
-    Typing(Typing),
+    Typing(Arc<Portal>, Typing),
 }
 impl Ongoing {
     /// Do the next part. True when the input is complete. `ready` tells whether
@@ -225,7 +172,7 @@ impl Ongoing {
     pub fn poll(&mut self, ready: impl Fn(bool) -> Result<bool>) -> Result<bool> {
         match self {
             Self::Hold(hold) => hold.poll().map_err(|_| INTERRUPTED),
-            Self::Typing(typing) => typing.poll(ready),
+            Self::Typing(portal, typing) => typing.poll(ready, |c| portal.chord(&[unicode_key(c)])),
         }
     }
 }
@@ -261,7 +208,11 @@ pub fn send(action: &Action, _: i32, check: impl Fn() -> Result<()>) -> Result<O
         }
         Action::Press { key } => portal.chord(&keys(key)?)?,
         Action::Type { text } => {
-            return Ok(Some(Ongoing::Typing(Typing::start(portal, text)?)));
+            let symbols: Vec<_> = text.chars().map(unicode_key).collect();
+            if super::focus::supports(&symbols) != Some(true) {
+                return Err(LAYOUT);
+            }
+            return Ok(Some(Ongoing::Typing(portal, Typing::new(text))));
         }
         Action::Observe => return Err(FAILED),
     }

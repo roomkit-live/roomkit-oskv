@@ -213,11 +213,7 @@ fn model_row(ui: &mut Ui, row: &Model) {
     } else {
         &row.model
     };
-    let name = if model.len() > 48 {
-        format!("{}…", model.chars().take(47).collect::<String>())
-    } else {
-        model.to_owned()
-    };
+    let name = shorten(model, 47);
     let [r] = rows(ui, [(&name, &text)]);
     value(ui, r, &amount(&row.total), TEXT);
     if model != name {

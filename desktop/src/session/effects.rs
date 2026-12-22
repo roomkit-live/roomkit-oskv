@@ -103,15 +103,9 @@ impl Worker {
             frame = next(frame.started + Duration::from_millis(1))?;
         }
     }
-    // The first frame after a Dock click can show a window mid-animation.
-    // Closing the last window can also shift every Dock icon. Consume a
-    // bounded number of local frames before sending one to the model.
-    pub(super) fn settle(
-        &self,
-        video: &Reader,
-        mut frame: Arc<Frame>,
-        after_close: bool,
-    ) -> Result<Arc<Frame>> {
+    // Closing the last window or quitting can shift every Dock icon. Consume
+    // a bounded number of local frames before sending one to the model.
+    pub(super) fn settle(&self, video: &Reader, mut frame: Arc<Frame>) -> Result<Arc<Frame>> {
         let start = frame.started;
         for _ in 0..4 {
             self.check()?;
@@ -119,11 +113,7 @@ impl Worker {
             if next.pid != frame.pid {
                 return Err(FOCUS);
             }
-            let ready = if after_close {
-                frame.screen.edges_stable(&next.screen)
-            } else {
-                !next.screen.windows.is_empty() && frame.screen.windows == next.screen.windows
-            };
+            let ready = frame.screen.edges_stable(&next.screen);
             frame = next;
             if ready || start.elapsed() >= Duration::from_millis(500) {
                 break;

@@ -574,7 +574,6 @@ fn a_retraction_cancels_an_early_click_and_its_late_proposals() {
             ticket: late,
             frame: Arc::new(frame(2)),
             actions: Ok(live_clicks(&[click])),
-            partial: false,
         });
         assert!(live.aim.is_none(), "{words}");
         // The corrected request can be planned at once.

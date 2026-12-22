@@ -48,14 +48,6 @@ fn field(
     response
 }
 
-pub(super) fn preview(value: &str, max: usize) -> String {
-    let mut s = value.chars().take(max).collect::<String>();
-    if s.len() < value.len() {
-        s.push('…');
-    }
-    s
-}
-
 impl App {
     pub(super) fn apply_connections(&mut self, next: Preferences) -> Result<()> {
         next.validate()?;
@@ -139,7 +131,7 @@ impl App {
             tr("The connection and its token will be removed from this computer."),
         );
         let p = &self.settings.connection;
-        rows(ui, [(&preview(&p.name, 32), &preview(&p.url, 60))]);
+        rows(ui, [(&shorten(&p.name, 32), &shorten(&p.url, 60))]);
         if self.preferences.connections.active == Some(p.id) {
             section(ui, tr("OpenAI / ChatGPT will become active."));
         }

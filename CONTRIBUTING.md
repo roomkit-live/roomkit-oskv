@@ -4,7 +4,13 @@ Read the [code of conduct](CODE_OF_CONDUCT.md). Use an issue for a reproducible 
 
 ## Development
 
-Use an Apple silicon Mac with macOS 14 or later, Xcode Command Line Tools and rustup. The repository pins Rust for formatting and CI. The minimum Rust version is declared in [desktop/Cargo.toml](desktop/Cargo.toml).
+Install rustup and use one of these systems. CI compiles and tests all three.
+
+- An Apple silicon Mac with macOS 14 or later and Xcode Command Line Tools
+- Linux with the [libraries listed in the README](README.md#linux-desktop-control)
+- Windows with the [tools listed in the README](README.md#windows-desktop-control). Run the `cargo` commands of the [Makefile](Makefile) in Git Bash.
+
+The repository pins Rust for formatting and CI. The minimum Rust version is declared in [desktop/Cargo.toml](desktop/Cargo.toml).
 
 ```sh
 make all
@@ -21,11 +27,12 @@ The default checks cover both languages with simulated input. Follow the [valida
 - OSKV owns the interaction, task lifecycle, review policy, app settings and onboarding. Keep planner policy consistent across models.
 - Add reusable model transport or voice capabilities to [RoomKit Providers](https://github.com/roomkit-live/roomkit-providers). Add reusable desktop capabilities to [RoomKit Tools](https://github.com/roomkit-live/roomkit-tools).
 - Pin reviewed upstream commits with full revision IDs and update `Cargo.lock`. Keep the Core and AI revision aligned with the providers. Test from a clean checkout.
+- Keep code for one operating system in `desktop/src/platform/`, `speech_setup/` and `ui/overlay/`. Share a rule about consent or delivery between systems.
 - Use English for source, tests and documentation. Put French interface text, control vocabulary and translated test cases in `desktop/i18n/`. Translate only known application strings.
 
 ## Updating local speech
 
-Review the model license, snapshot revision and weight digest together. Update `desktop/voice/requirements.in`, then regenerate the complete Python 3.12 wheel lock on an Apple silicon Mac.
+Review the model license, snapshot revision and weight digest together. Linux and Windows only need the constants in `desktop/src/speech_setup/transcribe.rs`. For macOS, update `desktop/voice/requirements.in`, then regenerate the complete Python 3.12 wheel lock on an Apple silicon Mac.
 
 ```sh
 MACOSX_DEPLOYMENT_TARGET=14.0 uv pip compile desktop/voice/requirements.in \

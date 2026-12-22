@@ -85,6 +85,13 @@ pub fn label(ui: &Ui, pt: Pos2, text: &str, font: FontId, color: Color32) {
     ui.painter()
         .text(pt, Align2::LEFT_CENTER, text, font, color);
 }
+/// The first `max` characters of a name, with an ellipsis if it is longer.
+pub fn shorten(name: &str, max: usize) -> String {
+    match name.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &name[..end]),
+        None => name.to_owned(),
+    }
+}
 pub fn center(ui: &Ui, pt: Pos2, text: &str, font: FontId, color: Color32) {
     ui.painter()
         .text(pt, Align2::CENTER_CENTER, text, font, color);

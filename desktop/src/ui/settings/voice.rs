@@ -152,12 +152,7 @@ impl App {
             Ok(None) => "OpenAI",
             Err(_) => tr("Unavailable"),
         };
-        value(
-            ui,
-            requests,
-            &connections::preview(destination, 24),
-            SECONDARY,
-        );
+        value(ui, requests, &shorten(destination, 24), SECONDARY);
     }
 }
 

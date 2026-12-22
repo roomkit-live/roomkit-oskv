@@ -207,8 +207,7 @@ impl App {
             if !was_active {
                 self.caption.clear();
             }
-            let (_, _, audio) = mic.progress();
-            conversation.feed(audio, None, self.target)?;
+            conversation.feed(mic.audio(), None, self.target)?;
         }
         Ok(conversation.pending())
     }

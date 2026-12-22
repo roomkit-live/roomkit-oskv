@@ -302,12 +302,7 @@ impl App {
 }
 
 fn provider_badge(ui: &mut Ui, y: f32, profile: &crate::config::Connection) -> f32 {
-    let short: String = profile.name.chars().take(12).collect();
-    let badge = if short.len() < profile.name.len() {
-        format!("{short}…")
-    } else {
-        short
-    };
+    let badge = shorten(&profile.name, 12);
     let bounds = ui
         .painter()
         .text(pos2(56., y), Align2::LEFT_CENTER, badge, strong(12.), LIGHT);

@@ -263,7 +263,10 @@ impl App {
     fn show_outcome(&mut self, outcome: Result<String>, interrupted: bool) {
         let error = outcome.is_err();
         if let Err(reason) = &outcome {
-            self.discard_followup();
+            if let Some(dictation) = &mut self.call.dictation {
+                // Dictation needs the rest of the segment to line up decoder replies.
+                dictation.discard_pending();
+            }
             timing!(
                 "OSKV turn · interrupted · listening={} muted={} reason={reason}",
                 self.call.mic.is_some(),
@@ -282,17 +285,6 @@ impl App {
         }
         self.caption.finish(text, error);
         self.navigate(Page::Bar);
-    }
-
-    pub(super) fn discard_followup(&mut self) {
-        if let Some(dictation) = &mut self.call.dictation {
-            // Dictation needs the rest of the segment to line up decoder replies.
-            dictation.discard_pending();
-            return;
-        }
-        if let Some(mic) = &mut self.call.mic {
-            mic.discard_current();
-        }
     }
 
     pub(super) fn decline(&mut self) {

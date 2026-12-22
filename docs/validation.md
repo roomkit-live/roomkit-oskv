@@ -11,7 +11,7 @@ make deny
 
 The Anthropic and Gemini tests use loopback servers to check catalogue requests, synthetic screenshots and streamed tool calls. To check the live public OpenRouter catalogue without sending credentials or screen content, run `cargo test --locked openrouter_public_catalogue -- --ignored`.
 
-For local speech tests, configure the interpreter and model as described in the [setup guide](../README.md). Use a synthetic phrase of at least two seconds in mono, little-endian signed PCM16 at 16 kHz. These tests exercise recognition across two utterances, cancellation and the speech detector without a live microphone.
+For local speech tests, install the voice files as described in [model setup](models.md). Use a synthetic phrase of at least two seconds in mono, little-endian signed PCM16 at 16 kHz. These tests exercise recognition across two utterances, cancellation and the speech detector without a live microphone.
 
 ```sh
 OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
@@ -26,7 +26,7 @@ With Ubuntu Dock installed, the test also changes a maximized window while targe
 
 Run `OSKV_TEST_SCALE=2 ./scripts/test-linux-desktop.sh --chrome` with `python3-dbus` installed to repeat the same checks at 200%. Only the private virtual monitor changes scale.
 
-Run `./scripts/bench-linux.sh` in the same environment to check the planner benchmark harness. It runs three tasks with a scripted planner, so no account or key is needed, and prints a verdict for each. See [benchmark](benchmark.md).
+Run `./scripts/bench-linux.sh` in the same environment to check the planner benchmark harness. It runs every benchmark task with a scripted planner, so no account or key is needed, and prints a verdict for each. See [benchmark](benchmark.md).
 
 On GNOME, focus a text editor, start `./oskv debug` and click the waveform. Mute and unmute several times. Check that the bar stays visible, the editor retains keyboard focus and the log shows no remap during those clicks. Hang up, click the command field and verify that it accepts typing. Close OSKV and check the exit status in the log printed at startup.
 

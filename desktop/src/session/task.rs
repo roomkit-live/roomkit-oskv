@@ -125,7 +125,7 @@ impl<'a> Task<'a> {
             };
             let frame = self.current_frame(pid, shown)?;
             drop(wait);
-            self.check_closed(&frame)?;
+            self.record_closure(&frame);
             self.worker.check()?;
             require_front(pid)?;
             self.accept_follow_up(pid)?;
@@ -200,7 +200,7 @@ impl<'a> Task<'a> {
             return Ok(frame);
         }
         let first = frame.number;
-        let stable = self.worker.settle(self.video, frame, changed_app)?;
+        let stable = self.worker.settle(self.video, frame)?;
         self.log.trace(format_args!(
             "settle frame={} advanced={}",
             stable.number,
@@ -209,19 +209,14 @@ impl<'a> Task<'a> {
         Ok(stable)
     }
 
-    fn check_closed(&mut self, frame: &Frame) -> Result<()> {
+    fn record_closure(&mut self, frame: &Frame) {
         let Some((previous, window)) = self.closing.take() else {
-            return Ok(());
+            return;
         };
         if window.map_or(previous != frame.pid, |id| !frame.screen.contains(id)) {
             self.model.record_close();
             self.log.trace(format_args!("close_observed"));
-        } else if self.log.round == 1 {
-            // Do not retry a provisional close against a document or
-            // a save sheet that is still visible.
-            return Err("Could not confirm closure. Check the open window.");
         }
-        Ok(())
     }
 
     fn accept_follow_up(&mut self, pid: i32) -> Result<()> {

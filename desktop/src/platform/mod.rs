@@ -6,6 +6,10 @@ pub const DESKTOP_CONTROL: bool = cfg!(any(
 
 pub const INTERRUPTED: &str = "Gesture interrupted by desktop activity.";
 
+// macOS types a whole text in one call.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod typing;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(all(test, target_os = "linux"))]

@@ -13,7 +13,6 @@ pub(crate) struct Reply {
     pub(crate) ticket: Ticket,
     pub(crate) frame: Arc<Frame>,
     pub(crate) actions: crate::config::Result<VecDeque<Action>>,
-    pub(crate) partial: bool,
 }
 impl Reply {
     pub(crate) fn first(&self) -> Option<&Action> {
@@ -40,10 +39,8 @@ pub(crate) struct Rolling {
     pub(crate) launched: Option<Ticket>,
     // At most two running calls and one pointer motion.
     pub(crate) anchors: Vec<(Ticket, String)>,
-    pub(crate) partial_miss: Option<Ticket>,
     pub(crate) aim: Option<(Instant, Reply)>,
     pub(crate) sent: Option<Instant>,
-    pub(crate) errors: usize,
     pub(crate) history: Vec<Action>,
     pub(crate) in_flight: usize,
 }
@@ -60,7 +57,6 @@ impl Rolling {
             ticket,
             frame,
             actions: Ok(actions),
-            partial: false,
         });
         live
     }
@@ -68,7 +64,6 @@ impl Rolling {
         self.epoch += 1;
         self.aim = None;
         self.anchors.clear();
-        self.partial_miss = None;
     }
     pub(crate) fn update(&mut self, is_final: bool, text: String) {
         assert!(!self.is_final);
@@ -100,10 +95,6 @@ impl Rolling {
         self.text = text;
         self.revision = revision;
         self.is_final = is_final;
-        // Let a provisional refusal fall back to the final transcript.
-        if is_final && self.partial_miss == Some(self.ticket()) {
-            self.invalidate();
-        }
     }
     pub(crate) fn ticket(&self) -> Ticket {
         Ticket {
@@ -128,9 +119,6 @@ impl Rolling {
     pub(crate) fn receive(&mut self, reply: Reply) {
         self.in_flight -= 1;
         let t = reply.ticket;
-        if reply.actions.is_err() {
-            self.errors += 1;
-        }
         if !self.anchors.iter().any(|(id, _)| *id == t) {
             return;
         }
@@ -138,12 +126,7 @@ impl Rolling {
             .retain(|(id, _)| id.revision > t.revision || (*id == t && reply.point().is_some()));
         let Some(point) = reply.point() else {
             self.aim = None;
-            if reply.partial {
-                self.partial_miss = Some(t);
-                if self.is_final && t == self.ticket() {
-                    self.invalidate();
-                }
-            }
+            // The full voice request in the worker answers instead.
             return;
         };
         // Suppress a repeated proposal from the same utterance and don't

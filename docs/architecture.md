@@ -7,7 +7,7 @@ The desktop application owns the user experience, the current task and consent. 
 | Provider construction, model selection, speech paths and key lookup | `desktop/src/providers.rs`, `config.rs` and `speech_setup.rs` |
 | Audio device, channel conversion and resampling | RoomKit Providers `LocalMicSource` via `AudioCaptureSource` |
 | Utterance boundaries, silence, corrections and turn timing | OSKV `voice.rs`, `intent.rs` and `dictation/` |
-| Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` on macOS or `TranscribeCppSttProvider` on Linux |
+| Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` on macOS or `TranscribeCppSttProvider` on Linux and Windows |
 | Browser sign-in, token rotation, plan catalog and revocation | RoomKit Auth `ChatGpt` via `desktop/src/chatgpt.rs` |
 | HTTP, API credentials, streaming events and function schemas on the wire | RoomKit Providers `Anthropic`, `Gemini` and `OpenAi` via `DynAiProvider` |
 | Instructions, streaming checks, consent fields and evidence | OSKV `planner.rs` and `prompt.txt` |
@@ -15,6 +15,8 @@ The desktop application owns the user experience, the current task and consent. 
 | Gesture definitions, argument decoding, display bounds and shortcut validation | RoomKit Tools `roomkit_tools_cua::gestures` |
 | macOS foreground checks, pointer travel and hold cancellation | RoomKit Tools `ForegroundInput::check_ready`, `PointerTravel` and `PointerHold` |
 | Linux permissions, monitor stream, focus and input | OSKV `platform/linux/` with the XDG desktop portal, PipeWire, XWayland and AT-SPI |
+| Windows capture, focus, control names and input | OSKV `platform/windows/` with GDI, UI Automation and `SendInput` |
+| Typing a text in short steps on Linux and Windows | OSKV `platform/typing.rs` |
 | macOS mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session/` and `confirmation.rs` |
 | [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
@@ -63,7 +65,7 @@ The pointer and reply are transparent egui viewports that let clicks through. Wi
 
 ## From speech to a desktop decision
 
-1. The UI warms the local recognizer before opening the microphone. Each utterance has a separate stream. OSKV uses Earshot to time the start, pauses and endpoint. A new hypothesis replaces the previous one.
+1. The UI warms the local recognizer before opening the microphone. Each utterance has a separate stream. OSKV uses Earshot to time the start and the endpoint. A new hypothesis replaces the previous one.
 2. Dictation can prepare a proposal against the latest image. With full review turned off, ordinary pointer actions may run early through the same UI writer. Preparation during another task cannot send input. A new stop or redirection takes priority over a queued proposal.
 3. Text and speech use the same planner. Its input includes the current command, the latest screen and input receipts. Voice also carries up to eight recent successful exchanges in the open conversation. A muted or closed microphone drops that history.
 4. A proposal needs one complete allowed tool call and a matching terminal event. An interrupted stream cannot produce a gesture. The planner never calls native input directly.
@@ -73,7 +75,7 @@ The pointer and reply are transparent egui viewports that let clicks through. Wi
 
 Both voice and typed commands use the [RoomKit Tools Cua adapter](https://github.com/roomkit-live/roomkit-tools/tree/main/adapters/cua). Its portable catalogue pairs each schema with its decoder. OSKV adds the immediate effect and approval target where required and exposes a separate voice-only hang-up tool. The writer validates a complete sequence before sending its first click.
 
-Every gesture leaves through `delivery.rs`, on the UI thread, whether a task planned it or the user is still speaking. It waits up to 500 ms for the bar to move off the target and for the pointer to arrive. It then checks the foreground application, the control and its name, and sends the input. On Linux, a text is typed in steps of about 16 ms. The interface keeps responding between two steps. OSKV checks the foreground application before each character. Before a space, it leaves the application 10 ms to handle the previous character, then reads the control that has the keyboard. A busy application has two seconds to answer, or the typing ends. Stopping the task, pressing a mouse button on the bar or changing application ends the typing. What was already typed stays, and no key is left down. On macOS, Cua types a whole text in one call, which cannot be stopped.
+Every gesture leaves through `delivery.rs`, on the UI thread, whether a task planned it or the user is still speaking. It waits up to 500 ms for the bar to move off the target and for the pointer to arrive. It then checks the foreground application, the control and its name, and sends the input. On Linux and Windows, a text is typed in steps of about 16 ms. The interface keeps responding between two steps. OSKV checks the foreground application before each character. Before a space, it leaves the application 10 ms to handle the previous character, then reads the control that has the keyboard. A busy application has two seconds to answer, or the typing ends. Stopping the task, pressing a mouse button on the bar or changing application ends the typing. What was already typed stays, and no key is left down. On macOS, Cua types a whole text in one call, which cannot be stopped.
 
 The adapter links the Rust driver into the macOS app. Cua posts foreground events in logical display coordinates. This supports system panels that have no regular window ID. The app starts no MCP process and never retries a rejected input through a second driver.
 

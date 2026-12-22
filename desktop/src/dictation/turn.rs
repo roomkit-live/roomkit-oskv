@@ -151,8 +151,6 @@ impl Turn {
                 ticket,
                 frame,
                 actions,
-                // Misses fall back to the full voice request in the worker.
-                partial: false,
             });
         });
     }

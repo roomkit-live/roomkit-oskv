@@ -14,7 +14,6 @@ use std::{
 };
 const RATE: u32 = 16000;
 pub const MAX: usize = RATE as usize * 30;
-const PREVIEW_SILENCE: usize = 12;
 
 pub struct Utterance {
     pub pcm: Vec<i16>,
@@ -26,7 +25,6 @@ pub struct Mic {
     subscription: CaptureSubscription,
     input: Receiver<(AudioFrame, std::time::Instant)>,
     speech: Speech,
-    discard_until_pause: bool,
     last_sample: std::time::Instant,
     captured: std::time::Instant,
     pub level: f32,
@@ -56,7 +54,6 @@ impl Mic {
             subscription,
             input,
             speech: Speech::default(),
-            discard_until_pause: false,
             last_sample: std::time::Instant::now(),
             captured: std::time::Instant::now(),
             level: 0.,
@@ -72,12 +69,7 @@ impl Mic {
         (Self::open(source.clone()).unwrap(), source)
     }
     pub fn active(&self) -> bool {
-        self.speech.active && !self.discard_until_pause
-    }
-    pub fn discard_current(&mut self) {
-        // Keep the device and VAD alive. The tail of an interrupted
-        // command must not become the beginning of a new command.
-        self.discard_until_pause = self.speech.active;
+        self.speech.active
     }
     pub fn tick(&mut self) -> Result<Option<Utterance>> {
         if !self.subscription.active() {
@@ -134,12 +126,12 @@ impl Mic {
         self.speech.active = false;
         self.speech.voiced = 0;
         self.speech.quiet = 0;
-        self.speech.pause = 0;
         self.speech.total = 0;
-        (!std::mem::take(&mut self.discard_until_pause)).then_some(utterance)
+        Some(utterance)
     }
-    pub fn progress(&self) -> (usize, usize, &[i16]) {
-        self.speech.progress()
+    /// The current utterance so far, with its pre-roll.
+    pub fn audio(&self) -> &[i16] {
+        &self.speech.command
     }
 }
 #[derive(Default)]
@@ -153,7 +145,6 @@ struct Speech {
     quiet: usize,
     total: usize,
     onset: usize,
-    pause: usize,
 }
 impl Speech {
     // Estimate acoustic boundaries from the callback timestamp and sample
@@ -168,14 +159,6 @@ impl Speech {
         (at(self.onset), at(self.revision()))
     }
 
-    fn progress(&self) -> (usize, usize, &[i16]) {
-        let ms = if self.active {
-            (self.revision() - self.onset) * 1000 / RATE as usize
-        } else {
-            0
-        };
-        (ms, self.pause, &self.command)
-    }
     fn revision(&self) -> usize {
         self.total - self.quiet * FRAME_SIZE
     }
@@ -200,9 +183,6 @@ impl Speech {
                 }
             } else {
                 self.command.extend(frame);
-                if speech && self.quiet >= PREVIEW_SILENCE {
-                    self.pause += 1;
-                }
                 self.quiet = if speech { 0 } else { self.quiet + 1 };
                 if self.quiet >= 27 {
                     return Ok(true);
@@ -224,16 +204,9 @@ mod tests {
             total: 6 * RATE as usize,
             ..Default::default()
         };
-        assert_eq!(speech.progress().0, 0);
-        speech.active = true;
         speech.onset = speech.total;
-        speech.command = vec![1; 8000];
-        speech.total += RATE as usize;
-        assert_eq!(speech.progress().0, 1000);
-        speech.total += 13 * FRAME_SIZE;
+        speech.total += RATE as usize + 13 * FRAME_SIZE;
         speech.quiet = 13;
-        assert_eq!(speech.progress().0, 1000);
-        assert_eq!(speech.progress().2.len(), 8000);
         speech.samples.extend([0; 32]);
         let captured = std::time::Instant::now();
         let (start, end) = speech.bounds(captured);
@@ -267,25 +240,6 @@ mod tests {
         drop(mic);
         assert!(!source.started());
     }
-    #[test]
-    fn discarded_speech_is_drained_to_the_next_pause() {
-        let (mut mic, source) = Mic::test_input();
-        mic.speech.active = true;
-        mic.speech.command = vec![1; 8000];
-        mic.discard_current();
-        assert!(!mic.active());
-        source.feed(vec![0; 2 * 27 * FRAME_SIZE].into()).unwrap();
-        assert!(mic.tick().unwrap().is_none());
-        assert!(!mic.speech.active);
-        mic.speech.active = true;
-        mic.speech.command = vec![2; 8000];
-        assert!(mic.active());
-        source.feed(vec![0; 2 * 27 * FRAME_SIZE].into()).unwrap();
-        let next = mic.tick().unwrap().unwrap();
-        assert_eq!(next.pcm[0], 2);
-        assert!(!next.pcm.contains(&1));
-    }
-
     #[test]
     fn silence_cannot_send_a_command() {
         let mut speech = Speech::default();

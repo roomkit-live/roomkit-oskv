@@ -37,7 +37,7 @@ Choose **OpenAI** in **Settings → Providers and keys**.
 
 Open **Planning model**, then **Load account models**. ChatGPT lists the [models available to your plan](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) in catalog order. Select a display name to fill in the model ID, then save. The default `gpt-6.1-terra` may be unavailable on a given account. OSKV keeps your model choice when you switch connections.
 
-The **Default** button restores the built-in model and **Low** effort after you save. Choose a model supporting Responses streaming. Voice sessions use strict function calling to end listening on request. Desktop control on macOS and Linux also needs vision.
+The **Default** button restores the built-in model and **Low** effort after you save. Choose a model supporting Responses streaming. Voice sessions use strict function calling to end listening on request. Desktop control also needs vision.
 
 The effective ID comes from `OSKV_MODEL`, then the saved preference, then the built-in default. An environment override locks the model ID and leaves the effort setting editable. Quit any running instance before launching from a terminal with overrides. Use `./oskv debug --version` to inspect the effective ID. Keep credentials in the key field. The model ID can appear in logs.
 

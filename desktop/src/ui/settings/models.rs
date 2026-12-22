@@ -134,11 +134,7 @@ impl App {
             tr("Sign in with ChatGPT or add an OpenAI API key."),
         );
         let override_active = !self.demo() && providers::model_override().is_some();
-        let model = self.openai_model();
-        let mut preview: String = model.chars().take(34).collect();
-        if model.len() > preview.len() {
-            preview.push('…');
-        }
+        let model = shorten(&self.openai_model(), 34);
         let key_hint = if matches!(self.credentials.account, Ok(Some(_))) {
             tr("Sign out of ChatGPT to use this key.")
         } else {
@@ -149,7 +145,7 @@ impl App {
             [
                 ("ChatGPT", self.account_label()),
                 ("OpenAI", key_hint),
-                (model_label(), &preview),
+                (model_label(), &model),
             ],
         );
         self.account_row(ui, account);
@@ -202,10 +198,7 @@ impl App {
         if !self.demo() && providers::model_override().is_some() {
             rows(
                 ui,
-                [(
-                    "OSKV_MODEL",
-                    connections::preview(&self.openai_model(), 40).as_str(),
-                )],
+                [("OSKV_MODEL", shorten(&self.openai_model(), 40).as_str())],
             );
             effort_control(ui, &mut self.draft.effort);
             return;

@@ -9,8 +9,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version, commit and macOS version
-      description: Use About or git rev-parse HEAD. Include your chip family.
+      label: Version, commit and operating system
+      description: Use About or git rev-parse HEAD. Include the system version and chip family. On Linux, add the desktop, for example GNOME 50 on Wayland.
     validations:
       required: true
   - type: dropdown

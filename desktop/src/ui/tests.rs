@@ -423,3 +423,10 @@ fn a_follow_up_waits_for_success_and_is_discarded_on_stop_or_failure() {
         assert_ne!(app.page, Page::Confirm);
     }
 }
+
+#[test]
+fn long_names_are_cut_between_two_characters() {
+    assert_eq!(shorten("Montréal", 8), "Montréal");
+    assert_eq!(shorten("Montréal", 5), "Montr…");
+    assert_eq!(shorten("Montréal", 6), "Montré…");
+}

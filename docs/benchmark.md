@@ -12,7 +12,7 @@ The benchmark answers one question for each planner change: does it help OSKV fi
 | --- | --- |
 | `telemetry::Recording` and `scripts/telemetry.py` | Timings, model calls, tokens and estimated cost for each run. There is no second log. |
 | `scripts/test-linux-desktop.sh` | Headless GNOME Shell 50, XDG portal, PipeWire, AT-SPI and one scripted consent dialog. |
-| `App::initialize`, `App::submit` and `App::tick` | The harness drives the real bar logic with a headless egui `Context`, as the UI tests do. Gestures go through the same `dispatch` path as in the app. |
+| `App::initialize`, `App::submit` and `App::tick` | The harness drives the real bar logic with a headless egui `Context`, as the UI tests do. Gestures go through `delivery.rs`, as in the app. |
 | `Conversation::test_input` | Feeds transcript revisions on a schedule, to exercise speculative previews without audio. |
 | `OpenAi::with_transport` | The HTTP hook the provider tests use. Recording and replay plug in here later. |
 
@@ -21,8 +21,8 @@ The benchmark answers one question for each planner change: does it help OSKV fi
 A new planner option must be compared with these, not with a sequential baseline:
 
 - Speculative voice previews in `dictation/rolling.rs`. They race the full request (`preview.won`, `full.won`) and shorten the wait before the first gesture.
-- `anticipate_followup` in `ui/mod.rs`. It plans a queued follow-up while the current turn runs, with review off.
-- Capture during pointer travel in `session.rs`. The check frame is taken while the pointer moves.
+- `anticipate_followup` in `ui/turn.rs`. It plans a queued follow-up while the current turn runs, with review off.
+- Capture during pointer travel in `session/gesture.rs`. The check frame is taken while the pointer moves.
 
 These mostly shorten the time to the **first** gesture or to the next command. A multi-step `plan` would shorten the time **between** gestures in one app. The two should add up, but only the benchmark can show it.
 

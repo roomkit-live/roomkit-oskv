@@ -13,5 +13,6 @@ trap 'rm -rf -- "$tmp"' EXIT
 cp -R "desktop/gnome/$uuid" "$tmp/$uuid"
 realpath -e -- "$bin" > "$tmp/$uuid/oskv-path"
 gnome-extensions pack --extra-source=oskv-path --out-dir="$tmp" "$tmp/$uuid"
-gnome-extensions install "$tmp/$uuid.shell-extension.zip"
+gnome-extensions install --force "$tmp/$uuid.shell-extension.zip"
 echo 'Enable OSKV Pointer in Extensions. If it is missing, sign out and back in first.'
+echo 'After an update, turn it off and on again.'
