@@ -102,8 +102,10 @@ pub struct App {
     call: Call,
     phone: Option<phone::Phone>,
     turn: Turn,
-    /// Set when an agent started OSKV.
+    /// The agent that started this process. The window closes with it.
     agent: Option<crate::mcp::Inbox>,
+    /// The commands that other processes forward, while the option is on.
+    agents: Option<crate::mcp::Inbox>,
     video: Option<crate::frames::LiveScreen>,
     cursor: Option<overlay::Cursor>,
     caption: Caption,
@@ -179,6 +181,7 @@ impl App {
             phone,
             turn: Turn::default(),
             agent: None,
+            agents: None,
             video: None,
             cursor: None,
             caption: Caption::default(),
@@ -201,10 +204,15 @@ impl App {
         }
         app
     }
-    // What depends on the saved settings: the provider, WhatsApp and timings.
+    // What depends on the saved settings: the provider, WhatsApp, agents and
+    // timings.
     fn start_services(&mut self) {
         self.reload();
         self.connect_phone();
+        match self.listen_to_agents(self.preferences.mcp) {
+            Ok(agents) => self.agents = agents,
+            Err(error) => self.notice = Some(error),
+        }
         match crate::telemetry::Recording::open(self.preferences.telemetry, self.telemetry_config())
         {
             Ok(recording) => self.recording = recording,

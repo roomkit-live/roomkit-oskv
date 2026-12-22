@@ -37,40 +37,63 @@ impl App {
     }
 
     fn mcp_option(&mut self, ui: &mut Ui) {
-        let on = self.preferences.mcp;
-        let state = if on {
-            tr("On. Your agent starts OSKV with the command oskv mcp.")
+        let name = tr("Control from an agent (MCP)");
+        let toggle = if self.preferences.mcp {
+            let state = tr("On. OSKV takes the commands of your agents.");
+            let connect = (
+                tr("Connect an agent"),
+                tr("Copy the configuration, then paste it into its MCP settings."),
+            );
+            let [toggle, connect] = rows(ui, [(name, state), connect]);
+            let right = connect.right_center() - vec2(20., 17.);
+            let copy = rect(right.x - 96., right.y, 96., 34.);
+            let word = if self.copied {
+                tr("Copied")
+            } else {
+                tr("Copy")
+            };
+            if button(ui, copy, word, Kind::Normal)
+                && let Some(settings) = crate::mcp::client_settings()
+            {
+                ui.ctx().copy_text(settings);
+                self.copied = true;
+            }
+            toggle
         } else {
-            tr("Let an AI agent on this computer send commands in plain words.")
+            let state = tr("Let an AI agent on this computer send commands in plain words.");
+            let [toggle] = rows(ui, [(name, state)]);
+            toggle
         };
-        let [toggle] = rows(ui, [(tr("Control from an agent (MCP)"), state)]);
-        if switch(ui, toggle, tr("Control from an agent (MCP)"), on) {
+        let on = self.preferences.mcp;
+        if switch(ui, toggle, name, on) {
             self.notice = self.set_mcp(!on).err();
         }
         ui.add_space(4.);
         paragraph(
             ui,
-            tr(
-                "Add OSKV to your agent as an MCP server, then quit OSKV. Only one copy can run, and the agent opens its own.",
-            ),
+            tr("The agent connects by itself. You have no command to run, and OSKV can stay open."),
             SECONDARY,
         );
         ui.add_space(8.);
         paragraph(
             ui,
-            tr("What an agent reads can mislead it. Keep Review every gesture on."),
+            tr(
+                "Any program on this computer can then send commands, and what an agent reads can mislead it. Keep Review every gesture on.",
+            ),
             WARNING,
         );
     }
 
-    // The server of the agent reads the saved option before each command.
+    // The process of the agent reads the saved option before each command.
     fn set_mcp(&mut self, on: bool) -> Result<()> {
+        let agents = self.listen_to_agents(on)?;
         let mut preferences = self.preferences.clone();
         preferences.mcp = on;
         if let Some(profile) = &self.profile {
             profile.save_preferences(&preferences)?;
         }
         self.preferences = preferences;
+        self.agents = agents;
         Ok(())
     }
 }
@@ -138,11 +161,14 @@ mod tests {
                 }
                 _ => None,
             });
-            (app.preferences.mcp, title.unwrap())
+            let copy = frame.shapes.iter().any(
+                |shape| matches!(&shape.shape, Shape::Text(text) if text.galley.text() == tr("Copy")),
+            );
+            (app.preferences.mcp, title.unwrap(), copy)
         };
         frame(vec![]);
-        let (on, title) = frame(vec![]);
-        assert!(!on);
+        let (on, title, copy) = frame(vec![]);
+        assert!(!on && !copy);
         for expected in [true, false] {
             let button = |pressed| eframe::egui::Event::PointerButton {
                 pos: title,
@@ -153,6 +179,8 @@ mod tests {
             frame(vec![eframe::egui::Event::PointerMoved(title)]);
             frame(vec![button(true)]);
             assert_eq!(frame(vec![button(false)]).0, expected);
+            // The settings to copy show up with the option.
+            assert_eq!(frame(vec![]).2, expected);
         }
     }
 }

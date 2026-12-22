@@ -17,6 +17,8 @@ pub use whatsapp::{WhatsApp, dialable, masked};
 use zeroize::Zeroizing;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
+/// Another process holds the profile.
+pub const ALREADY_OPEN: &str = "OSKV is already open.";
 pub type Secret = Zeroizing<String>;
 const SERVICE: &str = "live.roomkit.oskv";
 pub const VAULT_ERROR: &str =
@@ -263,7 +265,7 @@ impl Profile {
         fs::create_dir_all(&dir).map_err(logged("settings folder", FILE_ERROR))?;
         let file = File::create(dir.join("session.lock"))
             .map_err(logged("settings · session.lock", FILE_ERROR))?;
-        fs2::FileExt::try_lock_exclusive(&file).map_err(|_| "OSKV is already open.")?;
+        fs2::FileExt::try_lock_exclusive(&file).map_err(|_| ALREADY_OPEN)?;
         Ok(Self {
             dir,
             _instance: file,

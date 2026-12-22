@@ -122,7 +122,7 @@ fn main() -> ExitCode {
         }
         arg => {
             println!(
-                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv mcp         Let an agent send commands in plain words (MCP on stdio)\n                   Add --screenshots to let it see the window in front\n  oskv demo        Try the bar without network, microphone or real input"
+                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv mcp         For an agent to start. Add --screenshots to let it see the\n                   window in front\n  oskv demo        Try the bar without network, microphone or real input"
             );
             return if matches!(arg, Some("--help" | "-h")) {
                 ExitCode::SUCCESS
@@ -139,10 +139,11 @@ fn main() -> ExitCode {
             eprintln!("Desktop control is unavailable on this system.");
             return ExitCode::FAILURE;
         }
-        // Agents start their servers long before they need them, if at all.
-        // The first command opens the window and takes the profile.
+        // Agents start their servers long before they need them, if at all. An
+        // open OSKV runs their commands. Otherwise the first one opens the
+        // window here and takes the profile.
         let mut inbox = mcp::serve(screenshots);
-        let Some(profile) = inbox.wait(config::Profile::open) else {
+        let Some(profile) = inbox.wait(config::Profile::open, mcp::forward) else {
             return ExitCode::SUCCESS;
         };
         agent = Some(inbox);

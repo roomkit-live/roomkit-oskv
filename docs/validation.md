@@ -63,12 +63,12 @@ Use two test accounts and an isolated desktop. Follow the [setup](whatsapp.md#se
 
 ## Commands from an agent
 
-The automated tests replace the agent and send no input. Connect a real one as in the [README](../README.md#let-an-agent-use-oskv), then check:
+The automated tests replace the agent and send no input. [Connect a real one](mcp.md), then check:
 
-- Send a command with **Control from an agent (MCP)** off. The agent should learn what to turn on, and no window should open. Turn the option on, quit OSKV and send it again without connecting the agent again.
-- Ask for a short note in a text editor. The bar should show **Controlled by MCP** until the reply. The journal should name the application and the buttons clicked.
-- Stop a command from the bar, then refuse an approval. The agent should learn of both and receive the gestures already sent.
-- Quit the agent. The bar should close.
+- Send a command with **Control from an agent (MCP)** off. The agent should learn what to turn on, and nothing should happen on screen. Turn the option on, return to the bar and send it again without connecting the agent again.
+- Ask for a short note in a text editor with OSKV open. The bar should show **Controlled by MCP** until the reply. The journal should name the application and the buttons clicked.
+- Ask for a long text and stop it from the bar, then refuse an approval. The agent should learn of both and receive the gestures already sent.
+- Quit the agent. An OSKV that you opened should stay. Quit it, connect the agent again and send a command. OSKV should open, then close with the agent.
 
 ## Windows desktop control
 

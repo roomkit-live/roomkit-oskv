@@ -15,26 +15,42 @@ pub(super) struct Front {
 }
 
 impl App {
-    /// Start the next command of the agent, and leave with it.
+    /// The commands that other processes forward, or none if the option is off.
+    pub(super) fn listen_to_agents(&self, on: bool) -> Result<Option<crate::mcp::Inbox>> {
+        let profile = self
+            .profile
+            .as_ref()
+            .filter(|_| on && self.controls_desktop());
+        profile.map(crate::mcp::Inbox::listen).transpose()
+    }
+
+    /// Start the next command of an agent, and leave with the one that opened
+    /// the window.
     pub(super) fn poll_agent(&mut self, ctx: &Context) {
         if self.turn.caller.as_ref().is_some_and(Call::abandoned) {
             self.finish(Err("Command cancelled."));
         }
         let controls = self.controls_desktop();
-        let Some(inbox) = &mut self.agent else {
-            return;
-        };
-        match inbox.poll() {
-            Ok(call) if call.abandoned() => {}
-            // Linux restores the access of an earlier run just after the start.
-            Ok(call) if controls && platform::access_pending() => inbox.put_back(call),
-            Ok(call) => self.run_for_agent(ctx, call),
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                self.agent = None;
-                self.cancel();
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+        let mut calls = vec![];
+        let mut left = false;
+        for inbox in [&mut self.agent, &mut self.agents].into_iter().flatten() {
+            match inbox.poll() {
+                Ok(call) if call.abandoned() => {}
+                // Linux restores the access of an earlier run just after the start.
+                Ok(call) if controls && platform::access_pending() => inbox.put_back(call),
+                Ok(call) => calls.push(call),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => left = true,
             }
+        }
+        if left {
+            self.agent = None;
+            self.cancel();
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        for call in calls {
+            self.run_for_agent(ctx, call);
         }
     }
 
@@ -261,7 +277,10 @@ mod tests {
         let mut app = app(inbox);
         app.poll_agent(&Context::default());
         app.decline();
-        assert_eq!(agent.outcome.try_recv(), Ok(Err("Gesture cancelled.")));
+        assert_eq!(
+            agent.outcome.try_recv(),
+            Ok(Err("Gesture cancelled.".into()))
+        );
 
         let (_calls, inbox, mut agent) = Inbox::test("Open the note");
         app.agent = Some(inbox);
@@ -448,6 +467,27 @@ mod tests {
                 .unwrap_err()
                 .contains("repair")
         );
+    }
+
+    #[test]
+    fn an_open_window_takes_forwarded_commands_beside_those_of_its_own_agent() {
+        let (_own, inbox, mut first) = Inbox::test("Open the note");
+        let (_others, forwarded, mut second) = Inbox::test("Open the mail");
+        let mut app = app(inbox);
+        app.agents = Some(forwarded);
+        let ctx = Context::default();
+        app.poll_agent(&ctx);
+        // One command at a time, wherever it comes from.
+        assert_eq!(app.turn.caller.as_ref().unwrap().command, "Open the note");
+        assert_eq!(first.outcome.try_recv(), Err(Unanswered::Empty));
+        assert_eq!(second.outcome.try_recv(), Ok(Err(BUSY.into())));
+        app.decline();
+
+        app.agent = None;
+        let (_others, forwarded, _second) = Inbox::test("Open the mail");
+        app.agents = Some(forwarded);
+        app.poll_agent(&ctx);
+        assert_eq!(app.turn.caller.as_ref().unwrap().command, "Open the mail");
     }
 
     #[test]
