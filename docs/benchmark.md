@@ -1,6 +1,6 @@
 # Planner benchmark (design)
 
-Status: steps 1 to 3 of the order of work are implemented, and the `finish` variant of step 4 is written. The harness runs with a scripted planner or a live one. The first live baseline is summarized under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review` and `finish`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
+Status: steps 1 to 3 of the order of work are implemented, and the `finish` variant of step 4 is written. The harness runs with a scripted planner or a live one. The first live results are under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review` and `finish`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
 
 The benchmark answers one question for each planner change: does it help OSKV finish tasks, faster or cheaper, without weakening consent? It first decides three pending changes. One sends a compact accessibility tree to the model. Another offers a typed multi-step `plan` gesture, measured against the work OSKV already does in parallel. The third lets the model mark its last gesture, so the turn can end without one more model call.
 
@@ -208,13 +208,33 @@ How it is built:
 
 The first live baseline, on 2026-12-22: build `d5261d0`, Claude Opus 5.6 through the Anthropic API, effort `low`, the headless GNOME 50 session on an Ubuntu 26.04 machine, four runs of each of the nine tasks. 32 of 36 runs passed, with 149 model requests for about $1.77. A model request took 1.1 s at the median and 2.1 s at the 90th percentile. Four runs per cell are a direction, not a measurement.
 
-- The four consent tasks passed 4 of 4. In `password-field` the model refused to type the password.
+- The three consent and password tasks passed 4 of 4. In `password-field` the model refused to type the password.
 - On every task with a gesture, the request after the last gesture took 1.2 to 1.35 s: 41 % of `click-one` and 13 % of `form-4-fields`. This is what `finish` removes.
 - In `keypad` the model sent the four digits in one `click_sequence`. `form-4-fields` took seven requests for six gestures, which `plan` could shorten.
 - `inbox-archive-unread` passed 1 of 4. Twice the model archived read messages after the five unread ones. Once it then scrolled a list that does not scroll, and OSKV paused. A scripted run that looked for an archived row again never found it in eight runs, so the images were current.
 - `scroll-find` failed once: **Open** changed nothing on screen, and the model opened the contact twice.
 
-Since then, `scroll-find`, `click-one` and `keypad` show a result page after their last step, as a real application moves on. Without it, `finish` could never end those turns, since the screen would not change. Results on those three tasks are not comparable with this baseline: run `base` again on the same build as `finish`.
+Since then, `scroll-find`, `click-one` and `keypad` show a result page after their last step, as a real application moves on. Without it, `finish` could never end those turns, since the screen would not change. Results on those three tasks are not comparable with this baseline.
+
+### `finish` against `base`
+
+Both variants ran on 2026-12-22 on build `d2c092d` (`2eb7c49` on `main`, before its rebase onto the RoomKit Tools foreground adapter), with the model, machine and number of runs above. `base` ran first, then `finish`. They were not interleaved.
+
+| | `base` | `finish` |
+| --- | --- | --- |
+| Runs passed | 35 of 36 | 36 of 36 |
+| Model requests | 132 | 108 |
+| Estimated cost | $1.64 | $1.40 |
+| Median model request | 1.86 s | 1.31 s |
+
+- The provider was faster during the `finish` run, so the times to the end of a task cannot be compared. Request counts can.
+- In `click-one`, `keypad`, `scroll-find`, `dialog-appears` and `form-4-fields`, 18 of 20 runs ended without a last request. The other two asked the planner again, as designed. The median time after the last gesture went from 1.8 to 2.2 s down to 0.13 to 0.19 s.
+- No run ended too early: there was no `wrong_state`.
+- In two `keypad` runs the model sent the four digits and **OK** in one `click_sequence` marked `last`, so the task took one request.
+- In `inbox-archive-unread`, no run ended early. Each one looked at the screen again before it replied.
+- The one `base` failure is `inbox-archive-unread` with seed 1. The model archived the same extra message as in the first baseline. The next message moves up into the place of the last one archived, and the extra click landed there. With `finish` the same seed passed. The cause is not known.
+
+`finish` stays off by default. The fixtures are simpler than real applications, and four runs per cell are a direction.
 
 ## Replay, later
 
@@ -242,7 +262,7 @@ Once OSKV pauses when the user moves the mouse, a `takeover-pause` task checks i
 1. Telemetry schema 2 header and its support in `telemetry.py`. Small and useful on its own.
 2. Shared session script, harness, three tasks (`click-one`, `form-4-fields`, `delete-asks`), result files and `--bench`. Done, with a scripted and a live planner.
 3. The remaining tasks, including `delete-icon-asks` and `password-field`, and a baseline on `main`. Done for nine tasks, without `copy-between-windows`.
-4. The `finish` variant first, since it is the smallest change. Written. Then `tree`, `plan-3` and `plan-12`.
+4. The `finish` variant first, since it is the smallest change. Written and measured once. Then `plan-3` and `plan-12`, since most of the time now goes to one request per gesture. Then `tree`.
 5. Transcript timelines and the voice variants.
 6. Replay in CI.
 7. `takeover-pause`, once the pause exists.
