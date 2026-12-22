@@ -231,6 +231,7 @@ fn partial() -> Turn {
     deliver(Decision::Act(
         "go".into(),
         vec![Action::DoubleClick { x: 35, y: 45 }],
+        false,
     ));
     turn
 }

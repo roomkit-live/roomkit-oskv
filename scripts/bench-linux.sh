@@ -11,6 +11,7 @@ cd "$(dirname "$0")/.."
 usage() {
     cat >&2 <<'EOF'
 Usage: scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR]
+           [--variant base|finish]
        OSKV_BENCH_API_KEY=... scripts/bench-linux.sh --planner live
            --provider anthropic|google|openrouter|openai --model ID [--effort low|medium|high|auto] [--yes]
 EOF
@@ -21,7 +22,7 @@ key=${OSKV_BENCH_API_KEY:-}
 unset OSKV_BENCH_API_KEY
 # Every task in the repository by default.
 tasks=$(cd desktop/bench/tasks && ls *.json | sed 's/\.json$//' | paste -sd, -)
-runs=1 out= planner=scripted provider= model= effort=low yes=
+runs=1 out= planner=scripted provider= model= effort=low yes= variant=base
 while test $# -gt 0; do
     case "$1" in
         --tasks) tasks=${2:-}; shift 2 || usage ;;
@@ -31,6 +32,7 @@ while test $# -gt 0; do
         --provider) provider=${2:-}; shift 2 || usage ;;
         --model) model=${2:-}; shift 2 || usage ;;
         --effort) effort=${2:-}; shift 2 || usage ;;
+        --variant) variant=${2:-}; shift 2 || usage ;;
         --yes) yes=1; shift ;;
         *) usage ;;
     esac
@@ -38,6 +40,7 @@ done
 case "$runs" in ""|*[!0-9]*|0*) usage ;; esac
 case "$tasks" in ""|*[!a-z0-9,-]*) usage ;; esac
 case "$effort" in low|medium|high|auto) ;; *) usage ;; esac
+case "$variant" in base|finish) ;; *) usage ;; esac
 for task in ${tasks//,/ }; do
     test -f "desktop/bench/tasks/$task.json" || { echo "Unknown task: $task" >&2; exit 2; }
 done
@@ -51,8 +54,9 @@ case "$planner" in
         case "$provider" in anthropic|google|openrouter|openai) ;; *) usage ;; esac
         case "$model" in ""|*[!A-Za-z0-9._:/@~+-]*) usage ;; esac
         test -n "$key" || { echo "Set OSKV_BENCH_API_KEY for a live run." >&2; exit 2; }
-        calls=$((count * runs * 10))
-        echo "A live run sends about $calls requests with fixture screens to $provider ($model, effort $effort)."
+        # The first baseline averaged four requests a run.
+        calls=$((count * runs * 5))
+        echo "A live run sends about $calls requests with fixture screens to $provider ($model, effort $effort, variant $variant)."
         if test -z "$yes"; then
             read -r -p "Continue? [y/N] " answer
             test "$answer" = y || exit 1
@@ -73,7 +77,7 @@ status=0
 # The key goes through a pipe on descriptor 3. The session reads it before it
 # starts anything else and gives it to the test process alone.
 fixture_session $((90 + count * runs * 150)) "$fixture_bin" "$tasks" "$runs" "$planner" \
-    "$provider" "$model" "$effort" 3< <(printf '%s' "$key") <<'SESSION' || status=$?
+    "$provider" "$model" "$effort" "$variant" 3< <(printf '%s' "$key") <<'SESSION' || status=$?
 key=
 IFS= read -r -u 3 key || true
 exec 3<&-
@@ -81,7 +85,7 @@ fixture_settings
 fixture_desktop 1
 fixture_consent &
 OSKV_BENCH_API_KEY=$key OSKV_BENCH_TASKS="$2" OSKV_BENCH_RUNS="$3" OSKV_BENCH_PLANNER="$4" \
-    OSKV_BENCH_PROVIDER="$5" OSKV_BENCH_MODEL="$6" OSKV_BENCH_EFFORT="$7" \
+    OSKV_BENCH_PROVIDER="$5" OSKV_BENCH_MODEL="$6" OSKV_BENCH_EFFORT="$7" OSKV_BENCH_VARIANT="$8" \
     "$1" --ignored --exact ui::bench::run --nocapture
 SESSION
 key=

@@ -199,6 +199,7 @@ impl App {
     fn telemetry_config(&self) -> crate::telemetry::Config {
         crate::telemetry::Config {
             review: self.review,
+            finish: self.preferences.finish,
         }
     }
     fn command_trace(&self) -> crate::telemetry::Trace {

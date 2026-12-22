@@ -35,7 +35,7 @@ impl Prepared {
     }
 
     fn valid(before: &Frame, decision: &Decision, now: &Frame) -> bool {
-        let Decision::Act(_, actions) = decision else {
+        let Decision::Act(_, actions, _) = decision else {
             return false;
         };
         before.pid == now.pid
@@ -137,6 +137,7 @@ mod tests {
                 Action::Click { x: 20, y: 25 },
                 Action::Click { x: 90, y: 80 },
             ],
+            false,
         )
     }
 
@@ -187,7 +188,7 @@ mod tests {
             .select(Arc::new(frame(11)), |_| panic!("late text"))
             .unwrap();
         assert_eq!(source.number, 1);
-        assert!(matches!(result, Decision::Act(_, a) if a.len()==2));
+        assert!(matches!(result, Decision::Act(_, a, _) if a.len()==2));
         drop(recording);
         let rows = crate::telemetry::read_test_session(logs.path());
         let request =

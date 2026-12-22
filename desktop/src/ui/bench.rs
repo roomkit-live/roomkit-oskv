@@ -313,6 +313,16 @@ impl Scripted {
             Step::Type { text } => ("type", normal(json!({ "text": text }))),
             Step::Press { key } => ("press", normal(json!({ "key": key }))),
         };
+        // With the finish variant, the last step says so, as a model would.
+        let mut args = args;
+        let offers_last = body["tools"].as_array().is_some_and(|tools| {
+            tools.iter().any(|tool| {
+                tool["name"] == name && tool["parameters"]["properties"].get("last").is_some()
+            })
+        });
+        if offers_last {
+            args["last"] = json!(next.0 + 1 == self.steps.len());
+        }
         next.0 += 1;
         function_call(n, name, &args)
     }
@@ -696,7 +706,12 @@ fn run() {
         )),
         Some(_) => panic!("OSKV_BENCH_PLANNER is scripted or live."),
     };
-    let preferences = match planner {
+    let variant = match setting("OSKV_BENCH_VARIANT").as_deref() {
+        None | Some("base") => "base",
+        Some("finish") => "finish",
+        Some(_) => panic!("OSKV_BENCH_VARIANT is base or finish."),
+    };
+    let mut preferences = match planner {
         Planner::Scripted => Preferences {
             telemetry: true,
             ..Default::default()
@@ -708,7 +723,7 @@ fn run() {
         )
         .unwrap(),
     };
-    let variant = "base";
+    preferences.finish = variant == "finish";
     let runs: usize = setting("OSKV_BENCH_RUNS").map_or(1, |n| n.parse().unwrap());
     let tasks = setting("OSKV_BENCH_TASKS").unwrap_or_else(all_tasks);
     let tasks: Vec<Task> = tasks.split(',').map(load).collect();

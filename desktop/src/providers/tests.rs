@@ -199,7 +199,7 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
     let frame = image::RgbImage::new(12, 12);
     let decide = || planner.decide(&frame, |_| Ok(()));
     for expected in ["right_click", "long_press"] {
-        let Decision::Act(_, actions) = decide().unwrap() else {
+        let Decision::Act(_, actions, _) = decide().unwrap() else {
             panic!()
         };
         assert_eq!(actions[0].kind(), expected);
@@ -272,7 +272,7 @@ fn api_key_mode_still_uses_the_same_responses_planner() {
     );
     let frame = image::RgbImage::new(12, 12);
     assert!(
-        matches!(planner.decide(&frame, |_| Ok(())), Ok(Decision::Act(_, actions)) if actions[0].kind()=="right_click")
+        matches!(planner.decide(&frame, |_| Ok(())), Ok(Decision::Act(_, actions, _)) if actions[0].kind()=="right_click")
     );
     drop(recording);
     let rows = crate::telemetry::read_test_session(logs.path());
@@ -448,7 +448,7 @@ fn check_chat_completions(mut profile: Connection, endpoint: &'static str) {
         },
         Action::DoubleClick { x: 4, y: 3 },
     ] {
-        let Decision::Act(_, actions) = planner.decide(&frame, |_| Ok(())).unwrap() else {
+        let Decision::Act(_, actions, _) = planner.decide(&frame, |_| Ok(())).unwrap() else {
             panic!()
         };
         assert_eq!(actions, [expected]);

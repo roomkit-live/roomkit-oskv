@@ -364,7 +364,7 @@ fn proposal(
     send: impl FnOnce(Decision),
 ) -> Result<VecDeque<Action>> {
     match response {
-        Ok(Decision::Act(id, actions)) => {
+        Ok(Decision::Act(id, actions, last)) => {
             let clicks = live_clicks(&actions);
             timing!(
                 "OSKV voice · prepared r={} kind={} count={}",
@@ -378,7 +378,7 @@ fn proposal(
                 .zip(clicks.front().and_then(Action::point))
                 .is_some_and(|(p, q)| rolling::nearby(p, q))
             {
-                send(Decision::Act(id, actions));
+                send(Decision::Act(id, actions, last));
             }
             Ok(clicks)
         }

@@ -231,6 +231,23 @@ impl Progress {
     }
 }
 
+/// Whether the image after a gesture the model marked as its last can end the
+/// turn: the same application keeps the foreground, no window, panel or
+/// keyboard owner appeared, and the screen changed more than a caret or a
+/// clock would. Anything else goes back to the planner. This never
+/// authorizes an input: it only skips a request after one.
+pub(crate) fn finished(planned: &Frame, after: &Frame) -> bool {
+    let (before, now) = (&planned.screen, &after.screen);
+    let known = |list: &[crate::action::Window], old: &[crate::action::Window]| {
+        list.iter().all(|w| old.iter().any(|o| o.id == w.id))
+    };
+    planned.pid == after.pid
+        && now.keyboard_owner == before.keyboard_owner
+        && known(&now.windows, &before.windows)
+        && known(&now.panels, &before.panels)
+        && !View::from(planned).matches(&View::from(after))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,5 +440,34 @@ mod tests {
         assert!(track.observe(&changed).unwrap());
         changed.started += Duration::from_secs(18);
         assert!(!track.observe(&changed).unwrap());
+    }
+
+    #[test]
+    fn a_last_gesture_ends_the_turn_only_on_a_visible_change_in_the_same_app() {
+        let planned = frame(1);
+        assert!(finished(&planned, &frame(2)));
+        // Nothing visible happened.
+        assert!(!finished(&planned, &frame(1)));
+        // Another application took the foreground.
+        let mut other = frame(2);
+        other.pid = 16;
+        assert!(!finished(&planned, &other));
+        // A dialog or a menu opened.
+        let mut dialog = frame(2);
+        dialog.screen.windows.push(Window {
+            id: 2,
+            ..dialog.screen.windows[0]
+        });
+        assert!(!finished(&planned, &dialog));
+        let mut panel = frame(2);
+        panel.screen.panels.push(panel.screen.windows[0]);
+        assert!(!finished(&planned, &panel));
+        let mut keyboard = frame(2);
+        keyboard.screen.keyboard_owner = Some(16);
+        assert!(!finished(&planned, &keyboard));
+        // A window that closed is a change.
+        let mut closed = frame(2);
+        closed.screen.windows.clear();
+        assert!(finished(&planned, &closed));
     }
 }

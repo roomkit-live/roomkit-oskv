@@ -80,7 +80,7 @@ fn replay(
     let screen = image::RgbImage::new(16, 16);
     let decision = planner.decide(&screen, |_| Ok(())).unwrap();
     worker.join().unwrap();
-    let Decision::Act(_, actions) = decision else {
+    let Decision::Act(_, actions, _) = decision else {
         panic!("expected a gesture")
     };
     assert_eq!(actions, [crate::action::Action::DoubleClick { x: 4, y: 3 }]);

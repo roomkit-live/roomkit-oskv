@@ -168,6 +168,10 @@ pub struct Preferences {
     pub model: String,
     pub effort: Effort,
     pub telemetry: bool,
+    /// The `finish` variant of docs/benchmark.md, for typed commands: the
+    /// model can mark a gesture as its last. No setting shows it yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub finish: bool,
     // Older OSKV builds rewrite preferences.json and drop fields they
     // don't know. Read the original inline format but save profiles separately.
     #[serde(flatten, skip_serializing)]
@@ -183,6 +187,7 @@ impl Default for Preferences {
             model: crate::providers::DEFAULT_MODEL.into(),
             effort: Effort::default(),
             telemetry: false,
+            finish: false,
             connections: Connections::default(),
             extra: Default::default(),
         }
@@ -298,6 +303,16 @@ mod tests {
         assert!(prefs.write(&dir).is_err());
         assert_ne!(Preferences::read(&dir).unwrap(), prefs);
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn the_finish_variant_is_off_unless_written_and_leaves_other_files_alone() {
+        let off = serde_json::to_value(Preferences::default()).unwrap();
+        assert!(off.get("finish").is_none());
+        let on: Preferences = serde_json::from_str(r#"{"finish":true}"#).unwrap();
+        assert!(on.finish);
+        assert_eq!(serde_json::to_value(&on).unwrap()["finish"], true);
+        let old: Preferences = serde_json::from_str(r#"{"instructions":"Concise"}"#).unwrap();
+        assert!(!old.finish);
     }
     #[test]
     fn older_preferences_default_to_the_same_model_and_reject_keys_in_model_ids() {

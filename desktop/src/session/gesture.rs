@@ -39,6 +39,10 @@ pub(super) struct Gesture<'a> {
 }
 
 impl Gesture<'_> {
+    /// It shows an approval prompt before its input.
+    pub(super) fn asks(&self) -> bool {
+        self.label.is_some()
+    }
     fn change(&self, current: &Screen) -> Option<Change> {
         let planned = &self.frame.screen;
         if self.sensitive {

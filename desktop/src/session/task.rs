@@ -2,7 +2,9 @@
 //! model, send its gestures and look again.
 use super::{
     Event, FOCUS, Outcome, PostInput, Progress, STOP, Step, Worker, foreground,
-    pending::PendingInput, progress::Stuck, require_front,
+    pending::PendingInput,
+    progress::{self, Stuck},
+    require_front,
 };
 use crate::{
     action::Action,
@@ -11,7 +13,7 @@ use crate::{
     dictation::Prepared,
     frames::{Frame, Reader},
     intent::GestureTurn,
-    planner::{Decision, Planner},
+    planner::{Decision, FINISHED, Planner},
     platform,
     telemetry::Trace,
 };
@@ -47,6 +49,9 @@ pub(super) struct Task<'a> {
     pub fence: Option<Instant>,
     pub dispatched: Option<PostInput>,
     pub after_quit: bool,
+    // The image planned on, when the model marked the gestures sent from it
+    // as the last of the request.
+    pub finishing: Option<Arc<Frame>>,
 }
 
 pub(super) struct Log {
@@ -109,6 +114,7 @@ impl<'a> Task<'a> {
             fence: None,
             dispatched: None,
             after_quit: false,
+            finishing: None,
         }
     }
 
@@ -128,6 +134,9 @@ impl<'a> Task<'a> {
             self.record_closure(&frame);
             self.worker.check()?;
             require_front(pid)?;
+            if self.finished(&frame)? {
+                return Ok(Outcome::Reply(crate::i18n::tr(FINISHED).to_owned()));
+            }
             self.accept_follow_up(pid)?;
             let (frame, decision, streamed) = self.decide(frame, prepared.take())?;
             if self.log.round == 1 {
@@ -135,11 +144,11 @@ impl<'a> Task<'a> {
                 ready.recv().map_err(|_| STOP)?;
             }
             self.worker.check()?;
-            let (id, actions, request) = match decision {
+            let (id, actions, request, last) = match decision {
                 Decision::Done(text) => return Ok(Outcome::Reply(text)),
                 Decision::HangUp => return Ok(Outcome::HangUp),
-                Decision::Act(id, actions) => (id, actions, None),
-                Decision::Confirm(id, action, request) => (id, vec![action], Some(request)),
+                Decision::Act(id, actions, last) => (id, actions, None, last),
+                Decision::Confirm(id, action, request) => (id, vec![action], Some(request), false),
             };
             if streamed {
                 let cleared = self.worker.tx.send(Event::ClearText);
@@ -151,7 +160,9 @@ impl<'a> Task<'a> {
                 actions,
                 request,
             };
-            self.act(&frame, proposal)?;
+            if self.act(&frame, proposal)? && last {
+                self.finishing = Some(frame);
+            }
         }
     }
 
@@ -219,6 +230,26 @@ impl<'a> Task<'a> {
         }
     }
 
+    // Whether the gestures the model marked as its last end the request,
+    // without another model call. See `progress::finished`.
+    fn finished(&mut self, frame: &Frame) -> Result<bool> {
+        let Some(planned) = self.finishing.take() else {
+            return Ok(false);
+        };
+        if !progress::finished(&planned, frame) {
+            return Ok(false);
+        }
+        // A follow-up typed meanwhile belongs to this request, as without `last`.
+        if self.worker.incorporate(self.model)? {
+            self.progress.new_instruction();
+            return Ok(false);
+        }
+        self.telemetry.mark("job.finish");
+        self.log
+            .trace(format_args!("finish frame={}", frame.number));
+        Ok(true)
+    }
+
     fn accept_follow_up(&mut self, pid: i32) -> Result<()> {
         let first = self.log.round == 1;
         // Keep the original goal, observed effects and progress guard.
@@ -272,8 +303,9 @@ impl<'a> Task<'a> {
         Ok((frame, decision, streaming))
     }
 
-    // Returns early when the model must plan again.
-    fn act(&mut self, frame: &Frame, proposal: Proposal) -> Result<()> {
+    // Returns early when the model must plan again. True when every gesture
+    // was sent and none asked for approval.
+    fn act(&mut self, frame: &Frame, proposal: Proposal) -> Result<bool> {
         let actions = proposal.actions.as_slice();
         // A spoken correction may have arrived during inference. Discard
         // the old scroll before moving the pointer or requesting approval.
@@ -281,21 +313,23 @@ impl<'a> Task<'a> {
             self.progress.new_instruction();
             self.log.trace(format_args!("replan reason=ScrollFollowUp"));
             self.replan(frame.pid, Instant::now());
-            return Ok(());
+            return Ok(false);
         }
         // Both record a refusal for the model, so the order matters.
         if !self.check_arguments(frame, &proposal)? || !self.check_progress(frame, actions)? {
             self.replan(frame.pid, Instant::now());
-            return Ok(());
+            return Ok(false);
         }
+        let mut asked = false;
         for index in 0..actions.len() {
             self.worker.check()?;
             let gesture = self.classify(frame, &proposal, index)?;
+            asked |= gesture.asks();
             if !self.perform(gesture)? {
-                return Ok(());
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(!asked)
     }
 
     pub fn replan(&mut self, pid: i32, after: Instant) {

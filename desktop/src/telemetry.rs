@@ -54,6 +54,7 @@ fn folder(linux: bool, home: &Path, state: Option<&Path>) -> Option<PathBuf> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Config {
     pub review: bool,
+    pub finish: bool,
 }
 
 // The header names the build and the platform, never the user or the host.
@@ -517,10 +518,10 @@ mod tests {
     }
 
     #[test]
-    fn header_names_the_build_platform_and_review_only() {
-        for review in [false, true] {
+    fn header_names_the_build_platform_and_settings_only() {
+        for (review, finish) in [(false, false), (true, false), (false, true)] {
             let dir = tempfile::tempdir().unwrap();
-            drop(Recording::in_dir(dir.path(), Config { review }).unwrap());
+            drop(Recording::in_dir(dir.path(), Config { review, finish }).unwrap());
             let rows = read_test_session(dir.path());
             let header = rows[0].as_object().unwrap();
             let mut keys: Vec<_> = header.keys().map(String::as_str).collect();
@@ -535,7 +536,10 @@ mod tests {
             assert_eq!(header["schema"], 2);
             assert_eq!(header["version"], env!("CARGO_PKG_VERSION"));
             assert!(header["unix_us"].is_u64());
-            assert_eq!(header["config"], json!({ "review": review }));
+            assert_eq!(
+                header["config"],
+                json!({ "review": review, "finish": finish })
+            );
             let expected = if cfg!(target_os = "macos") {
                 &["macos"][..]
             } else if cfg!(target_os = "windows") {
