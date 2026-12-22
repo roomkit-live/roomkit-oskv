@@ -208,6 +208,7 @@ mod tests {
             Page::Edit(Provider::OpenAI),
             Page::Voice,
             Page::Usage,
+            Page::Experimental,
         ] {
             app.navigate(page);
             assert_eq!(app.page, Page::Repair);

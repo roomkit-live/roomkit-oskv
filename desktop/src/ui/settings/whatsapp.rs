@@ -9,8 +9,29 @@ use crate::{
 const CODE: f32 = 232.;
 const ROW: f32 = 54.;
 
-fn paragraph(ui: &mut Ui, text: &str, color: Color32) {
-    ui.add(Label::new(RichText::new(text).font(body(13.)).color(color)).wrap());
+pub(super) fn summary() -> &'static str {
+    if platform::DESKTOP_CONTROL {
+        tr("Call OSKV with video to see this screen and speak your requests.")
+    } else {
+        tr("Call OSKV with video to speak your requests.")
+    }
+}
+
+/// What to know before turning WhatsApp on, and again before linking.
+pub(super) fn risks(ui: &mut Ui) {
+    paragraph(
+        ui,
+        tr(
+            "Use a second WhatsApp account. An account cannot call itself, so you call this one from your usual phone.",
+        ),
+        SECONDARY,
+    );
+    ui.add_space(8.);
+    paragraph(
+        ui,
+        tr("OSKV connects as an unofficial linked device. WhatsApp can ban accounts that use one."),
+        WARNING,
+    );
 }
 
 /// Black on white with its margin, whatever the theme. Phones need both.
@@ -34,15 +55,7 @@ fn paint_code(ui: &Ui, area: Rect, payload: &str) {
 
 impl App {
     pub(super) fn whatsapp_settings(&mut self, ui: &mut Ui) {
-        heading(
-            ui,
-            "WhatsApp",
-            if platform::DESKTOP_CONTROL {
-                tr("Call OSKV with video to see this screen and speak your requests.")
-            } else {
-                tr("Call OSKV with video to speak your requests.")
-            },
-        );
+        heading(ui, "WhatsApp", summary());
         let Some(status) = self.phone.as_ref().map(|phone| phone.link.status()) else {
             let title = (tr("Linked account"), tr("Unavailable in the local demo."));
             let [row] = rows(ui, [title]);
@@ -60,21 +73,7 @@ impl App {
 
     fn link_account(&mut self, ui: &mut Ui, status: &Status) {
         section(ui, tr("Link an account"));
-        paragraph(
-            ui,
-            tr(
-                "Use a second WhatsApp account. An account cannot call itself, so you call this one from your usual phone.",
-            ),
-            SECONDARY,
-        );
-        ui.add_space(8.);
-        paragraph(
-            ui,
-            tr(
-                "OSKV connects as an unofficial linked device. WhatsApp can suspend accounts that use one.",
-            ),
-            WARNING,
-        );
+        risks(ui);
         ui.add_space(16.);
         let Some(phone) = &mut self.phone else { return };
         match status {
@@ -271,7 +270,7 @@ impl App {
         self.notice.is_none()
     }
 
-    fn change_whatsapp(&mut self, settings: WhatsApp) {
+    pub(super) fn change_whatsapp(&mut self, settings: WhatsApp) {
         self.notice = self.save_whatsapp(settings).err();
     }
 }

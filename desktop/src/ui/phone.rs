@@ -108,7 +108,8 @@ impl App {
     /// Follow the saved settings: online, or not connected at all.
     pub(super) fn connect_phone(&mut self) {
         let settings = &self.preferences.whatsapp;
-        let account = settings.account.clone().filter(|_| settings.enabled);
+        let online = settings.opted_in && settings.enabled;
+        let account = settings.account.clone().filter(|_| online);
         if let Some(phone) = &mut self.phone
             && !phone.link.unlinking()
         {
@@ -127,9 +128,10 @@ impl App {
         // Another page may be editing a copy of the same file.
         self.draft.whatsapp = settings;
         self.connect_phone();
-        let callers = &self.preferences.whatsapp.callers;
+        let settings = &self.preferences.whatsapp;
+        let allowed = |caller| settings.opted_in && settings.callers.contains(caller);
         let remote = self.call.phone.as_ref();
-        if remote.is_some_and(|remote| !callers.contains(&remote.caller)) {
+        if remote.is_some_and(|remote| !allowed(&remote.caller)) {
             // A phone that lost its access does not finish its call.
             self.cancel();
         }
@@ -450,7 +452,10 @@ mod tests {
     #[test]
     fn a_removed_phone_is_hung_up_at_once() {
         let (mut app, peer) = call(Phase::Live);
-        let mut settings = crate::config::WhatsApp::default();
+        let mut settings = crate::config::WhatsApp {
+            opted_in: true,
+            ..Default::default()
+        };
         settings.allow(CALLER).unwrap();
         settings.allow("+14185550177").unwrap();
         app.save_whatsapp(settings.clone()).unwrap();
@@ -458,6 +463,27 @@ mod tests {
         settings.callers.retain(|caller| caller != CALLER);
         app.save_whatsapp(settings).unwrap();
         assert!(peer.hung_up() && !app.in_call());
+    }
+
+    #[test]
+    fn turning_whatsapp_off_hangs_up_and_keeps_the_account() {
+        let (mut app, peer) = call(Phase::Live);
+        let mut settings = crate::config::WhatsApp {
+            opted_in: true,
+            enabled: true,
+            account: Some("14185550100".into()),
+            ..Default::default()
+        };
+        settings.allow(CALLER).unwrap();
+        let status = |app: &App| app.phone.as_ref().unwrap().link.status();
+        app.save_whatsapp(settings.clone()).unwrap();
+        assert!(!peer.hung_up());
+        assert_eq!(status(&app), crate::whatsapp::Status::Connecting);
+        settings.opted_in = false;
+        app.save_whatsapp(settings.clone()).unwrap();
+        assert!(peer.hung_up() && !app.in_call());
+        assert_eq!(status(&app), crate::whatsapp::Status::Off);
+        assert_eq!(app.preferences.whatsapp, settings);
     }
 
     #[test]

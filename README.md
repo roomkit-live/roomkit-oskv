@@ -86,7 +86,7 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 
 ## Call your computer from WhatsApp
 
-Source builds can answer a WhatsApp video call from your phone. You see the screen, speak your requests and approve gestures with buttons in the chat. OSKV needs its own WhatsApp account, linked with a code in **Settings → WhatsApp**. The connection is unofficial and WhatsApp can suspend that account. See [WhatsApp calls](docs/whatsapp.md) before you allow a phone.
+Source builds can answer a WhatsApp video call from your phone. This is experimental and off by default. Turn it on in **Settings → Experimental**. You see the screen, speak your requests and approve gestures with buttons in the chat. OSKV needs its own WhatsApp account, linked with a code in **Settings → WhatsApp**. The connection is unofficial and WhatsApp can ban that account. See [WhatsApp calls](docs/whatsapp.md) before you allow a phone.
 
 ## Keep control
 

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WhatsApp {
+    /// Turned on in the experimental settings. Off, OSKV never connects.
+    pub opted_in: bool,
     /// Stay online and answer the video calls of `callers`.
     pub enabled: bool,
     /// Number of the linked account, digits only.

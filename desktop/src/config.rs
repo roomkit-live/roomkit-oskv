@@ -306,6 +306,7 @@ mod tests {
             telemetry: true,
             instructions: "Be brief.\nUse an informal tone.".into(),
             whatsapp: WhatsApp {
+                opted_in: true,
                 enabled: true,
                 account: Some("14185550100".into()),
                 callers: vec!["+14185550123".into(), "12025550199@lid".into()],

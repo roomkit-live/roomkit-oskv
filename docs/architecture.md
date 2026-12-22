@@ -75,7 +75,7 @@ The pointer and reply are layered Win32 windows that let clicks through, stay ou
 
 ## A phone in place of the microphone
 
-`whatsapp.rs` keeps one RoomKit session open for the linked account, because each session locks the device. It moves between offline, pairing, online and unlinking without blocking the UI. `ui/phone.rs` checks each video offer against the allowed callers before it answers.
+`whatsapp.rs` keeps one RoomKit session open for the linked account, because each session locks the device. It moves between offline, pairing, online and unlinking without blocking the UI. It opens nothing until the user turns WhatsApp on in the experimental settings, which also shows its page. `ui/phone.rs` checks each video offer against the allowed callers before it answers.
 
 A call becomes a `Line`. It implements `AudioCaptureSource`, so `Mic`, the speech detector and the dictation run unchanged on the voice of the caller. WhatsApp sends no audio while the phone is muted, and the line fills the gap with silence. The `Line` belongs to `Call`, so everything that ends a voice call also hangs up the phone.
 

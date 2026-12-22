@@ -90,9 +90,12 @@ impl Link {
         }
     }
 
-    /// Stay online with this account, or go offline.
+    /// Stay online with this account, or go offline. A code that was just
+    /// scanned completes first, or its account would be linked and unknown.
     pub fn serve(&mut self, account: Option<String>) {
-        self.set(account.map_or(Purpose::Off, Purpose::Serve));
+        if self.paired.is_none() {
+            self.set(account.map_or(Purpose::Off, Purpose::Serve));
+        }
     }
 
     pub fn pair(&mut self) {
@@ -331,6 +334,18 @@ mod tests {
         let mut link = Link::new(PathBuf::new());
         link.want = want;
         link
+    }
+
+    #[test]
+    fn a_scanned_code_completes_even_if_whatsapp_is_turned_off_meanwhile() {
+        let mut link = link(Purpose::Pair);
+        link.paired = Some("14185550100".into());
+        link.serve(None);
+        link.cancel_pairing();
+        assert_eq!(link.want, Purpose::Pair);
+        link.paired = None;
+        link.serve(None);
+        assert_eq!(link.want, Purpose::Off);
     }
 
     #[test]

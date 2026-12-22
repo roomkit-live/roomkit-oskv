@@ -192,6 +192,7 @@ pub enum Icon {
     Message,
     Lock,
     Phone,
+    Flask,
 }
 pub fn icon(ui: &Ui, at: Pos2, kind: Icon, color: Color32, size: f32) {
     use Icon::*;
@@ -333,6 +334,20 @@ pub fn icon(ui: &Ui, at: Pos2, kind: Icon, color: Color32, size: f32) {
         Phone => {
             outline(6., 2., 12., 20., 3.);
             path(&[(10.5, 18.5), (13.5, 18.5)]);
+        }
+        Flask => {
+            path(&[(8.5, 3.), (15.5, 3.)]);
+            path(&[
+                (10., 3.),
+                (10., 9.5),
+                (4.5, 19.),
+                (5.8, 21.),
+                (18.2, 21.),
+                (19.5, 19.),
+                (14., 9.5),
+                (14., 3.),
+            ]);
+            path(&[(7.4, 15.), (16.6, 15.)]);
         }
         Chevron => path(&[(9., 5.), (16., 12.), (9., 19.)]),
         Back => path(&[(15., 5.), (8., 12.), (15., 19.)]),

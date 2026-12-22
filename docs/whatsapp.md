@@ -8,16 +8,17 @@ Call OSKV with video from your phone. Your voice replaces the microphone and the
 - [Voice input](models.md), a provider and the desktop permissions, ready on the computer.
 - A computer that is awake, unlocked and online. OSKV cannot wake it or unlock it.
 
-OSKV connects through [RoomKit Providers](https://github.com/roomkit-live/roomkit-providers) as an unofficial linked device. Meta does not support it and can suspend an account that uses one. Do not link an account that you cannot afford to lose.
+This feature is experimental and off by default. OSKV connects through [RoomKit Providers](https://github.com/roomkit-live/roomkit-providers) as an unofficial linked device. Meta does not support it and can ban an account that uses one. Do not link an account that you cannot afford to lose.
 
 ## Set it up
 
-1. Open **Settings → WhatsApp** and choose **Show the code**.
-2. On the phone of the second account, open WhatsApp, then **Linked devices** and **Link a device**. Scan the code.
-3. Under **Phones that can call**, add the number of your usual phone with its country code.
-4. From that phone, start a video call to the second account. OSKV answers by itself.
+1. Open **Settings → Experimental** and turn on **Control from WhatsApp**. A **WhatsApp** page appears in Settings.
+2. Open that page and choose **Show the code**.
+3. On the phone of the second account, open WhatsApp, then **Linked devices** and **Link a device**. Scan the code.
+4. Under **Phones that can call**, add the number of your usual phone with its country code.
+5. From that phone, start a video call to the second account. OSKV answers by itself.
 
-If OSKV does not answer your first call, look at the same page. WhatsApp can hide a number behind an identifier. The page then shows the unanswered call, and **Allow** adds that identifier. Allow it only if you called at that moment.
+If OSKV does not answer your first call, look at the **WhatsApp** page. WhatsApp can hide a number behind an identifier. The page then shows the unanswered call, and **Allow** adds that identifier. Allow it only if you called at that moment.
 
 **Call** rings a phone from the computer, for example before you leave your desk. It needs the number and not the identifier.
 
@@ -38,7 +39,7 @@ Each message answers one gesture and works once. Spoken words never approve anyt
 
 ## Who can control the computer
 
-Whoever holds an allowed phone sees the screen and controls the computer. Lock that phone, remove one that you no longer use and turn off **Answer video calls** when you do not need them. OSKV does not answer unknown callers, voice calls or groups. It drops every message that is not one of its buttons, without keeping it.
+Whoever holds an allowed phone sees the screen and controls the computer. Lock that phone, remove one that you no longer use and turn off **Answer video calls** when you do not need them. Turning off **Control from WhatsApp** also ends the call and disconnects OSKV, but the account stays linked. OSKV does not answer unknown callers, voice calls or groups. It drops every message that is not one of its buttons, without keeping it.
 
 The keys of the linked device are in the `whatsapp` directory under OSKV's configuration directory. Anyone who copies them can use the account. **Unlink** removes the device from the account and resets those keys. You can also remove OSKV under **Linked devices** on the phone.
 

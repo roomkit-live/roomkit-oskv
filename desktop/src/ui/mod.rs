@@ -58,6 +58,7 @@ pub enum Page {
     Model,
     Connection,
     WhatsApp,
+    Experimental,
     Personalize,
     About,
     Edit(Provider),

@@ -3,6 +3,7 @@ mod account;
 mod catalog;
 mod connections;
 mod controls;
+mod experimental;
 mod models;
 mod pages;
 mod usage;
@@ -47,7 +48,7 @@ struct Section {
     keywords: &'static str,
 }
 
-const SECTIONS: [Section; 8] = [
+const SECTIONS: [Section; 9] = [
     Section {
         page: Page::Settings,
         title: "General",
@@ -89,6 +90,13 @@ const SECTIONS: [Section; 8] = [
         group: WORKSPACE,
         glyph: Icon::Usage,
         keywords: "usage cost price tokens cache requests previews billing history",
+    },
+    Section {
+        page: Page::Experimental,
+        title: "Experimental",
+        group: SYSTEM,
+        glyph: Icon::Flask,
+        keywords: "experimental beta lab preview try whatsapp phone",
     },
     Section {
         page: Page::Feedback,
@@ -296,6 +304,7 @@ impl App {
             Page::Voice => self.voice_settings(ui),
             Page::WhatsApp => self.whatsapp_settings(ui),
             Page::Usage => self.usage_page(ui),
+            Page::Experimental => self.experimental(ui),
             Page::Personalize => self.personalization(ui),
             Page::Edit(p) => self.key_editor(ui, p),
             Page::Feedback => self.report(ui),
@@ -329,8 +338,9 @@ impl App {
         let mut group = "";
         let mut next = y + 149.;
         let mut chosen = None;
+        let whatsapp = self.preferences.whatsapp.opted_in;
         for section in &SECTIONS {
-            if !section.matches(&query) {
+            if !section.matches(&query) || (section.page == Page::WhatsApp && !whatsapp) {
                 continue;
             }
             if group != section.group {
@@ -461,7 +471,7 @@ impl App {
     fn footer_hint(&self) -> &'static str {
         match self.page {
             _ if self.demo() => tr("Local demo. Settings are temporary."),
-            Page::Settings => tr("Changes take effect immediately."),
+            Page::Settings | Page::Experimental => tr("Changes take effect immediately."),
             Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
             Page::Voice => tr("You can type while voice setup runs."),
             Page::Keys | Page::OpenAI | Page::Edit(_) | Page::Connection => {

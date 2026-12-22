@@ -87,6 +87,9 @@ pub(super) fn heading(ui: &mut Ui, name: &str, subtitle: &str) {
         SECONDARY,
     );
 }
+pub(super) fn paragraph(ui: &mut Ui, text: &str, color: Color32) {
+    ui.add(Label::new(RichText::new(text).font(body(13.)).color(color)).wrap());
+}
 pub(super) fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.);
     let r = block(ui, 36.);
