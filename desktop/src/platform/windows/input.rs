@@ -6,7 +6,7 @@
 //! refuses those windows instead of reporting a gesture that never arrived.
 use super::{
     display::{self, Monitor},
-    focus,
+    focus, inspect,
 };
 use crate::{
     action::{Action, STALE},
@@ -104,6 +104,7 @@ fn send_inputs(inputs: &[INPUT]) -> Result<()> {
     }
     // SAFETY: every INPUT is fully initialized and the slice outlives the call.
     let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    inspect::forget();
     if sent as usize == inputs.len() {
         Ok(())
     } else {

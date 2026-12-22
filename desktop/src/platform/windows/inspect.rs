@@ -1,8 +1,9 @@
 //! Read the accessible names of the proposed control with UI Automation.
 //!
 //! Queries run on one worker thread that owns the COM apartment. A caller
-//! waits at most `ANSWER`, like on Linux: an application that does not answer
-//! in time, or whose provider fails, leaves the control unread, which requires
+//! waits at most `ANSWER`, like on Linux. If the answer comes a little later,
+//! the next attempt for the same control takes it. An application that stays
+//! silent, or whose provider fails, leaves the control unread, which requires
 //! approval. Only the proposed control is inspected, never the whole tree.
 use super::{display, focus};
 use crate::platform::hit_test::Labels;
@@ -10,7 +11,7 @@ use std::{
     cell::Cell,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
-        LazyLock, Mutex,
+        Arc, LazyLock, Mutex, Weak,
         mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread,
@@ -38,10 +39,12 @@ use windows::core::Interface;
 
 // Time for an application to describe the control under a gesture.
 const ANSWER: Duration = Duration::from_millis(55);
-// Upper bounds for a provider call inside the worker. An answer after
-// `ANSWER` is discarded, so a busy application should free the worker soon
-// for the next attempt. Connecting to a process for the first time takes
-// longer.
+// A busy application often answers just after `ANSWER`. Asking again would
+// restart the whole read. An older answer may describe a control that changed.
+const FRESH: Duration = Duration::from_millis(250);
+// Upper bounds for a provider call inside the worker, so a busy application
+// frees it soon for the next question. Connecting to a process for the first
+// time takes longer.
 const CONNECTION_TIMEOUT_MS: u32 = 200;
 const TRANSACTION_TIMEOUT_MS: u32 = 100;
 // Toolkits often report an inner label instead of the button.
@@ -56,6 +59,7 @@ const CONTROLS: [UIA_CONTROLTYPE_ID; 4] = [
 ];
 const TASKBARS: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
+#[derive(Clone, Copy, PartialEq)]
 enum Query {
     Point(POINT),
     Focused,
@@ -79,17 +83,105 @@ enum Answer {
     Item(Option<u64>),
 }
 
-// The caller stops waiting at the deadline.
-type Request = (Query, Instant, Sender<Answer>);
+struct Request {
+    query: Query,
+    asked: Instant,
+    reply: Sender<Answer>,
+    // Gone once nobody waits for the answer.
+    wanted: Weak<()>,
+}
 
-static WORKER: LazyLock<Option<Mutex<Sender<Request>>>> = LazyLock::new(|| {
-    let (requests, receive) = mpsc::channel();
+/// A question the worker has not answered yet.
+struct Pending {
+    query: Query,
+    asked: Instant,
+    answer: Receiver<Answer>,
+    _wanted: Arc<()>,
+}
+
+struct Questions {
+    worker: Sender<Request>,
+    pending: Mutex<Option<Pending>>,
+}
+
+static QUESTIONS: LazyLock<Option<Questions>> = LazyLock::new(|| {
+    let (worker, requests) = mpsc::channel();
     thread::Builder::new()
         .name("OSKV UI Automation".into())
-        .spawn(move || serve(&receive))
+        .spawn(move || serve(&requests))
         .ok()?;
-    Some(Mutex::new(requests))
+    Some(Questions::new(worker))
 });
+
+impl Questions {
+    fn new(worker: Sender<Request>) -> Self {
+        Self {
+            worker,
+            pending: Mutex::new(None),
+        }
+    }
+
+    // None when the worker is unavailable or did not answer in time.
+    fn ask(&self, query: Query) -> Option<Answer> {
+        let pending = self.pending.lock().ok()?.take();
+        let pending = pending.filter(|p| p.query == query && p.asked.elapsed() < FRESH);
+        let resumed = pending.is_some();
+        let question = pending.or_else(|| self.send(query))?;
+        let deadline = (Instant::now() + ANSWER).min(question.asked + FRESH);
+        match wait(&question.answer, deadline) {
+            Ok(answer) => {
+                if resumed {
+                    let ms = question.asked.elapsed().as_millis();
+                    timing!("OSKV accessibility · late answer used ms={ms}");
+                }
+                Some(answer)
+            }
+            Err(TryRecvError::Empty) => {
+                *self.pending.lock().ok()? = Some(question);
+                None
+            }
+            Err(TryRecvError::Disconnected) => None,
+        }
+    }
+
+    fn send(&self, query: Query) -> Option<Pending> {
+        let (reply, answer) = mpsc::channel();
+        let asked = Instant::now();
+        let wanted = Arc::new(());
+        self.worker
+            .send(Request {
+                query,
+                asked,
+                reply,
+                wanted: Arc::downgrade(&wanted),
+            })
+            .ok()?;
+        Some(Pending {
+            query,
+            asked,
+            answer,
+            _wanted: wanted,
+        })
+    }
+
+    fn forget(&self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            *pending = None;
+        }
+    }
+}
+
+fn ask(query: Query) -> Option<Answer> {
+    QUESTIONS.as_ref()?.ask(query)
+}
+
+/// An input can change any control. Never use an answer to a question asked
+/// before it.
+pub(super) fn forget() {
+    if let Some(questions) = QUESTIONS.as_ref() {
+        questions.forget();
+    }
+}
 
 /// The automation objects of the worker thread.
 struct Reader {
@@ -168,10 +260,11 @@ fn serve(requests: &Receiver<Request>) {
         timing!("OSKV accessibility · unavailable");
         return;
     };
-    for (query, deadline, reply) in requests {
+    for request in requests {
+        let Request { query, asked, .. } = request;
         // Skip a question nobody waits for, so a slow application cannot
         // delay the answers about the next gesture.
-        if Instant::now() >= deadline {
+        if request.wanted.strong_count() == 0 || asked.elapsed() >= FRESH {
             continue;
         }
         let started = Instant::now();
@@ -182,7 +275,7 @@ fn serve(requests: &Receiver<Request>) {
             Query::Focused => focused_name(&reader).map_or(Answer::Unread, Answer::Names),
             Query::TaskbarButton(point) => Answer::Item(taskbar_button(&reader, point)),
         };
-        let late = Instant::now() > deadline;
+        let late = asked.elapsed() > ANSWER;
         timing!(
             "OSKV accessibility · query={kind} ms={} calls={} failed={} late={late}",
             started.elapsed().as_millis(),
@@ -190,33 +283,22 @@ fn serve(requests: &Receiver<Request>) {
             matches!(answer, Answer::Unread),
         );
         // The caller may have stopped waiting.
-        let _ = reply.send(answer);
+        let _ = request.reply.send(answer);
     }
-}
-
-// None when the worker is unavailable or did not answer in time.
-fn ask(query: Query) -> Option<Answer> {
-    let worker = WORKER.as_ref()?;
-    let (reply, answer) = mpsc::channel();
-    let deadline = Instant::now() + ANSWER;
-    worker.lock().ok()?.send((query, deadline, reply)).ok()?;
-    wait(&answer, deadline)
 }
 
 // Keep the windows of this thread responsive while it waits. UI Automation
 // first asks every window at the point, including the click-through halo that
 // OSKV draws over the target. The final check of a gesture runs on the thread
 // that owns the halo: if it only waited, each would wait for the other.
-fn wait(answer: &Receiver<Answer>, deadline: Instant) -> Option<Answer> {
+fn wait(answer: &Receiver<Answer>, deadline: Instant) -> Result<Answer, TryRecvError> {
     loop {
         match answer.try_recv() {
-            Ok(answer) => return Some(answer),
-            Err(TryRecvError::Disconnected) => return None,
-            Err(TryRecvError::Empty) if Instant::now() >= deadline => return None,
-            Err(TryRecvError::Empty) => {
+            Err(TryRecvError::Empty) if Instant::now() < deadline => {
                 answer_sent_messages();
                 thread::sleep(Duration::from_millis(1));
             }
+            answered => return answered,
         }
     }
 }
@@ -399,6 +481,66 @@ mod tests {
         WS_POPUP,
     };
     use windows::core::w;
+
+    const HERE: Query = Query::Point(POINT { x: 10, y: 20 });
+    const THERE: Query = Query::Point(POINT { x: 90, y: 20 });
+
+    // Questions whose worker is the test itself.
+    fn questions() -> (Questions, Receiver<Request>) {
+        let (worker, requests) = mpsc::channel();
+        (Questions::new(worker), requests)
+    }
+
+    fn answer(request: &Request, name: &str) {
+        let _ = request.reply.send(Answer::Names(vec![name.into()]));
+    }
+
+    fn named(answer: Option<Answer>) -> Option<String> {
+        match answer {
+            Some(Answer::Names(names)) => names.into_iter().next(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_next_attempt_uses_an_answer_that_came_late() {
+        let (questions, requests) = questions();
+        assert!(questions.ask(HERE).is_none());
+        answer(&requests.try_recv().unwrap(), "Delete");
+        assert_eq!(named(questions.ask(HERE)).as_deref(), Some("Delete"));
+        assert!(requests.try_recv().is_err(), "the control was read twice");
+        // An answer is used once. The next check reads the control again.
+        assert!(questions.ask(HERE).is_none());
+        assert!(requests.try_recv().is_ok());
+    }
+
+    #[test]
+    fn a_late_answer_never_describes_another_control() {
+        let (questions, requests) = questions();
+        assert!(questions.ask(HERE).is_none());
+        let first = requests.try_recv().unwrap();
+        assert!(questions.ask(THERE).is_none());
+        assert_eq!(first.wanted.strong_count(), 0, "the worker can skip it");
+        answer(&first, "Cancel");
+        assert!(questions.ask(THERE).is_none());
+        assert!(requests.try_recv().unwrap().query == THERE);
+    }
+
+    #[test]
+    fn an_answer_from_before_an_input_or_too_old_is_dropped() {
+        let (questions, requests) = questions();
+        assert!(questions.ask(HERE).is_none());
+        answer(&requests.try_recv().unwrap(), "Next");
+        questions.forget();
+        assert!(questions.ask(HERE).is_none());
+        answer(&requests.try_recv().unwrap(), "Next");
+        thread::sleep(FRESH);
+        assert!(questions.ask(HERE).is_none());
+        assert!(
+            requests.try_recv().is_ok(),
+            "the control was not read again"
+        );
+    }
 
     // As many attempts as a gesture makes before it gives up.
     fn described(point: POINT) -> bool {
