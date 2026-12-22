@@ -180,6 +180,10 @@ pub struct Preferences {
     pub plan: u8,
     #[serde(skip_serializing_if = "WhatsApp::is_unused")]
     pub whatsapp: WhatsApp,
+    /// Turned on in the experimental settings. Off, `oskv mcp` refuses every
+    /// request of an agent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mcp: bool,
     // Older OSKV builds rewrite preferences.json and drop fields they
     // don't know. Read the original inline format but save profiles separately.
     #[serde(flatten, skip_serializing)]
@@ -201,6 +205,7 @@ impl Default for Preferences {
             finish: false,
             plan: 0,
             whatsapp: WhatsApp::default(),
+            mcp: false,
             connections: Connections::default(),
             extra: Default::default(),
         }
@@ -311,6 +316,7 @@ mod tests {
                 account: Some("14185550100".into()),
                 callers: vec!["+14185550123".into(), "12025550199@lid".into()],
             },
+            mcp: true,
             ..Preferences::default()
         };
         prefs.write(&dir).unwrap();

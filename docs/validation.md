@@ -61,6 +61,15 @@ Use two test accounts and an isolated desktop. Follow the [setup](whatsapp.md#se
 - Use **Call** in Settings, decline on the phone, then answer a second call.
 - Remove OSKV under **Linked devices** on the phone. Settings should offer a new code.
 
+## Commands from an agent
+
+The automated tests replace the agent and send no input. Connect a real one as in the [README](../README.md#let-an-agent-use-oskv), then check:
+
+- Send a command with **Control from an agent (MCP)** off. The agent should learn what to turn on, and no window should open. Turn the option on, quit OSKV and send it again without connecting the agent again.
+- Ask for a short note in a text editor. The bar should show **Controlled by MCP** until the reply. The journal should name the application and the buttons clicked.
+- Stop a command from the bar, then refuse an approval. The agent should learn of both and receive the gestures already sent.
+- Quit the agent. The bar should close.
+
 ## Windows desktop control
 
 Two automated tests need a live desktop with a taskbar. In a RoomKit Tools checkout, `cargo test --locked --manifest-path adapters/foreground/Cargo.toml -- --ignored under_an_overlay` checks that a control can be read under the halo of its host. Here, `cargo test --locked -- --ignored the_model_does_not` checks that the pointer is visible but absent from OSKV’s captures. Use an isolated Windows 10 2004 or Windows 11 account and run `.\oskv.cmd debug` in PowerShell or `./oskv debug` in Git Bash so the timing log records each step. Minimize that terminal before a request.

@@ -1,5 +1,10 @@
 use super::*;
 
+enum Controller {
+    WhatsApp,
+    Agent,
+}
+
 impl App {
     pub(super) fn tool_bounds() -> Rect {
         let size = size(Page::Bar);
@@ -14,19 +19,34 @@ impl App {
         rect(19., Self::tool_bounds().center().y - 16., 32., 32.)
     }
 
-    // The text on the left, and the middle of the animation.
-    fn status_points(&self) -> (Pos2, Pos2) {
-        let tool = Self::tool_bounds();
-        let y = tool.center().y;
-        let text = if self.call.phone.is_some() { y - 7. } else { y };
-        (pos2(56., text), pos2(tool.left() - 65., y))
+    // Who gives the orders when it is not the person at the computer. A phone
+    // can call while the command of an agent goes on.
+    fn controller(&self) -> Option<Controller> {
+        if self.turn.caller.is_some() {
+            Some(Controller::Agent)
+        } else {
+            self.call.phone.as_ref().map(|_| Controller::WhatsApp)
+        }
     }
 
-    // Under the state, who gives the orders when it is not the microphone.
-    fn controller(&self, ui: &Ui) {
-        if self.call.phone.is_none() {
+    // The text on the left, and the middle of the animation. A name is longer
+    // than a logo.
+    pub(super) fn status_points(&self) -> (Pos2, Pos2) {
+        let tool = Self::tool_bounds();
+        let y = tool.center().y;
+        let (up, left) = match self.controller() {
+            Some(Controller::Agent) => (7., 57.),
+            Some(Controller::WhatsApp) => (7., 65.),
+            None => (0., 65.),
+        };
+        (pos2(56., y - up), pos2(tool.left() - left, y))
+    }
+
+    // Under the state.
+    fn name_controller(&self, ui: &Ui) {
+        let Some(controller) = self.controller() else {
             return;
-        }
+        };
         let at = pos2(56., Self::tool_bounds().center().y + 9.);
         let text = ui.painter().text(
             at,
@@ -35,8 +55,15 @@ impl App {
             body(9.5),
             MUTED,
         );
-        let logo = include_bytes!("../../assets/providers/whatsapp.png");
-        artwork(ui, pos2(text.right() + 9., at.y), logo, 12.);
+        match controller {
+            Controller::WhatsApp => {
+                let logo = include_bytes!("../../assets/providers/whatsapp.png");
+                artwork(ui, pos2(text.right() + 9., at.y), logo, 12.);
+            }
+            Controller::Agent => {
+                label(ui, pos2(text.right() + 3., at.y), "MCP", strong(9.5), INK);
+            }
+        }
     }
 
     /// Whether a click on the bar has to leave the keyboard to the application.
@@ -122,7 +149,7 @@ impl App {
         } else {
             self.task_status(ui, time);
         }
-        self.controller(ui);
+        self.name_controller(ui);
         let [tool, stop] = [Self::tool_bounds(), Self::stop_bounds()];
         if self.in_call() {
             self.voice_controls(ui, tool, stop);
@@ -178,8 +205,6 @@ impl App {
             status,
             if self.turn.queued.is_some() {
                 tr("Next +1")
-            } else if self.turn.caller.is_some() {
-                tr("Agent")
             } else {
                 tr("Working")
             },

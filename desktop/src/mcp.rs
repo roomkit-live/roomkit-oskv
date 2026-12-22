@@ -1,7 +1,12 @@
 //! OSKV as an MCP server on stdio. An agent sends a command in plain words and
 //! OSKV handles it like one typed in the bar. Only the person at the computer
 //! can approve a gesture: nothing here can.
-use crate::{cause::note, config::Result, planner::COMMAND_LIMIT, platform};
+use crate::{
+    cause::note,
+    config::{Preferences, Profile, Result},
+    planner::COMMAND_LIMIT,
+    platform,
+};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -39,6 +44,8 @@ const LOOK_DESCRIPTION: &str = "Take a picture of the window in front on the use
     it stopped. The picture can show private information, so take one only when you need it.";
 const BAD_COMMAND: &str = "Give `command` a text within the length set by the schema.";
 const CANCELLED: &str = "Command cancelled.";
+const OFF: &str = "OSKV does not take commands from agents. Ask the user to open OSKV, turn on MCP in \
+    its experimental settings, then quit it. Try again after that.";
 const CLOSED: &str = "OSKV is closed.";
 const STOPPED: &str = "Stopped at the computer before the end. Ask the user before trying again.";
 
@@ -129,6 +136,15 @@ impl Inbox {
     }
 }
 
+// The user can turn the option on or off while the agent stays connected.
+fn allowed() -> Result<()> {
+    permission(&Profile::saved_preferences()?)
+}
+
+fn permission(preferences: &Preferences) -> Result<()> {
+    preferences.mcp.then_some(()).ok_or(OFF)
+}
+
 /// Answer the agent that started this process, until it closes stdin.
 /// `screenshots` lets it see the screen.
 pub fn serve(screenshots: bool) -> Inbox {
@@ -137,7 +153,12 @@ pub fn serve(screenshots: bool) -> Inbox {
         .then(|| ScreenCaptureTool::new(Arc::new(LocalDesktop::new())))
         .filter(ScreenCaptureTool::is_available);
     crate::runtime().spawn(async {
-        match (Server { calls, screen }).serve(stdio()).await {
+        let server = Server {
+            calls,
+            screen,
+            allowed,
+        };
+        match server.serve(stdio()).await {
             Ok(session) => {
                 let _ = session.waiting().await;
             }
@@ -152,6 +173,8 @@ pub fn serve(screenshots: bool) -> Inbox {
 struct Server {
     calls: Sender<Call>,
     screen: Option<ScreenCaptureTool>,
+    /// Asked before every use of a tool.
+    allowed: fn() -> Result<()>,
 }
 
 impl Server {
@@ -186,6 +209,9 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
+        if let Err(reason) = (self.allowed)() {
+            return Ok(failure(reason).into());
+        }
         match (&self.screen, &*request.name) {
             (Some(screen), LOOK) => return Ok(look(screen, &context.ct).await.into()),
             (_, TOOL) => {}
@@ -296,10 +322,22 @@ mod tests {
     }
 
     async fn connect_with(screen: Option<ScreenCaptureTool>) -> (Agent, Inbox) {
+        connect_if(|| Ok(()), screen).await
+    }
+
+    async fn connect_if(
+        allowed: fn() -> Result<()>,
+        screen: Option<ScreenCaptureTool>,
+    ) -> (Agent, Inbox) {
         let (calls, inbox) = Inbox::new();
         let (near, far) = tokio::io::duplex(4096);
-        tokio::spawn(async {
-            let session = Server { calls, screen }.serve(far).await.unwrap();
+        tokio::spawn(async move {
+            let server = Server {
+                calls,
+                screen,
+                allowed,
+            };
+            let session = server.serve(far).await.unwrap();
             let _ = session.waiting().await;
         });
         (().serve(near).await.unwrap(), inbox)
@@ -437,6 +475,29 @@ mod tests {
         assert_eq!(refused.is_error, Some(true));
         assert!(text(&refused).contains("does not support"));
         drop(inbox);
+    }
+
+    #[tokio::test]
+    async fn an_agent_gets_nothing_until_the_user_turns_the_option_on() {
+        let off = || permission(&Preferences::default());
+        let screen = ScreenCaptureTool::new(Arc::new(Screen));
+        let (agent, mut inbox) = connect_if(off, Some(screen)).await;
+        // It still sees the tools, so it can say what to turn on.
+        assert_eq!(agent.list_all_tools().await.unwrap().len(), 2);
+        for tool in [
+            request(json!({"command": "Open the note"})),
+            CallToolRequestParams::new(LOOK),
+        ] {
+            let refused = agent.call_tool(tool).await.unwrap();
+            assert_eq!(refused.is_error, Some(true));
+            assert_eq!((text(&refused), refused.content.len()), (OFF, 1));
+        }
+        assert!(matches!(inbox.poll(), Err(TryRecvError::Empty)));
+        let on = Preferences {
+            mcp: true,
+            ..Default::default()
+        };
+        assert_eq!(permission(&on), Ok(()));
     }
 
     #[tokio::test]

@@ -96,7 +96,7 @@ const SECTIONS: [Section; 9] = [
         title: "Experimental",
         group: SYSTEM,
         glyph: Icon::Flask,
-        keywords: "experimental beta lab preview try whatsapp phone",
+        keywords: "experimental beta lab preview try whatsapp phone agent mcp",
     },
     Section {
         page: Page::Feedback,
@@ -657,6 +657,7 @@ mod tests {
         assert_eq!(matching("OpenRouter"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
         assert_eq!(matching("video call"), [Page::WhatsApp]);
+        assert_eq!(matching("mcp"), [Page::Experimental]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
         assert_eq!(matching("tokens"), [Page::Usage]);
         assert_eq!(matching("telemetry"), [Page::Settings]);

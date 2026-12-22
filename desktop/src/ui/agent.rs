@@ -213,6 +213,49 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_names_mcp_while_a_command_of_the_agent_runs() {
+        use crate::whatsapp::{Line, Phase};
+        let (_calls, inbox, _agent) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        let ctx = Context::default();
+        setup(&ctx);
+        let _ = ctx.run(RawInput::default(), |_| {});
+        // Where "Controlled by" is, and "MCP" if it follows.
+        let bar = |app: &mut App| {
+            let frame = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| app.bar(ui, None));
+            });
+            let find = |words: &str| {
+                frame.shapes.iter().find_map(|shape| match &shape.shape {
+                    Shape::Text(text) if text.galley.text() == words => {
+                        Some(shape.shape.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+            };
+            (find(tr("Controlled by")), find("MCP"))
+        };
+        assert_eq!(bar(&mut app), (None, None));
+        app.poll_agent(&ctx);
+        let (Some(label), Some(name)) = bar(&mut app) else {
+            panic!()
+        };
+        assert!(label.right() < name.left());
+        // The animation starts here.
+        assert!(name.right() + 4. < app.status_points().1.x - 48.);
+        // A phone that calls meanwhile takes over once the command ends.
+        let (line, _peer) = Line::test(Phase::Live);
+        app.join(phone::Remote::new(line, "+14185550123".into()));
+        assert!(matches!(bar(&mut app), (Some(_), Some(_))));
+        app.finish(Ok("Done.".into()));
+        assert!(matches!(bar(&mut app), (Some(_), None)));
+        app.cancel();
+        assert_eq!(bar(&mut app), (None, None));
+    }
+
+    #[test]
     fn a_failed_or_stopped_command_never_leaves_the_agent_waiting() {
         let (_calls, inbox, mut agent) = Inbox::test("Open the note");
         let mut app = app(inbox);

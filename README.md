@@ -98,9 +98,11 @@ Source builds can answer a WhatsApp video call from your phone. This is experime
 
 ## Let an agent use OSKV
 
-This is experimental and built from source. `oskv mcp` is an [MCP](https://modelcontextprotocol.io/) server on stdio with one tool, `control_desktop`. An agent sends a command in plain words, such as “Open TextEdit and write a two-line welcome note”. OSKV carries it out like a command typed in the bar. It returns its reply and a journal of the gestures it sent, also when it stops before the end. The journal names the application in front and the control under each click, when the system gives their names. It gives the length of a typed text, not the text. If you allow it, a second tool, `screen_capture`, shows the agent the window in front.
+This is experimental, built from source and off by default. `oskv mcp` is an [MCP](https://modelcontextprotocol.io/) server on stdio with one tool, `control_desktop`. An agent sends a command in plain words, such as “Open TextEdit and write a two-line welcome note”. OSKV carries it out like a command typed in the bar. It returns its reply and a journal of the gestures it sent, also when it stops before the end. The journal names the application in front and the control under each click, when the system gives their names. It gives the length of a typed text, not the text. If you allow it, a second tool, `screen_capture`, shows the agent the window in front.
 
-Set up a provider and desktop access in OSKV first. On macOS, build the local app with `./scripts/bundle.sh --local`. On Linux and Windows, run `cargo build --release --locked` so the first start is quick. Then add the server to your agent, for example Claude Code:
+Set up a provider and desktop access in OSKV first. On macOS, build the local app with `./scripts/bundle.sh --local`. On Linux and Windows, run `cargo build --release --locked` so the first start is quick.
+
+Turn on **Settings → Experimental → Control from an agent (MCP)**, then quit OSKV. Until you do, the agent sees the tools but OSKV refuses to use them. Add the server to your agent, for example Claude Code:
 
 ```sh
 claude mcp add oskv -- "$PWD/oskv" mcp
@@ -110,7 +112,7 @@ Other clients take the same command, with the full path of the `oskv` launcher a
 
 To let the agent check a result on the screen, add `--screenshots` after `mcp`. It can then take a picture of the window in front at any time, and that picture goes to the agent and its model provider with everything the window shows. On Linux with Wayland, the picture covers the whole main display. Without this option the agent never receives an image.
 
-- The bar opens at the first command, not when the agent starts. It shows **Agent** while a command runs, and closes when the agent disconnects.
+- The bar opens at the first command, not when the agent starts. It shows **Controlled by MCP** while a command runs. It closes when the agent disconnects, even during a call.
 - **Review every gesture** and the approval of sensitive actions apply as usual. Only you can approve, on screen. The stop button ends the command and tells the agent.
 - Quit OSKV before an agent uses it. Only one copy can run, and the agent gets an error if yours is open.
 - OSKV runs one command at a time and refuses another while it works, listens or shows its settings. Each command stands alone, without memory of the previous ones.
