@@ -88,7 +88,7 @@ impl Preferences {
     pub(super) fn write(&self, dir: &Path) -> Result<()> {
         self.validate()?;
         writable(dir)?;
-        if !self.connections.compatible.is_empty() && !dir.join(CONNECTIONS).exists() {
+        if !self.connections.profiles.is_empty() && !dir.join(CONNECTIONS).exists() {
             write(dir, CONNECTIONS, &self.connections)?;
         }
         write(dir, GENERAL, self)
@@ -130,7 +130,7 @@ fn write(dir: &Path, name: &str, settings: &impl Serialize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Compatible;
+    use crate::config::Connection;
 
     fn saved(dir: &Path) -> Preferences {
         let prefs = Preferences {
@@ -138,7 +138,7 @@ mod tests {
             ..Default::default()
         }
         .with_connection(
-            Compatible {
+            Connection {
                 name: "Local".into(),
                 url: "http://localhost:8080/v1".into(),
                 model: "local/model".into(),

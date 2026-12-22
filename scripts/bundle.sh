@@ -7,7 +7,7 @@ case "$*" in
   ""|--local) ;;
   *) echo "Usage: $0 [--local]" >&2; exit 2 ;;
 esac
-export OSKV_BUILD_NUMBER=${OSKV_BUILD_NUMBER:-42}
+export OSKV_BUILD_NUMBER=${OSKV_BUILD_NUMBER:-44}
 case "$OSKV_BUILD_NUMBER" in
   0*|*[!0-9]*) echo "Use a positive decimal OSKV_BUILD_NUMBER." >&2; exit 2 ;;
 esac
@@ -40,6 +40,7 @@ if [ "$#" -eq 0 ] && LC_ALL=C grep -aFq "$HOME/" "$app/Contents/MacOS/OSKV"; the
 fi
 cp -R desktop/i18n/*.lproj "$resources/"
 cp LICENSE desktop/assets/OFL.txt "$resources/"
+cp desktop/assets/providers/SOURCES.txt "$resources/ProviderMarks.txt"
 sed -e "s/@VERSION@/${version%%-*}/" -e "s/@BUILD@/$OSKV_BUILD_NUMBER/" desktop/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 licenses=$(command -v cargo-about || true)

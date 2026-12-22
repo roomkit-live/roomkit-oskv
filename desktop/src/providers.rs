@@ -1,15 +1,19 @@
 //! Composition of the RoomKit providers used by the desktop.
+mod catalog;
+
 use crate::{
     chatgpt,
-    config::{Compatible, Preferences, Provider, Result, Secret, validate_compatible_model},
+    config::{Connection, Effort, Preferences, Preset, Provider, Result, Secret},
     usage::Access,
 };
 use roomkit::voice::{
     AudioCaptureSource, CaptureOptions, StreamingSttAdapter, StreamingSttAdapterOptions,
     SttProvider,
 };
-use roomkit_ai::{AiContext, AiProvider, DynAiProvider, ModelInfo, ProviderError};
+use roomkit_ai::{AiContext, AiProvider, DynAiProvider, FinishReason, ModelInfo, ProviderError};
 use roomkit_auth::Model;
+use roomkit_providers_anthropic::{Anthropic, AnthropicConfig};
+use roomkit_providers_gemini::{Gemini, GeminiConfig};
 use roomkit_providers_local_audio::LocalMicSource;
 #[cfg(not(target_os = "linux"))]
 use roomkit_providers_mlx_audio::{MlxAudioSttOptions, MlxAudioSttProvider};
@@ -37,7 +41,34 @@ pub fn model_name(saved: &str) -> Result<String> {
     Ok(id)
 }
 
-type Client = (Arc<dyn DynAiProvider>, Access);
+#[derive(Clone)]
+pub struct Client {
+    pub provider: Arc<dyn DynAiProvider>,
+    pub access: Access,
+    pub tool_finish: FinishReason,
+    effort: Effort,
+}
+
+impl Client {
+    pub fn new(provider: Arc<dyn DynAiProvider>, access: Access) -> Self {
+        Self {
+            provider,
+            access,
+            tool_finish: FinishReason::ToolCalls,
+            effort: Effort::default(),
+        }
+    }
+
+    fn with_effort(mut self, effort: Effort) -> Self {
+        self.effort = effort;
+        self
+    }
+
+    pub fn prepare(&self, context: &mut AiContext) {
+        context.reasoning_effort = self.effort.request();
+        set_strict_tools(context, true);
+    }
+}
 
 // One immutable connection per voice call or typed command. Resolve it on
 // the first worker, never on the UI thread. Concurrent previews and the final
@@ -70,11 +101,12 @@ impl Session {
 }
 
 fn connect(prefs: &Preferences) -> Result<Client> {
-    let (client, access) = match prefs.selected()? {
-        Some(profile) => (
-            client(compatible_config(profile, &profile.load()?)?)?,
-            Access::Api,
-        ),
+    match prefs.selected()? {
+        Some(profile) => {
+            profile.validate_model(&profile.model)?;
+            let adapter = Adapter::new(profile, &profile.load()?)?;
+            Ok(adapter.into_client().with_effort(profile.effort))
+        }
         None => {
             let model = model_name(&prefs.model)?;
             let account = chatgpt::account()?;
@@ -83,13 +115,69 @@ fn connect(prefs: &Preferences) -> Result<Client> {
             } else {
                 Access::Api
             };
-            (openai(&model, account.as_ref())?, access)
+            Ok(
+                Client::new(Arc::new(openai(&model, account.as_ref())?), access)
+                    .with_effort(prefs.effort),
+            )
         }
-    };
-    Ok((Arc::new(client), access))
+    }
 }
 
-fn compatible_config(profile: &Compatible, token: &str) -> Result<OpenAiConfig> {
+// RoomKit exposes discovery on AiProvider and streaming on DynAiProvider.
+// Use the same constructor for both so an account is always queried at its own endpoint.
+enum Adapter {
+    Anthropic(Anthropic),
+    Gemini(Gemini),
+    Chat(OpenAi),
+}
+impl Adapter {
+    fn new(profile: &Connection, token: &str) -> Result<Self> {
+        let _enter = crate::runtime().enter();
+        profile.endpoint()?;
+        let timeout = Duration::from_secs(35);
+        match profile.preset {
+            Some(Preset::Anthropic) => Anthropic::new(AnthropicConfig {
+                timeout,
+                max_retries: 0,
+                ..AnthropicConfig::new(token, &profile.model)
+            })
+            .map(Self::Anthropic)
+            .map_err(error),
+            Some(Preset::Google) => Gemini::new(GeminiConfig {
+                timeout,
+                model: profile.model.clone(),
+                ..GeminiConfig::new(token)
+            })
+            .map(Self::Gemini)
+            .map_err(error),
+            Some(Preset::OpenRouter) | None => OpenAi::new(compatible_config(profile, token)?)
+                .map(Self::Chat)
+                .map_err(error),
+        }
+    }
+
+    fn into_client(self) -> Client {
+        match self {
+            Self::Anthropic(p) => Client::new(Arc::new(p), Access::Api),
+            // The Gemini API ends both text and complete function calls with STOP.
+            Self::Gemini(p) => Client {
+                tool_finish: FinishReason::Stop,
+                ..Client::new(Arc::new(p), Access::Api)
+            },
+            Self::Chat(p) => Client::new(Arc::new(p), Access::Api),
+        }
+    }
+
+    async fn list_models(&self) -> std::result::Result<Vec<ModelInfo>, ProviderError> {
+        match self {
+            Self::Anthropic(p) => p.list_models().await,
+            Self::Gemini(p) => p.list_models().await,
+            Self::Chat(p) => p.list_models().await,
+        }
+    }
+}
+
+fn compatible_config(profile: &Connection, token: &str) -> Result<OpenAiConfig> {
     let config = OpenAiConfig {
         base_url: Some(profile.endpoint()?),
         ..OpenAiConfig::new(token, &profile.model)
@@ -104,37 +192,26 @@ fn client(config: OpenAiConfig) -> Result<OpenAi> {
 
 // The editor can query a public catalogue before saving a token. Resolve a
 // saved credential on the worker only for its original connection.
-pub fn list_compatible(profile: &Compatible, token: Option<Secret>) -> Result<Vec<Model>> {
+pub fn list_connection_models(profile: &Connection, token: Option<Secret>) -> Result<Vec<Model>> {
     let token = match token {
         Some(value) => value,
         None => profile.load()?,
     };
-    let client = client(compatible_config(profile, &token)?)?;
+    if token.is_empty() && matches!(profile.preset, Some(Preset::Google | Preset::Anthropic)) {
+        return Err("Add a token for the selected provider.");
+    }
+    let client = Adapter::new(profile, &token)?;
     crate::runtime().block_on(async {
         let models = tokio::time::timeout(Duration::from_secs(15), client.list_models())
             .await
             .map_err(|_| "Model list timed out. Enter the ID manually.")?
             .map_err(error)?;
-        Ok(compatible_models(models, crate::platform::DESKTOP_CONTROL))
+        Ok(catalog::planning_models(
+            Some(profile),
+            models,
+            crate::platform::DESKTOP_CONTROL,
+        ))
     })
-}
-
-fn compatible_models(models: Vec<ModelInfo>, require_vision: bool) -> Vec<Model> {
-    let mut models: Vec<_> = models
-        .into_iter()
-        .filter(|m| !m.deprecated && (!require_vision || m.supports_vision != Some(false)))
-        .filter(|m| validate_compatible_model(&m.id).is_ok())
-        .map(|m| Model {
-            name: m
-                .display_name
-                .filter(|n| !n.chars().any(char::is_control) && n.len() <= 256)
-                .unwrap_or_else(|| m.id.clone()),
-            id: m.id,
-        })
-        .collect();
-    models.sort_by(|a, b| a.id.cmp(&b.id));
-    models.dedup_by(|a, b| a.id == b.id);
-    models
 }
 
 // Only an explicit click requests account metadata. A listing does not prove
@@ -145,36 +222,25 @@ pub fn list_models() -> Result<Vec<Model>> {
         tokio::time::timeout(Duration::from_secs(15), async {
             if let Some(account) = account {
                 let mut models = chatgpt::models(chatgpt::active(&account)?).await?;
-                models.retain(|model| crate::config::validate_model(&model.id).is_ok());
+                models.retain(|model| {
+                    crate::config::validate_model(&model.id).is_ok()
+                        && !catalog::specialized(&model.id, &model.name)
+                });
                 return Ok(models);
             }
             let models = openai(DEFAULT_MODEL, None)?
                 .list_models()
                 .await
                 .map_err(error)?;
-            Ok(model_ids(models, crate::platform::DESKTOP_CONTROL)
-                .into_iter()
-                .map(|id| Model {
-                    name: id.clone(),
-                    id,
-                })
-                .collect())
+            Ok(catalog::planning_models(
+                None,
+                models,
+                crate::platform::DESKTOP_CONTROL,
+            ))
         })
         .await
         .map_err(|_| "Model list timed out. Enter the ID manually.")?
     })
-}
-
-fn model_ids(models: Vec<ModelInfo>, require_vision: bool) -> Vec<String> {
-    let mut ids: Vec<_> = models
-        .into_iter()
-        .filter(|m| !m.deprecated && (!require_vision || m.supports_vision != Some(false)))
-        .map(|m| m.id)
-        .filter(|id| crate::config::validate_model(id).is_ok())
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
 }
 
 fn openai(model: &str, account: Option<&roomkit_auth::Account>) -> Result<OpenAi> {
@@ -214,9 +280,6 @@ fn desktop_config(mut config: OpenAiConfig, api: OpenAiApi) -> OpenAiConfig {
     config
 }
 
-pub fn constrain(context: &mut AiContext) {
-    set_strict_tools(context, true);
-}
 pub fn error(error: ProviderError) -> &'static str {
     match error.status_code {
         Some(401) => "Provider authentication failed. Check Settings.",
@@ -279,29 +342,6 @@ pub fn microphone() -> Result<Arc<dyn AudioCaptureSource>> {
     };
     let mic = LocalMicSource::new(config, None).map_err(|_| MIC_ERROR)?;
     Ok(Arc::new(mic))
-}
-
-#[test]
-fn model_listing_keeps_unknown_capabilities_without_guessing_by_name() {
-    let mut text = ModelInfo::new("text");
-    text.supports_vision = Some(false);
-    assert_eq!(model_ids(vec![text.clone()], false), ["text"]);
-    let mut retired = ModelInfo::new("old");
-    retired.deprecated = true;
-    assert_eq!(
-        model_ids(
-            vec![
-                text,
-                retired,
-                ModelInfo::new("z"),
-                ModelInfo::new("a"),
-                ModelInfo::new("z"),
-                ModelInfo::new("invalid id")
-            ],
-            true
-        ),
-        ["a", "z"]
-    );
 }
 
 #[cfg(test)]

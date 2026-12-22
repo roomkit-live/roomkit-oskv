@@ -90,8 +90,9 @@ impl App {
                 tr("Audio stays on this computer. The selected provider receives text only.")
             },
         );
-        self.voice_card(ui);
-        section(ui, tr("Using voice input"));
+        section(ui, tr("Transcription provider"));
+        self.speech_setup.show(ui, self.demo());
+        ui.add_space(12.);
         let [shortcut, _] = rows(
             ui,
             [
@@ -115,12 +116,44 @@ impl App {
         ) {
             self.navigate(Page::Personalize);
         }
-    }
 
-    pub(super) fn voice_card(&mut self, ui: &mut Ui) {
-        section(ui, tr("Local voice input · optional"));
-        // Sign-in and setup can each have a Cancel button on this page.
-        ui.push_id("voice_setup", |ui| self.speech_setup.show(ui, self.demo()));
+        section(ui, tr("Data handling"));
+        let data = block(ui, 84.);
+        card(ui, data, 10, CLEAR, BORDER);
+        let audio = data.with_max_y(data.center().y);
+        let requests = data.with_min_y(data.center().y);
+        line(ui, data.left_center(), data.right_center(), BORDER);
+        let title = if platform::DESKTOP_CONTROL {
+            tr("Text and screenshots")
+        } else {
+            tr("Text")
+        };
+        label(
+            ui,
+            audio.left_center() + vec2(20., 0.),
+            tr("Microphone audio"),
+            body(13.),
+            TEXT,
+        );
+        label(
+            ui,
+            requests.left_center() + vec2(20., 0.),
+            title,
+            body(13.),
+            TEXT,
+        );
+        value(ui, audio, &format!("Cohere · {}", tr("Local")), SECONDARY);
+        let destination = match self.preferences.selected() {
+            Ok(Some(connection)) => connection.name.as_str(),
+            Ok(None) => "OpenAI",
+            Err(_) => tr("Unavailable"),
+        };
+        value(
+            ui,
+            requests,
+            &connections::preview(destination, 24),
+            SECONDARY,
+        );
     }
 }
 
@@ -129,8 +162,8 @@ impl VoiceSetup {
         let card_rect = block(ui, if self.busy() { 102. } else { 80. });
         card(ui, card_rect, 10, SOFT, BORDER);
         let origin = card_rect.min + vec2(20., 40.);
-        icon(ui, origin + vec2(10., 0.), Icon::Wave, ACCENT, 24.);
-        let text = origin + vec2(36., 0.);
+        catalog::Logo::Cohere.paint(ui, origin + vec2(14., 0.));
+        let text = origin + vec2(44., 0.);
         let button_rect =
             Rect::from_center_size(pos2(card_rect.right() - 104., origin.y), vec2(176., 34.));
         let title = speech_setup::MODEL_TITLE;

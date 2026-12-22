@@ -1,6 +1,7 @@
 //! OSKV settings. Only the centre column scrolls.
 mod account;
-mod compatible;
+mod catalog;
+mod connections;
 mod controls;
 mod models;
 mod pages;
@@ -18,8 +19,10 @@ use controls::*;
 pub(super) struct State {
     pub query: String,
     pub license_open: bool,
-    connection: crate::config::Compatible,
-    filter: String,
+    advanced: Option<bool>,
+    connection: crate::config::Connection,
+    pub(super) filter: String,
+    pub(super) reveal_model: bool,
     period: crate::usage::Period,
     erase_history: bool,
     models: Vec<roomkit_auth::Model>,
@@ -61,7 +64,7 @@ const SECTIONS: [Section; 7] = [
         title: "Providers and keys",
         group: WORKSPACE,
         glyph: Icon::Key,
-        keywords: "api openai compatible openrouter chatgpt sign in keychain model token url",
+        keywords: "api openai compatible openrouter chatgpt sign in keychain model token url anthropic claude google gemini advanced effort reasoning",
     },
     Section {
         page: Page::Voice,
@@ -97,7 +100,10 @@ impl Section {
     fn current(&self, page: Page) -> bool {
         page == self.page
             || (self.page == Page::Keys
-                && matches!(page, Page::Edit(_) | Page::Model | Page::Compatible))
+                && matches!(
+                    page,
+                    Page::OpenAI | Page::Edit(_) | Page::Model | Page::Connection
+                ))
     }
     fn matches(&self, query: &str) -> bool {
         if query.is_empty() {
@@ -247,8 +253,9 @@ impl App {
                         match page {
                             Page::Settings => self.general(ui),
                             Page::Keys => self.providers(ui),
+                            Page::OpenAI => self.openai_settings(ui),
                             Page::Model => self.model_editor(ui),
-                            Page::Compatible => self.compatible_editor(ui),
+                            Page::Connection => self.connection_editor(ui),
                             Page::Voice => self.voice_settings(ui),
                             Page::Usage => self.usage_page(ui),
                             Page::Personalize => self.personalization(ui),
@@ -287,37 +294,14 @@ impl App {
             TEXT,
         );
         let field = rect(x + 11., y + 107., r.width() - 23., 37.);
-        card(ui, field, 7, SOFT, OUTLINE);
-        icon(
+        let search = search_field(
             ui,
-            pos2(x + 25., field.center().y),
-            Icon::Search,
-            SECONDARY,
-            16.,
+            field,
+            Id::new("settings_search"),
+            &mut self.settings.query,
+            tr("Search…"),
+            0.,
         );
-        let search = ui.place(
-            field.shrink2(vec2(34., 4.)),
-            TextEdit::singleline(&mut self.settings.query)
-                .id(Id::new("settings_search"))
-                .char_limit(80)
-                .font(body(13.))
-                .margin(0)
-                .vertical_align(Align::Center)
-                .frame(false)
-                .desired_width(f32::INFINITY)
-                .hint_text(RichText::new(tr("Search…")).color(SECONDARY)),
-        );
-        if search.has_focus() {
-            focus_ring(ui, field);
-        }
-        if !self.settings.query.is_empty() {
-            let clear =
-                Rect::from_center_size(field.right_center() - vec2(17., 0.), Vec2::splat(27.));
-            if icon_action(ui, clear, tr("Clear search"), Icon::Close) {
-                self.settings.query.clear();
-                search.request_focus();
-            }
-        }
         let enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         let query = normalize(self.settings.query.trim());
         let mut group = "";
@@ -402,17 +386,17 @@ impl App {
             Page::Settings => tr("Changes take effect immediately."),
             Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
             Page::Voice => tr("You can type while voice setup runs."),
-            Page::Keys | Page::Edit(_) | Page::Compatible => {
+            Page::Keys | Page::OpenAI | Page::Edit(_) | Page::Connection => {
                 tr("Credentials are stored in the system keychain.")
             }
             Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
             Page::Feedback => tr("Nothing is sent automatically."),
             _ => "OSKV  ·  © 2026 Sylvain Boily",
         };
-        let editing = matches!(self.page, Page::Edit(_) | Page::Model | Page::Compatible)
+        let editing = matches!(self.page, Page::Edit(_) | Page::Model | Page::Connection)
             || (self.page == Page::Personalize
                 && (self.draft != self.preferences || self.recording_shortcut));
-        let width = if self.page == Page::Compatible {
+        let width = if self.page == Page::Connection {
             266.
         } else if editing {
             202.
@@ -448,7 +432,7 @@ impl App {
                 tr("Cancel"),
                 Kind::Normal,
             ) {
-                if matches!(self.page, Page::Edit(_) | Page::Model | Page::Compatible) {
+                if matches!(self.page, Page::Edit(_) | Page::Model | Page::Connection) {
                     self.navigate(Page::Keys);
                 } else {
                     self.navigate(Page::Personalize);
@@ -457,7 +441,7 @@ impl App {
             }
             let (name, kind) = if self.remove {
                 (tr("Delete"), Kind::Danger)
-            } else if self.page == Page::Compatible {
+            } else if self.page == Page::Connection {
                 (tr("Save and use"), Kind::Primary)
             } else {
                 (tr("Save"), Kind::Primary)
@@ -471,7 +455,7 @@ impl App {
                 match self.page {
                     Page::Edit(p) => self.save_key(p),
                     Page::Model => self.save_model(),
-                    Page::Compatible => self.save_compatible(),
+                    Page::Connection => self.save_connection(),
                     Page::Personalize if self.recording_shortcut => {
                         self.notice = Some("Choose a shortcut or cancel recording.")
                     }
@@ -491,7 +475,11 @@ impl App {
             tr("Done"),
             Kind::Normal,
         ) {
-            self.navigate(Page::Bar);
+            self.navigate(if self.page == Page::OpenAI {
+                Page::Keys
+            } else {
+                Page::Bar
+            });
         }
     }
 }
@@ -506,8 +494,9 @@ mod tests {
         for page in [
             Page::Bar,
             Page::Keys,
+            Page::OpenAI,
             Page::Model,
-            Page::Compatible,
+            Page::Connection,
             Page::Voice,
             Page::Settings,
             Page::Permissions,
@@ -666,10 +655,10 @@ mod tests {
         app.save_key(Provider::OpenAI);
         assert_eq!(app.page, Page::Keys);
         assert!(app.secret.is_empty());
-        assert!(app.key_saved);
+        assert_eq!(app.openai_key, Ok(true));
         app.navigate(Page::Edit(Provider::OpenAI));
         app.remove = true;
         app.save_key(Provider::OpenAI);
-        assert!(!app.key_saved);
+        assert_eq!(app.openai_key, Ok(false));
     }
 }

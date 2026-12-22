@@ -12,7 +12,7 @@ OSKV is a desktop assistant for English and French on Apple silicon Macs and [Li
 
 Build from source with [Rust via rustup](https://rustup.rs/). On Ubuntu, install `build-essential cmake pkg-config libasound2-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev`. Use a local desktop with a Secret Service keyring, XWayland for the bar, PipeWire and an XDG portal implementing RemoteDesktop and ScreenCast. Tested with GNOME 50 on Wayland. The optional pointer extension is independent of desktop control.
 
-1. Run `./oskv settings`. In **Providers and keys**, sign in with ChatGPT, add an OpenAI API key or [connect a compatible provider](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support.
+1. Run `./oskv settings`. In **Providers and keys**, select OpenAI, Anthropic, Google or OpenRouter. Use **Advanced** for [other compatible servers](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support.
 2. Under **General → Linux permissions**, click **Allow**. Select the screen with the bar in the system dialog. On GNOME, turn on **Allow Remote Interaction**, leave **Remember This Selection** checked to reuse access and click **Share**. Both rows should show **Allowed**. The desktop can ask again if the grant expires or cannot be restored.
 3. Return to the bar. Type a request and press **Enter**, or click the waveform and speak after **Listening** appears. If prompted, download the [local speech model](docs/models.md#speech-on-linux). Subsequent launches use `./oskv`. **Review every gesture** and the on-screen approval work for both ways of asking.
 
@@ -38,8 +38,8 @@ For future updates, choose **Settings → About → View releases**. To receive 
 
 **Before using live control**, move private information off the main display. OSKV can use your real mouse and keyboard. The selected provider receives screen images, requests, recent context and custom instructions. Speech recognition runs on your Mac. Transcripts, including partial phrases when early planning is enabled, can go to that provider.
 
-1. **Connect a provider.** Open **Providers and keys** on first launch or from the RoomKit logo. Use **Sign in with ChatGPT**, an OpenAI API key, or **Add provider** for an OpenAI-compatible server such as OpenRouter. Enter its name, base URL and API token. Only use endpoints you trust. API usage may incur charges.
-2. **Choose a model.** For OpenAI, open **Planning model → Load account models**. A ChatGPT registration takes priority over your OpenAI API key. For a compatible server, choose **Load models**, filter by name or ID, and choose **Save and use**. Select a vision model supporting streaming and tool calls. See [model setup](docs/models.md) for requirements and examples.
+1. **Connect a provider.** In **Providers and keys**, choose **OpenAI** to sign in with ChatGPT or use an OpenAI API key. Source builds also offer **Anthropic** (Claude), **Google** (Gemini) and **OpenRouter**. For other OpenAI-compatible servers, choose **Advanced → Add provider**. Only use endpoints you trust. API usage may incur charges.
+2. **Choose a model.** Select a vision model supporting streaming and tool calls. For OpenAI, open **Planning model → Load account models**. A ChatGPT registration takes priority over your OpenAI API key. For other providers, choose **Load models**, filter by name or ID, then choose **Save and use**. Keep **Reasoning effort** on **Low** for quick responses. See [model setup](docs/models.md).
 3. **Allow desktop control.** Under **Settings → General**, grant Screen Recording and Accessibility in macOS System Settings. Reopen OSKV if macOS requests it.
 4. **Try typing first.** Open a blank TextEdit document, then type “Write a two-line welcome note in this document” in the OSKV bar. Review the proposed target. Press and release **Tab** to approve a gesture or press **Esc** to cancel.
 
@@ -47,7 +47,7 @@ For future updates, choose **Settings → About → View releases**. To receive 
 
 Voice is optional. The Cohere Transcribe 2.0 model needs about 2.1 GB plus space for the runtime and caches. OSKV handles the installation, including Python and uv if needed.
 
-1. Choose **Download model** during setup or in **Settings → Voice input**. If OSKV finds the model, choose **Set up voice** or **Test voice**.
+1. Choose **Download model** in **Settings → Voice input**. In source builds, the **Cohere** row in **Providers and keys** also opens voice setup. If OSKV finds the model, choose **Set up voice** or **Test voice**.
 2. OSKV downloads missing files, verifies the model and tests it without opening the microphone. Choose **Done** to type while setup runs. Return to **Voice input** to see progress, cancel or retry.
 3. From the bar, press **Ctrl + Space** and grant microphone access when prompted. Wait for **Listening** before speaking. Press the shortcut again to hang up. Change it under **Personalization**.
 
@@ -118,4 +118,4 @@ Read the [architecture](docs/architecture.md), [validation guide](docs/validatio
 
 ## License
 
-OSKV is available under the [MIT License](LICENSE). Inter and Space Grotesk use the [SIL Open Font License](desktop/assets/OFL.txt). The optional [Cohere Transcribe weights](https://huggingface.co/mlx-community/cohere-transcribe-2.0-6bit) are downloaded separately under their own license. The app bundle includes third-party notices.
+OSKV is available under the [MIT License](LICENSE). Inter and Space Grotesk use the [SIL Open Font License](desktop/assets/OFL.txt). The optional [Cohere Transcribe weights](https://huggingface.co/mlx-community/cohere-transcribe-2.0-6bit) are downloaded separately under their own license. The [provider logos](desktop/assets/providers/SOURCES.txt) belong to their respective owners. The app bundle includes third-party notices.

@@ -1,30 +1,45 @@
 # Model setup
 
+## Choose a provider
+
+Open **Settings → Providers and keys**. The **Active** label marks the connection selected for typed requests and speech transcripts. During desktop control it also receives screenshots. Choose a service you trust with that information. API usage can incur charges.
+
+| Provider | Credentials | Model selection |
+| --- | --- | --- |
+| [OpenAI](#openai-connection) | ChatGPT sign-in or an [OpenAI key](https://platform.openai.com/api-keys) | **Planning model → Load account models** |
+| Anthropic | [Claude Console key](https://platform.claude.com/keys/api-keys) | [Claude model ID](https://platform.claude.com/docs/en/models/overview) |
+| Google | [Google AI Studio key](https://aistudio.google.com/apikey) | [Gemini API model ID](https://ai.google.dev/gemini-api/docs/models) without the `models/` prefix |
+| OpenRouter | [OpenRouter key](https://openrouter.ai/keys) | [Routed ID](https://openrouter.ai/docs/quickstart) including the provider prefix |
+| [Advanced](#openai-compatible-providers) | Token for your own server | Model ID accepted by the server |
+
+For Anthropic, Google and OpenRouter, choose **Connect** and paste the key. The API address is fixed. **Load models** requests the catalogue from that service without sending screenshots or conversation text. OpenRouter also lets you browse its public catalogue before adding a key.
+
+Filter by name or ID, or enter an ID manually. Choose a model with streaming and tool calls. Desktop control also requires image input. The list hides known image generators, live audio and other specialized models, deprecated entries and models explicitly marked as lacking vision for desktop use. Incomplete catalogues can still include incompatible models.
+
+**Reasoning effort** defaults to **Low** for faster responses, including on existing connections. **Medium** and **High** request more reasoning. **Auto** leaves the choice to the provider. Support varies by model. Each connection keeps its own setting for typed commands, voice previews and follow-ups. ChatGPT and the built-in OpenAI API key share one setting.
+
+Choose **Save and use** to activate a named connection. **Manage** opens the settings without switching providers. **Use** activates a configured provider, including OpenAI. Removing the active connection selects OpenAI again. Switching planning providers leaves local Cohere transcription unchanged. Open **Voice input → Data handling** to see the two destinations.
+
+OSKV keeps connection names, base URLs, model IDs, reasoning preferences and the active selection in `providers.json`. Each key stays in the system keychain, bound to its connection and endpoint. ChatGPT credentials, the OpenAI key and the `OSKV_MODEL` override apply only to OpenAI.
+
 ## OpenAI-compatible providers
 
-Launch the regular OSKV app. In **Settings → Providers and keys**, choose **Add provider**. Use a server you trust with screen images, typed requests, speech transcripts and custom instructions. A gateway can forward this data to another provider.
+Choose **Advanced → Add provider** for a server that implements Chat Completions. Enter its name and API base URL. Use HTTPS or a loopback HTTP address. Leave off the final `/models` or `/chat/completions` path. Enter the API key, choose a model and select **Save and use**. Changing the URL requires a key for the new address. A gateway can forward requests to another service.
 
-1. Enter a name and an API base URL. Use HTTPS or a loopback HTTP address. Leave off the final `/models` or `/chat/completions` path.
-2. Paste the token in **API token**. **Load models** calls RoomKit’s `list_models()` on this endpoint. The public catalogue of some servers can be browsed before entering a token. Discovery sends no desktop image or conversation.
-3. Filter by name or ID and select a model, or enter an ID manually. Choose a model that supports streaming and function calls. Desktop control on macOS and Linux also requires images. Discovery filters retired models and models explicitly marked as text-only. Incomplete metadata can still leave incompatible models in the list.
-4. Choose **Save and use**. **Use** switches between saved connections. **Edit** lets you change the model, replace the token or remove a connection. Changing the URL requires entering a token for the new address.
-
-For [OpenRouter](https://openrouter.ai/docs/quickstart), use `https://openrouter.ai/api/v1`. Select a model that supports the inputs and tools you need. Inference can incur charges. Compare models on a disposable document before trying sensitive work.
-
-OSKV stores connection names, base URLs, model IDs and the active selection in a separate local `providers.json` file so builds that only support OpenAI can still save their general settings. The token stays in a separate Keychain entry bound to that connection and URL. ChatGPT credentials and the OpenAI key are never used for a compatible connection. The `OSKV_MODEL` override applies only to the built-in OpenAI connection.
+Existing manual connections remain under **Advanced**, including any named OpenRouter. Their saved URLs, model IDs and keys still work independently of the built-in entries.
 
 ## OpenAI connection
 
-Choose a connection in **Settings → Providers and keys**.
+Choose **OpenAI** in **Settings → Providers and keys**.
 
-- **Sign in with ChatGPT** opens the default browser through [RoomKit Auth](https://github.com/roomkit-live/roomkit-auth). Allow OSKV to use your ChatGPT plan and return to the app. Remain on the providers page until the browser finishes. Cancelling or leaving the page stops a pending sign-in. If a session expires or you declined plan access, choose **Sign in again**.
+- **Sign in with ChatGPT** opens the default browser through [RoomKit Auth](https://github.com/roomkit-live/roomkit-auth). Allow OSKV to use your ChatGPT plan and return to the app. Remain on the OpenAI page until the browser finishes. Cancelling or leaving the page stops a pending sign-in. If a session expires or you declined plan access, choose **Sign in again**.
 - **OpenAI API key** uses the entry saved in the system keychain. OSKV does not read `OPENAI_API_KEY` from the environment. If the keychain is unavailable, OSKV says so and sends nothing. Key usage can incur separate API charges. While a ChatGPT registration exists, a failed request never switches to the key. **Sign out** removes the registration and reactivates any configured key. Sign in again to switch ChatGPT accounts. If remote revocation could not be confirmed, review connected apps in ChatGPT.
 
 Open **Planning model**, then **Load account models**. ChatGPT lists the [models available to your plan](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) in catalog order. Select a display name to fill in the model ID, then save. The default `gpt-6.1-terra` may be unavailable on a given account. OSKV keeps your model choice when you switch connections.
 
-The Default button restores the built-in choice after you save. Choose a model supporting Responses streaming and low reasoning effort. Voice sessions use strict function calling to end listening on request. Desktop control on macOS and Linux also needs vision. API key discovery filters deprecated models and models explicitly marked as lacking vision. A model may be listed with incomplete metadata.
+The **Default** button restores the built-in model and **Low** effort after you save. Choose a model supporting Responses streaming. Voice sessions use strict function calling to end listening on request. Desktop control on macOS and Linux also needs vision.
 
-The effective ID comes from `OSKV_MODEL`, then the saved preference, then the built-in default. An environment override makes the selector read-only. Quit any running instance before launching from a terminal with overrides. Use `./oskv debug --version` to inspect the effective ID. Keep credentials in the key field. The model ID can appear in logs.
+The effective ID comes from `OSKV_MODEL`, then the saved preference, then the built-in default. An environment override locks the model ID and leaves the effort setting editable. Quit any running instance before launching from a terminal with overrides. Use `./oskv debug --version` to inspect the effective ID. Keep credentials in the key field. The model ID can appear in logs.
 
 | Symptom | What to check |
 | --- | --- |
@@ -51,7 +66,7 @@ The default file is `~/.cache/roomkit/models/cohere-transcribe-2.0-nano-gguf/coh
 
 ## Speech on this Mac
 
-Choose **Download model** in **Providers and keys** during onboarding or in **Settings → Voice input**. The microphone button on the bar also opens setup when voice files are missing. You can use text while setup runs, cancel the operation and start it again. A retry reuses complete files. Allow about 2.1 GB for the model plus the runtime and caches.
+Open **Providers and keys → Cohere** or **Settings → Voice input** and choose **Download model**. The microphone button on the bar also opens setup when voice files are missing. You can use text while setup runs, cancel the operation and start it again. A retry reuses complete files. Allow about 2.1 GB for the model plus the runtime and caches.
 
 OSKV can reuse a compatible local runtime. When it needs a new environment, it uses an installed uv or downloads the [pinned Apple silicon build of uv](https://github.com/astral-sh/uv/releases/tag/0.13.0) into a temporary directory. OSKV checks the archive’s SHA-256 digest before extraction. The temporary executable stays off your PATH. uv provisions Python 3.12 if necessary and installs hash-locked wheels from PyPI.
 

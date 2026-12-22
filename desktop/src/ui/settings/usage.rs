@@ -25,13 +25,36 @@ fn tokens(total: &Total, n: u64) -> String {
     }
 }
 
+fn breakdown(total: &Total) -> String {
+    let calls = if total.calls == 1 {
+        tr("request")
+    } else {
+        tr("requests")
+    };
+    let n = total.tokens();
+    let unit = if n == 1 { tr("token") } else { tr("tokens") };
+    format!(
+        "{} {calls}   ·   {} {unit}   ·   {} {}/{}",
+        count(total.calls),
+        tokens(total, n),
+        tr("Priced"),
+        total.priced,
+        total.calls
+    )
+}
+
 fn amount(total: &Total) -> String {
     if total.priced == 0 {
-        return "—".into();
+        return match (total.calls, total.reported) {
+            (0, _) => "—",
+            (_, 0) => tr("Missing usage"),
+            _ => tr("Missing rate"),
+        }
+        .into();
     }
     let raw = match total.usd {
         v if v > 0. && v < 0.000001 => "< 0.000001".to_owned(),
-        v if v > 0. && v < 0.01 => format!("{v:.6}"),
+        v if v > 0. && v < 0.1 => format!("{v:.6}"),
         v if v < 10. => format!("{v:.4}"),
         v => format!("{v:.2}"),
     };
@@ -52,34 +75,16 @@ fn note(ui: &mut Ui, text: &str, color: Color32) {
 
 fn periods(ui: &mut Ui, period: &mut Period) {
     let strip = block(ui, 34.);
-    card(ui, strip, 8, SOFT, BORDER);
-    let w = (strip.width() - 6.) / 3.;
-    for (i, (scope, name)) in [
-        (Period::Launch, tr("Since launch")),
-        (Period::Today, tr("Today")),
-        (Period::Month, tr("Last 30 days")),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let r = rect(strip.left() + 3. + i as f32 * w, strip.top() + 3., w, 28.);
-        let response = hit(ui, r, name, name);
-        if response.clicked() {
-            *period = scope;
-        }
-        let selected = *period == scope;
-        if selected || response.hovered() {
-            ui.painter()
-                .rect_filled(r, 6, if selected { SELECTED } else { BORDER });
-        }
-        center(
-            ui,
-            r.center(),
-            name,
-            strong(12.5),
-            if selected { ACCENT } else { TEXT },
-        );
-    }
+    segmented(
+        ui,
+        strip,
+        period,
+        [
+            (Period::Launch, tr("Since launch")),
+            (Period::Today, tr("Today")),
+            (Period::Month, tr("Last 30 days")),
+        ],
+    );
     ui.add_space(13.);
 }
 
@@ -183,16 +188,7 @@ fn summary(ui: &mut Ui, report: &Report) {
     }
     if previews.calls > 0 {
         section(ui, tr("Voice previews"));
-        let text = format!(
-            "{} {}   ·   {} {}   ·   {} {}/{}",
-            count(previews.calls),
-            tr("requests"),
-            tokens(&previews, previews.tokens()),
-            tr("tokens"),
-            tr("Priced"),
-            previews.priced,
-            previews.calls
-        );
+        let text = breakdown(&previews);
         let [r] = rows(ui, [(tr("Included in the total"), &text)]);
         value(ui, r, &amount(&previews), ACCENT);
     }
@@ -203,16 +199,7 @@ fn summary(ui: &mut Ui, report: &Report) {
             Access::Api => tr("API key"),
             Access::ChatGpt => "ChatGPT",
         };
-        let text = format!(
-            "{access}   ·   {} {}   ·   {} {}   ·   {} {}/{}",
-            count(row.total.calls),
-            tr("requests"),
-            tokens(&row.total, row.total.tokens()),
-            tr("tokens"),
-            tr("Priced"),
-            row.total.priced,
-            row.total.calls
-        );
+        let text = format!("{access}   ·   {}", breakdown(&row.total));
         let model = if row.model.is_empty() {
             tr("Unknown model")
         } else {
@@ -331,7 +318,19 @@ mod tests {
     fn amounts_preserve_small_charges_and_unknown_prices() {
         let mut total = Total::default();
         assert_eq!(amount(&total), "—");
+        total.calls = 1;
+        assert_eq!(amount(&total), tr("Missing usage"));
+        total.reported = 1;
+        assert_eq!(amount(&total), tr("Missing rate"));
+        total.input = 1;
+        assert!(breakdown(&total).starts_with(&format!(
+            "1 {}   ·   1 {}   ·",
+            tr("request"),
+            tr("token")
+        )));
         total.priced = 1;
+        total.usd = 0.01065;
+        assert_eq!(amount(&total).replace(',', "."), "0.010650");
         total.usd = 0.0000294;
         assert_eq!(amount(&total).replace(',', "."), "0.000029");
         total.usd = 0.0000004;

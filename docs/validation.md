@@ -9,6 +9,8 @@ make all
 make deny
 ```
 
+The Anthropic and Gemini tests use loopback servers to check catalogue requests, synthetic screenshots and streamed tool calls. To check the live public OpenRouter catalogue without sending credentials or screen content, run `cargo test --locked openrouter_public_catalogue -- --ignored`.
+
 For local speech tests, configure the interpreter and model as described in the [setup guide](../README.md). Use a synthetic phrase of at least two seconds in mono, little-endian signed PCM16 at 16 kHz. These tests exercise recognition across two utterances, cancellation and the speech detector without a live microphone.
 
 ```sh
@@ -52,9 +54,9 @@ To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` t
 
 Use a clean macOS account with no adjacent RoomKit checkouts. Run `./oskv demo` before adding credentials. Verify that you can approve or cancel a simulated request. Check that typing works without a speech installation. Change the model, restart, verify the saved ID and confirm that a temporary `OSKV_MODEL` takes precedence without replacing the preference.
 
-In **Providers and keys**, start a ChatGPT sign-in and cancel it before granting access. Check that the next attempt opens a fresh browser session. Check that the browser can cover Settings and that dragging the header moves the window. With a test account, grant plan access, load the catalog, select a compatible model and restart. Check the connection persists. Test declined plan access with an API key present. OSKV should require reauthorization or explicit sign-out before it can use the key. Check sign-out clears the local registration and restores the key path.
+In **Providers and keys → OpenAI**, start a ChatGPT sign-in and cancel it before granting access. Check that the next attempt opens a fresh browser session. Check that the browser can cover Settings and that dragging the header moves the window. With a test account, grant plan access, load the catalog, select a compatible model and restart. Check the connection persists. Test declined plan access with an API key present. OSKV should require reauthorization or explicit sign-out before it can use the key. Check sign-out clears the local registration and restores the key path.
 
-On a clean Apple silicon Mac without uv, start [voice setup](models.md) from **Providers and keys**. Confirm that no files download until you choose the action. Close Settings, type a command, then open **Voice input**. Cancel during the download and restart it. Verify that the model loads with microphone access still denied and that the first recording requires an explicit start. Try the offline check again with the installed files. Confirm that a broken custom path reports a setup problem without writing into it.
+On a clean Apple silicon Mac without uv, start [voice setup](models.md) from **Providers and keys → Cohere**. Confirm that no files download until you choose the action. Close Settings, type a command, then open **Voice input**. Cancel during the download and restart it. Verify that the model loads with microphone access still denied and that the first recording requires an explicit start. Try the offline check again with the installed files. Confirm that a broken custom path reports a setup problem without writing into it.
 
 ## Supervised checks on a Mac
 

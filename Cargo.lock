@@ -132,6 +132,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -272,7 +273,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
  "x11rb",
 ]
 
@@ -1192,7 +1193,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows 0.62.2",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -1778,7 +1779,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2511,7 +2512,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -4027,7 +4028,9 @@ dependencies = [
  "reqwest",
  "roomkit",
  "roomkit-ai",
- "roomkit-auth",
+ "roomkit-auth 0.2.0",
+ "roomkit-providers-anthropic",
+ "roomkit-providers-gemini",
  "roomkit-providers-http",
  "roomkit-providers-local-audio",
  "roomkit-providers-mlx-audio",
@@ -4733,6 +4736,25 @@ dependencies = [
 
 [[package]]
 name = "roomkit-auth"
+version = "0.1.0"
+source = "git+https://github.com/roomkit-live/roomkit-auth?rev=b275cb19aa8da0df181e7556df02c4745b69c236#b275cb19aa8da0df181e7556df02c4745b69c236"
+dependencies = [
+ "base64 0.23.1",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "webpki-roots",
+ "zeroize",
+]
+
+[[package]]
+name = "roomkit-auth"
 version = "0.2.0"
 source = "git+https://github.com/roomkit-live/roomkit-auth?rev=2937aa6e86a175e84866a941c106f5e5e1e9b8a9#2937aa6e86a175e84866a941c106f5e5e1e9b8a9"
 dependencies = [
@@ -4773,11 +4795,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "roomkit-providers-anthropic"
+version = "0.1.0-alpha.1"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
+dependencies = [
+ "reqwest",
+ "roomkit",
+ "roomkit-ai",
+ "roomkit-core",
+ "roomkit-providers-client",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "roomkit-providers-client"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/roomkit-live/roomkit-providers?rev=8e92f35a9790e16b84a9a6a3a8acc6b76a31493c#8e92f35a9790e16b84a9a6a3a8acc6b76a31493c"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
 dependencies = [
  "futures-core",
+ "image",
  "jiff 0.2.46",
  "reqwest",
  "roomkit",
@@ -4795,9 +4833,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "roomkit-providers-gemini"
+version = "0.1.0-alpha.1"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "reqwest",
+ "roomkit",
+ "roomkit-ai",
+ "roomkit-auth 0.1.0",
+ "roomkit-core",
+ "roomkit-providers-client",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unicode-properties",
+]
+
+[[package]]
 name = "roomkit-providers-http"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/roomkit-live/roomkit-providers?rev=8e92f35a9790e16b84a9a6a3a8acc6b76a31493c#8e92f35a9790e16b84a9a6a3a8acc6b76a31493c"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
 dependencies = [
  "openssl-probe",
  "rustls",
@@ -4810,7 +4867,7 @@ dependencies = [
 [[package]]
 name = "roomkit-providers-local-audio"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/roomkit-live/roomkit-providers?rev=8e92f35a9790e16b84a9a6a3a8acc6b76a31493c#8e92f35a9790e16b84a9a6a3a8acc6b76a31493c"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
 dependencies = [
  "bytes",
  "cpal",
@@ -4824,7 +4881,7 @@ dependencies = [
 [[package]]
 name = "roomkit-providers-mlx-audio"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/roomkit-live/roomkit-providers?rev=8e92f35a9790e16b84a9a6a3a8acc6b76a31493c#8e92f35a9790e16b84a9a6a3a8acc6b76a31493c"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
 dependencies = [
  "bytes",
  "roomkit",
@@ -4837,7 +4894,7 @@ dependencies = [
 [[package]]
 name = "roomkit-providers-openai"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/roomkit-live/roomkit-providers?rev=8e92f35a9790e16b84a9a6a3a8acc6b76a31493c#8e92f35a9790e16b84a9a6a3a8acc6b76a31493c"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -4854,7 +4911,7 @@ dependencies = [
 [[package]]
 name = "roomkit-providers-transcribe-cpp"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/roomkit-live/roomkit-providers?rev=8e92f35a9790e16b84a9a6a3a8acc6b76a31493c#8e92f35a9790e16b84a9a6a3a8acc6b76a31493c"
+source = "git+https://github.com/roomkit-live/roomkit-providers?rev=b7938a517953d06d00dd43a3c1e2a493ccda5e07#b7938a517953d06d00dd43a3c1e2a493ccda5e07"
 dependencies = [
  "bytes",
  "roomkit",
@@ -5016,7 +5073,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5072,7 +5129,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5605,7 +5662,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5730,10 +5787,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6203,7 +6260,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6879,7 +6936,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

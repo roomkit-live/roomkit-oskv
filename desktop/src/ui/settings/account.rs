@@ -51,7 +51,7 @@ impl App {
         };
         if let Some(browser) = &mut pending.browser
             && let Ok(url) = browser.try_recv()
-            && self.page == Page::Keys
+            && self.page == Page::OpenAI
         {
             ctx.open_url(OpenUrl::new_tab(url));
         }
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_registration_takes_priority_even_if_it_needs_reauthorization() {
-        let mut app = App::initialize(None, Page::Keys, None, None);
+        let mut app = App::initialize(None, Page::OpenAI, None, None);
         let mut account = roomkit_auth::Account {
             id: "test".into(),
             email: None,
@@ -159,7 +159,7 @@ mod tests {
         };
         app.account = Ok(Some(account.clone()));
         assert!(app.configured());
-        app.key_saved = true;
+        app.openai_key = Ok(true);
         account.plan_usage = false;
         app.account = Ok(Some(account.clone()));
         assert!(!app.configured());
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_login_opens_its_browser_url_once_across_repaints() {
-        let mut app = App::initialize(None, Page::Keys, None, None);
+        let mut app = App::initialize(None, Page::OpenAI, None, None);
         let (send, receive) = oneshot::channel();
         app.account_task = Some(AccountTask {
             browser: Some(receive),
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn leaving_settings_cancels_a_pending_browser_attempt() {
-        let mut app = App::initialize(None, Page::Keys, None, None);
+        let mut app = App::initialize(None, Page::OpenAI, None, None);
         let (send, receive) = oneshot::channel();
         let task = crate::runtime().spawn(std::future::pending());
         app.account_task = Some(AccountTask {

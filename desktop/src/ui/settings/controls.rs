@@ -116,6 +116,19 @@ pub(super) fn value(ui: &Ui, r: Rect, text: &str, color: Color32) {
         color,
     );
 }
+pub(super) fn key_link(ui: &mut Ui, at: Pos2, url: &'static str) {
+    let text = tr("Get an API key");
+    let bounds = ui
+        .painter()
+        .text(at, Align2::RIGHT_CENTER, text, strong(13.), ACCENT);
+    if hit(ui, bounds.expand(3.), url, text)
+        .on_hover_text(url)
+        .clicked()
+    {
+        ui.ctx().open_url(OpenUrl::new_tab(url));
+    }
+}
+
 pub(super) fn link_row(
     ui: &mut Ui,
     r: Rect,
@@ -177,4 +190,97 @@ pub(super) fn multiline(
         SECONDARY,
     );
     response.changed()
+}
+
+pub(super) fn ellipsis(ui: &Ui, at: Pos2, s: &str, font: FontId, color: Color32, max: f32) -> f32 {
+    let mut job = text::LayoutJob::simple(s.to_owned(), font, color, f32::INFINITY);
+    job.wrap = text::TextWrapping::truncate_at_width(max);
+    let text = ui.painter().layout_job(job);
+    let size = text.size();
+    ui.painter()
+        .galley(at - vec2(0., size.y * 0.5), text, color);
+    size.x
+}
+
+pub(super) fn segmented<T: Copy + PartialEq, const N: usize>(
+    ui: &mut Ui,
+    strip: Rect,
+    choice: &mut T,
+    options: [(T, &str); N],
+) {
+    card(ui, strip, 8, SOFT, BORDER);
+    let w = (strip.width() - 6.) / N as f32;
+    for (i, (scope, name)) in options.into_iter().enumerate() {
+        let r = rect(
+            strip.left() + 3. + i as f32 * w,
+            strip.top() + 3.,
+            w,
+            strip.height() - 6.,
+        );
+        let response = hit(ui, r, name, name);
+        if response.clicked() {
+            *choice = scope;
+        }
+        let selected = *choice == scope;
+        if selected || response.hovered() {
+            ui.painter()
+                .rect_filled(r, 6, if selected { SELECTED } else { BORDER });
+        }
+        center(
+            ui,
+            r.center(),
+            name,
+            strong(12.5),
+            if selected { ACCENT } else { TEXT },
+        );
+    }
+}
+
+pub(super) fn search_field(
+    ui: &mut Ui,
+    field: Rect,
+    id: Id,
+    query: &mut String,
+    hint: &str,
+    reserve: f32,
+) -> Response {
+    card(ui, field, 7, SOFT, OUTLINE);
+    icon(
+        ui,
+        field.left_center() + vec2(16., 0.),
+        Icon::Search,
+        SECONDARY,
+        16.,
+    );
+    let mut search = ui.place(
+        field
+            .shrink2(vec2(34., 4.))
+            .with_max_x(field.right() - 34. - reserve),
+        TextEdit::singleline(query)
+            .id(id)
+            .char_limit(256)
+            .font(body(13.))
+            .margin(0)
+            .vertical_align(Align::Center)
+            .frame(false)
+            .desired_width(f32::INFINITY)
+            .hint_text(RichText::new(hint).color(SECONDARY)),
+    );
+    if search.has_focus() {
+        focus_ring(ui, field);
+    }
+    if !query.is_empty() {
+        let clear = Rect::from_center_size(field.right_center() - vec2(17., 0.), Vec2::splat(27.));
+        if ui
+            .push_id(id, |ui| {
+                icon_action(ui, clear, tr("Clear search"), Icon::Close)
+            })
+            .inner
+        {
+            query.clear();
+            search.request_focus();
+            search.mark_changed();
+        }
+    }
+    search
 }

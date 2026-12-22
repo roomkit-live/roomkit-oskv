@@ -223,7 +223,7 @@ impl App {
     }
 
     pub(super) fn key_editor(&mut self, ui: &mut Ui, p: Provider) {
-        let saved = self.key_saved;
+        let saved = self.openai_key == Ok(true);
         let verb = if self.remove {
             tr("Delete")
         } else if saved {
@@ -247,6 +247,13 @@ impl App {
         }
         section(ui, tr("API key"));
         let r = block(ui, 46.);
+        if !self.demo() {
+            key_link(
+                ui,
+                r.right_top() - vec2(0., 21.),
+                "https://platform.openai.com/api-keys",
+            );
+        }
         card(ui, r, 7, SOFT, OUTLINE);
         let id = Id::new("secret");
         let response = ui.place(
@@ -296,8 +303,7 @@ impl App {
         };
         match result {
             Ok(()) => {
-                self.key_saved = !self.remove;
-                self.key_error = None;
+                self.openai_key = Ok(!self.remove);
                 self.navigate(Page::Keys);
             }
             Err(e) => self.notice = Some(e),

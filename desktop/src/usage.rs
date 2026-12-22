@@ -45,6 +45,7 @@ impl Counts {
         let input = count("input_tokens");
         let output = count("output_tokens");
         let cached = count("cache_read_input_tokens").unwrap_or(0);
+        let written = count("cache_creation_input_tokens").unwrap_or(0);
         let reported = self.finished && input.is_some() && output.is_some();
         // Responses reports uncached input and cache reads separately in
         // RoomKit. Reasoning tokens are already included in output.
@@ -55,6 +56,7 @@ impl Counts {
                 reported
                     && p.currency == "USD"
                     && (cached == 0 || p.cache_read_per_million.is_some())
+                    && (written == 0 || p.cache_write_per_million.is_some())
             })
             .and_then(|p| p.cost_for(&self.counters).ok())
             .filter(|cost| cost.is_finite());
@@ -72,7 +74,9 @@ impl Counts {
             preview,
             reported,
             estimated_usd,
-            input_tokens: input.unwrap_or(0),
+            // Cache writes are new input in the chart. RoomKit prices them
+            // separately from the original counters above.
+            input_tokens: input.unwrap_or(0).saturating_add(written),
             cache_read_input_tokens: cached,
             output_tokens: output.unwrap_or(0),
         }
@@ -334,6 +338,28 @@ mod tests {
             .into_iter()
             .collect(),
             finished: true,
+        }
+    }
+
+    #[test]
+    fn claude_5_6_prices_completed_calls_including_cache_reads_and_writes() {
+        use roomkit_providers_anthropic::{Anthropic, AnthropicConfig};
+        let _enter = crate::runtime().enter();
+        for (id, expected) in [("claude-opus-5-6", 0.0071), ("claude-sonnet-5-6", 0.00355)] {
+            let provider = Anthropic::new(AnthropicConfig::new("test-only", id)).unwrap();
+            let mut request = counts(1000, 500, 100);
+            request
+                .counters
+                .insert("cache_creation_input_tokens".into(), 200.into());
+            let mut report = Report::default();
+            report.record(&request.sample(&provider, Access::Api, false));
+            assert_eq!(report.0[0].total.tokens(), 1800);
+            request.finished = false;
+            report.record(&request.sample(&provider, Access::Api, true));
+            let total = &report.0[0].total;
+            assert_eq!((total.calls, total.reported, total.priced), (2, 1, 1));
+            assert!((total.usd - expected).abs() < 1e-12);
+            assert_eq!(report.0[0].previews.priced, 0);
         }
     }
 

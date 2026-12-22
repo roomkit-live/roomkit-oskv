@@ -1,4 +1,5 @@
-//! Exercise the planner with RoomKit Responses and Chat Completions transports.
+//! Exercise the planner with RoomKit provider transports.
+mod native;
 use super::*;
 use crate::planner::{Command, Decision, Planner};
 use roomkit_providers_openai::{HttpTransport, HttpTransportFuture, TokenError, TokenFuture};
@@ -38,7 +39,7 @@ fn concurrent_voice_workers_share_one_connection_including_denial() {
                     Arc::new(CompatibleServer::default()),
                 )
                 .unwrap();
-                Ok((Arc::new(client), Access::Api))
+                Ok(Client::new(Arc::new(client), Access::Api))
             })
         };
         let replies = thread::scope(|scope| {
@@ -59,11 +60,21 @@ fn concurrent_voice_workers_share_one_connection_including_denial() {
                     .all(|r| matches!(r, Err("denied")))
             );
         } else {
-            let Ok((shared, Access::Api)) = next else {
+            let Ok(Client {
+                provider: shared,
+                access: Access::Api,
+                ..
+            }) = next
+            else {
                 panic!()
             };
             for reply in replies {
-                let Ok((client, Access::Api)) = reply else {
+                let Ok(Client {
+                    provider: client,
+                    access: Access::Api,
+                    ..
+                }) = reply
+                else {
                     panic!()
                 };
                 assert!(Arc::ptr_eq(&shared, &client));
@@ -113,6 +124,10 @@ impl HttpTransport for Responses {
             let bytes = request.body().unwrap().as_bytes().unwrap();
             let body: Value = serde_json::from_slice(bytes).unwrap();
             assert_eq!(body["model"], DEFAULT_MODEL);
+            assert_eq!(
+                body["reasoning"]["effort"],
+                if self.api_key { "high" } else { "low" }
+            );
             assert_eq!(body["stream"], true);
             assert_eq!(body["store"], false);
             assert_eq!(body["parallel_tool_calls"], false);
@@ -176,7 +191,7 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
     let logs = tempfile::tempdir().unwrap();
     let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
     let planner = Planner::new(
-        (Arc::new(client), Access::ChatGpt),
+        Client::new(Arc::new(client), Access::ChatGpt),
         Command::Text("Open the menu".into(), recording.trace.turn("text")),
     );
     let frame = image::RgbImage::new(12, 12);
@@ -246,7 +261,7 @@ fn api_key_mode_still_uses_the_same_responses_planner() {
         .unwrap()
     };
     let planner = Planner::new(
-        (Arc::new(client), Access::Api),
+        Client::new(Arc::new(client), Access::Api).with_effort(Effort::High),
         Command::Text("Open the menu".into(), Default::default()),
     );
     let frame = image::RgbImage::new(12, 12);
@@ -258,17 +273,15 @@ fn api_key_mode_still_uses_the_same_responses_planner() {
 #[test]
 #[ignore = "queries the public OpenRouter catalogue without credentials or images"]
 fn openrouter_public_catalogue() {
-    let profile = Compatible {
-        url: "https://openrouter.ai/api/v1/".into(),
-        ..Default::default()
-    };
-    let models = list_compatible(&profile, Some(Secret::default())).unwrap();
+    let profile = Preset::OpenRouter.connection();
+    let models = list_connection_models(&profile, Some(Secret::default())).unwrap();
     assert!(!models.is_empty());
     assert!(models.windows(2).all(|pair| pair[0].id < pair[1].id));
 }
 
 #[derive(Default)]
 struct CompatibleServer {
+    endpoint: &'static str,
     round: AtomicUsize,
 }
 
@@ -276,8 +289,9 @@ impl HttpTransport for CompatibleServer {
     fn send(&self, _: reqwest::Client, req: reqwest::Request) -> HttpTransportFuture<'_> {
         Box::pin(async move {
             assert_eq!(req.headers()["authorization"], "Bearer test-provider-token");
-            let (mime, body) = match (req.method().as_str(), req.url().as_str()) {
-                ("GET", "https://example.org/prefix/v1/models") => {
+            let route = req.url().as_str().strip_prefix(self.endpoint).unwrap();
+            let (mime, body) = match (req.method().as_str(), route) {
+                ("GET", "/models") => {
                     assert!(
                         req.body()
                             .is_none_or(|body| body.as_bytes().is_some_and(<[u8]>::is_empty))
@@ -291,7 +305,7 @@ impl HttpTransport for CompatibleServer {
                         {"id":"org/flash:online","name":"Flash","supports_vision":true}
                     ]}).to_string())
                 }
-                ("POST", "https://example.org/prefix/v1/chat/completions") => {
+                ("POST", "/chat/completions") => {
                     let body: Value =
                         serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
                     assert_eq!(body["model"], "org/flash:online");
@@ -356,25 +370,46 @@ impl HttpTransport for CompatibleServer {
 
 #[test]
 fn compatible_endpoint_lists_models_and_streams_standard_gestures() {
-    let profile = Compatible {
-        url: "https://example.org/prefix/v1/".into(),
-        model: "org/flash:online".into(),
-        ..Default::default()
-    };
+    check_chat_completions(
+        Connection {
+            url: "https://example.org/prefix/v1/".into(),
+            ..Default::default()
+        },
+        "https://example.org/prefix/v1",
+    );
+}
+
+#[test]
+fn openrouter_uses_the_same_planner_and_a_fixed_chat_completions_endpoint() {
+    check_chat_completions(
+        Preset::OpenRouter.connection(),
+        "https://openrouter.ai/api/v1",
+    );
+}
+
+fn check_chat_completions(mut profile: Connection, endpoint: &'static str) {
+    profile.model = "org/flash:online".into();
     let config = compatible_config(&profile, "test-provider-token").unwrap();
     assert_eq!(config.api, OpenAiApi::ChatCompletions);
     assert!(config.token_source.is_none());
     let client = {
         let _enter = crate::runtime().enter();
-        OpenAi::with_transport(config, Arc::new(CompatibleServer::default())).unwrap()
+        OpenAi::with_transport(
+            config,
+            Arc::new(CompatibleServer {
+                endpoint,
+                ..Default::default()
+            }),
+        )
+        .unwrap()
     };
     let cards = crate::runtime().block_on(client.list_models()).unwrap();
     assert!(
-        compatible_models(cards.clone(), false)
+        catalog::planning_models(Some(&profile), cards.clone(), false)
             .iter()
             .any(|m| m.id == "org/text")
     );
-    let models = compatible_models(cards, true);
+    let models = catalog::planning_models(Some(&profile), cards, true);
     assert_eq!(
         models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
         ["org/flash:online", "~org/other"]
@@ -384,7 +419,7 @@ fn compatible_endpoint_lists_models_and_streams_standard_gestures() {
     let logs = tempfile::tempdir().unwrap();
     let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
     let mut planner = Planner::new(
-        (Arc::new(client), Access::Api),
+        Adapter::Chat(client).into_client(),
         Command::Transcript {
             text: "Open the calculator".into(),
             trace: recording.trace.turn("speech.start"),
@@ -522,8 +557,10 @@ fn conversation_streams_typed_and_spoken_replies_without_desktop_tools_or_images
             } else {
                 Command::Text(text, Default::default())
             };
-            Ok(Planner::new((Arc::new(client), Access::Api), command)
-                .with_preferences("Keep it short".into()))
+            Ok(
+                Planner::new(Client::new(Arc::new(client), Access::Api), command)
+                    .with_preferences("Keep it short".into()),
+            )
         });
         let mut streamed = String::new();
         loop {

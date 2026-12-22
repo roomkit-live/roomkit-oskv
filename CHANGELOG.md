@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Choose Anthropic, Google or OpenRouter alongside OpenAI in **Providers and keys**. Existing OpenAI-compatible profiles remain under **Advanced**. The Cohere row opens local voice setup and shows where audio and transcripts go.
+- Search model lists by name or ID. OSKV hides known media generators and lets you set reasoning effort for each connection. **Low** remains the default.
+- Estimate new Anthropic requests for Claude Opus 5.6 and Sonnet 5.6, including prompt cache reads and writes. The usage page distinguishes missing rates from missing counters.
 - On Linux, an approved send or deletion no longer goes ahead if the shared screen changed during the prompt, for example the recipient. OSKV cancels it and asks you to try again. A playing video has the same effect.
 - On GNOME, **Tab** and **Esc** now answer the approval prompt. They used to reach the application underneath unless you clicked the prompt first. A Tab already held when the prompt opens approves nothing.
 - On Linux, a click on a control that the application does not name in time now needs your approval.

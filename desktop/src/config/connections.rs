@@ -1,4 +1,4 @@
-//! Named OpenAI-compatible connections. Credentials never live in preferences.
+//! Named connections. Only manual connections can choose an arbitrary server.
 use super::{Entry, Error, Preferences, Result, SERVICE, Secret, VAULT_ERROR, read, validate};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -10,13 +10,39 @@ const BAD_URL: &str =
 const MISSING: &str = "Add a token for the selected provider.";
 const UNKNOWN: &str = "Unknown provider. Check Settings.";
 
-// A model ID is a request field, never part of the request URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preset {
+    Anthropic,
+    Google,
+    OpenRouter,
+}
+
+impl Preset {
+    pub const ALL: [Self; 3] = [Self::Anthropic, Self::Google, Self::OpenRouter];
+
+    pub fn connection(self) -> Connection {
+        let (name, url) = match self {
+            Self::Anthropic => ("Anthropic", "https://api.anthropic.com"),
+            Self::Google => ("Google", "https://generativelanguage.googleapis.com/v1beta"),
+            Self::OpenRouter => ("OpenRouter", "https://openrouter.ai/api/v1"),
+        };
+        Connection {
+            preset: Some(self),
+            name: name.into(),
+            url: url.into(),
+            ..Default::default()
+        }
+    }
+}
+
+// Chat Completions accepts routed IDs. Native APIs use a single model ID.
 pub fn validate_compatible_model(id: &str) -> Result<()> {
     if id.len() > 256
         || id.contains("://")
         || id.split('/').any(|s| {
             matches!(s, "" | "." | "..")
-                || s.to_ascii_lowercase().starts_with("sk-")
+                || super::looks_like_key(s)
                 || !s
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._:-~+@".contains(&b))
@@ -28,15 +54,26 @@ pub fn validate_compatible_model(id: &str) -> Result<()> {
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Compatible {
+pub struct Connection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<Preset>,
     pub id: ConnectionId,
     pub name: String,
     pub url: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "super::Effort::is_low")]
+    pub effort: super::Effort,
 }
 
-impl Compatible {
+impl Connection {
     pub fn endpoint(&self) -> Result<String> {
+        if let Some(preset) = self.preset {
+            let fixed = preset.connection();
+            if self.name != fixed.name || self.url != fixed.url {
+                return Err(UNKNOWN);
+            }
+            return Ok(fixed.url);
+        }
         let raw = self.url.trim();
         let (_, address) = raw.split_once("://").ok_or(BAD_URL)?;
         let authority = address.split('/').next().unwrap_or_default();
@@ -58,10 +95,7 @@ impl Compatible {
             || url.fragment().is_some()
             || url.query().is_some()
             || raw.len() > 2048
-            || url
-                .path()
-                .split('/')
-                .any(|part| part.to_ascii_lowercase().starts_with("sk-"))
+            || url.path().split('/').any(super::looks_like_key)
         {
             return Err(BAD_URL);
         }
@@ -79,19 +113,32 @@ impl Compatible {
         if self.name.trim().is_empty()
             || self.name.chars().count() > 40
             || self.name.chars().any(char::is_control)
-            || self.name.to_ascii_lowercase().starts_with("sk-")
+            || super::looks_like_key(&self.name)
         {
             return Err("Enter a provider name.");
         }
         self.endpoint()?;
-        validate_compatible_model(&self.model)
+        self.validate_model(&self.model)
+    }
+
+    pub fn validate_model(&self, model: &str) -> Result<()> {
+        validate_compatible_model(model)?;
+        match self.preset {
+            Some(Preset::Anthropic | Preset::Google) => super::validate_model(model),
+            _ => Ok(()),
+        }
     }
 
     // Changing the endpoint cannot reuse credentials, including after a manual
     // preferences edit. Separate profiles can use the same server.
     fn account(&self) -> Result<String> {
         let digest = Sha256::digest(self.endpoint()?.as_bytes());
-        Ok(format!("compatible-{}-{}", self.id, hex::encode(digest)))
+        let namespace = if self.preset.is_some() {
+            self.name.as_str()
+        } else {
+            "compatible"
+        };
+        Ok(format!("{namespace}-{}-{}", self.id, hex::encode(digest)))
     }
     fn entry(&self) -> Result<Entry> {
         Entry::new(SERVICE, &self.account()?).map_err(|_| VAULT_ERROR)
@@ -119,19 +166,21 @@ impl Compatible {
     }
 
     pub fn can_reuse(&self, saved: &Self) -> bool {
-        self.id == saved.id && self.endpoint().is_ok_and(|url| url == saved.url)
+        self.id == saved.id
+            && self.preset == saved.preset
+            && self.endpoint().is_ok_and(|url| url == saved.url)
     }
 }
 
 impl Preferences {
-    pub fn connection(&self, id: ConnectionId) -> Result<&Compatible> {
+    pub fn connection(&self, id: ConnectionId) -> Result<&Connection> {
         self.connections
-            .compatible
+            .profiles
             .iter()
             .find(|p| p.id == id)
             .ok_or(UNKNOWN)
     }
-    pub fn selected(&self) -> Result<Option<&Compatible>> {
+    pub fn selected(&self) -> Result<Option<&Connection>> {
         self.connections
             .active
             .map(|id| self.connection(id))
@@ -139,11 +188,13 @@ impl Preferences {
     }
     pub(super) fn validate_connections(&self) -> Result<()> {
         self.selected()?;
-        for (i, p) in self.connections.compatible.iter().enumerate() {
+        for (i, p) in self.connections.profiles.iter().enumerate() {
             p.validate()?;
             if p.id.is_nil()
-                || self.connections.compatible[..i].iter().any(|other| {
-                    other.id == p.id || other.name.to_lowercase() == p.name.to_lowercase()
+                || self.connections.profiles[..i].iter().any(|other| {
+                    other.id == p.id
+                        || (other.preset == p.preset
+                            && other.name.to_lowercase() == p.name.to_lowercase())
                 })
             {
                 return Err("Choose a different provider name.");
@@ -154,7 +205,7 @@ impl Preferences {
 
     // Stage the entire change before writing to either store. A replacement
     // token gets a fresh entry so a failed preferences save can be rolled back.
-    pub fn with_connection(&self, mut draft: Compatible, token: &str) -> Result<Self> {
+    pub fn with_connection(&self, mut draft: Connection, token: &str) -> Result<Self> {
         draft.name = draft.name.trim().into();
         draft.url = draft.endpoint()?;
         draft.model = draft.model.trim().into();
@@ -180,11 +231,11 @@ impl Preferences {
         let mut next = self.clone();
         next.connections.active = Some(draft.id);
         if old.is_nil() {
-            next.connections.compatible.push(draft);
+            next.connections.profiles.push(draft);
         } else {
             *next
                 .connections
-                .compatible
+                .profiles
                 .iter_mut()
                 .find(|p| p.id == old)
                 .ok_or(UNKNOWN)? = draft;
@@ -198,8 +249,8 @@ impl Preferences {
 mod tests {
     use super::*;
 
-    fn fixture() -> Compatible {
-        Compatible {
+    fn fixture() -> Connection {
+        Connection {
             name: "Example".into(),
             url: "https://example.org/api/v1/".into(),
             model: "vendor/vision-2:free".into(),
@@ -226,7 +277,7 @@ mod tests {
             "https://example.org/has space",
         ] {
             assert!(
-                Compatible {
+                Connection {
                     url: url.into(),
                     ..fixture()
                 }
@@ -241,7 +292,7 @@ mod tests {
             "http://[::1]:8000/v1",
         ] {
             assert_eq!(
-                Compatible {
+                Connection {
                     url: url.into(),
                     ..fixture()
                 }
@@ -273,7 +324,7 @@ mod tests {
         let one = first.selected().unwrap().unwrap();
         let second = first
             .with_connection(
-                Compatible {
+                Connection {
                     name: "Work".into(),
                     ..fixture()
                 },
@@ -309,6 +360,29 @@ mod tests {
     }
 
     #[test]
+    fn old_profiles_default_to_low_and_effort_changes_reuse_the_key() {
+        use crate::config::Effort;
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = Preferences::default()
+            .with_connection(fixture(), "private-key")
+            .unwrap();
+        prefs.write_connections(dir.path()).unwrap();
+        let loaded = Preferences::read(dir.path()).unwrap();
+        let mut profile = loaded.selected().unwrap().unwrap().clone();
+        assert_eq!(profile.effort, Effort::Low);
+        let before = profile.account().unwrap();
+        profile.effort = Effort::Auto;
+        let changed = loaded.with_connection(profile, "").unwrap();
+        changed.write_connections(dir.path()).unwrap();
+        let updated = Preferences::read(dir.path()).unwrap();
+        assert_eq!(updated.effort, Effort::Low);
+        let profile = updated.selected().unwrap().unwrap();
+        assert_eq!(profile.account().unwrap(), before);
+        assert_eq!(profile.effort, Effort::Auto);
+        assert_eq!(profile.effort.request(), None);
+    }
+
+    #[test]
     fn inline_connections_migrate_and_cannot_reappear_after_removal() {
         let dir = tempfile::tempdir().unwrap();
         let original = Preferences::default()
@@ -333,6 +407,62 @@ mod tests {
     }
 
     #[test]
+    fn manual_connections_keep_their_credentials_even_when_the_name_and_url_match_a_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = ConnectionId::new_v4();
+        let original = serde_json::json!({
+            "active": id,
+            "compatible": [{"id": id, "name": "OpenRouter", "url": "https://openrouter.ai/api/v1", "model": "org/vision"}]
+        });
+        std::fs::write(dir.path().join("providers.json"), original.to_string()).unwrap();
+        let prefs = Preferences::read(dir.path()).unwrap();
+        let manual = prefs.selected().unwrap().unwrap();
+        assert_eq!(manual.preset, None);
+        let hash = hex::encode(Sha256::digest(manual.url.as_bytes()));
+        assert_eq!(manual.account().unwrap(), format!("compatible-{id}-{hash}"));
+        assert_eq!(serde_json::to_value(&prefs.connections).unwrap(), original);
+
+        let mut preset = manual.clone();
+        preset.preset = Some(Preset::OpenRouter);
+        assert!(!preset.can_reuse(manual));
+        assert_ne!(manual.account().unwrap(), preset.account().unwrap());
+        assert!(prefs.with_connection(preset.clone(), "").is_err());
+        preset.id = ConnectionId::nil();
+        let next = prefs.with_connection(preset, "fixture-key").unwrap();
+        next.write_connections(dir.path()).unwrap();
+        let loaded = Preferences::read(dir.path()).unwrap();
+        assert_eq!(loaded, next);
+        assert_eq!(loaded.connection(id).unwrap(), manual);
+        assert_eq!(
+            loaded.selected().unwrap().unwrap().preset,
+            Some(Preset::OpenRouter)
+        );
+    }
+
+    #[test]
+    fn built_in_services_have_fixed_destinations_and_distinct_model_formats() {
+        for preset in Preset::ALL {
+            let draft = Connection {
+                model: "vision-1".into(),
+                ..preset.connection()
+            };
+            assert!(draft.validate_model("AIzaExample").is_err());
+            assert_eq!(
+                draft.validate_model("vendor/model").is_ok(),
+                preset == Preset::OpenRouter
+            );
+            let prefs = Preferences::default()
+                .with_connection(draft.clone(), "fixture-key")
+                .unwrap();
+            assert!(prefs.with_connection(draft, "duplicate-key").is_err());
+            let mut edited = prefs.selected().unwrap().unwrap().clone();
+            edited.url = "https://other.example.org/v1".into();
+            assert!(edited.account().is_err());
+            assert!(prefs.with_connection(edited, "different-key").is_err());
+        }
+    }
+
+    #[test]
     fn new_endpoints_require_separate_credentials() {
         let prefs = Preferences::default()
             .with_connection(fixture(), "private-key")
@@ -349,7 +479,7 @@ mod tests {
         assert!(prefs.with_connection(edit.clone(), "").is_err());
         let updated = prefs.with_connection(edit, "replacement").unwrap();
         assert_ne!(updated.connections.active, prefs.connections.active);
-        assert_eq!(updated.connections.compatible.len(), 1);
+        assert_eq!(updated.connections.profiles.len(), 1);
         assert!(prefs.with_connection(fixture(), "private-key").is_err());
         assert!(
             Preferences::default()

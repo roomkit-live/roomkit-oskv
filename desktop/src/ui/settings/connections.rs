@@ -48,7 +48,7 @@ fn field(
     response
 }
 
-fn preview(value: &str, max: usize) -> String {
+pub(super) fn preview(value: &str, max: usize) -> String {
     let mut s = value.chars().take(max).collect::<String>();
     if s.len() < value.len() {
         s.push('…');
@@ -57,91 +57,7 @@ fn preview(value: &str, max: usize) -> String {
 }
 
 impl App {
-    pub(super) fn connection_rows(&mut self, ui: &mut Ui) {
-        section(
-            ui,
-            if platform::DESKTOP_CONTROL {
-                tr("Desktop control")
-            } else {
-                tr("Conversation")
-            },
-        );
-        let active = self.preferences.connections.active;
-        let mut select = None;
-        let mut edit = None;
-        let model = if self.demo() {
-            self.preferences.model.clone()
-        } else {
-            providers::model_override().unwrap_or_else(|| self.preferences.model.clone())
-        };
-        let standard = (None, "OpenAI / ChatGPT", model.as_str());
-        for (id, name, model) in std::iter::once(standard).chain(
-            self.preferences
-                .connections
-                .compatible
-                .iter()
-                .map(|p| (Some(p.id), p.name.as_str(), p.model.as_str())),
-        ) {
-            ui.push_id(id, |ui| {
-                let [row] = rows(ui, [(&preview(name, 30), &preview(model, 44))]);
-                let slot = rect(row.right() - 114., row.center().y - 17., 98., 34.);
-                let choice = if id.is_some() {
-                    slot.translate(vec2(-110., 0.))
-                } else {
-                    slot
-                };
-                if id == active {
-                    value(ui, choice.expand2(vec2(8., 0.)), tr("Active"), SUCCESS);
-                } else if self.account_task.is_none() && button(ui, choice, tr("Use"), Kind::Normal)
-                {
-                    select = Some(id);
-                }
-                if let Some(id) = id
-                    && self.account_task.is_none()
-                    && button(ui, slot, tr("Edit"), Kind::Normal)
-                {
-                    edit = Some(id);
-                }
-            });
-        }
-        if let Some(id) = select {
-            let mut next = self.preferences.clone();
-            next.connections.active = id;
-            if let Err(e) = self.apply_connections(next) {
-                self.notice = Some(e);
-            }
-            return;
-        }
-        if let Some(id) = edit {
-            let Ok(profile) = self.preferences.connection(id).cloned() else {
-                return;
-            };
-            self.navigate(Page::Compatible);
-            self.settings.connection = profile;
-            return;
-        }
-        if self.account_task.is_none() {
-            let [row] = rows(
-                ui,
-                [(
-                    tr("OpenAI compatible"),
-                    tr("Connect a server that supports Chat Completions."),
-                )],
-            );
-            if link_row(
-                ui,
-                row,
-                "add-provider",
-                tr("Add provider"),
-                ACCENT,
-                Icon::Chevron,
-            ) {
-                self.navigate(Page::Compatible);
-            }
-        }
-    }
-
-    fn apply_connections(&mut self, next: Preferences) -> Result<()> {
+    pub(super) fn apply_connections(&mut self, next: Preferences) -> Result<()> {
         next.validate()?;
         if let Some(profile) = &self.profile {
             profile.save_connections(&next)?;
@@ -173,16 +89,15 @@ impl App {
             }
         };
         let (tx, rx) = mpsc::channel();
+        self.clear_catalogue();
         self.settings.listing = Some(rx);
-        self.settings.models.clear();
-        self.settings.filter.clear();
         std::thread::spawn(move || {
-            let _ = tx.send(providers::list_compatible(&draft, token));
+            let _ = tx.send(providers::list_connection_models(&draft, token));
         });
         Ok(())
     }
 
-    pub(super) fn compatible_editor(&mut self, ui: &mut Ui) {
+    pub(super) fn connection_editor(&mut self, ui: &mut Ui) {
         if self.remove {
             heading(
                 ui,
@@ -196,60 +111,69 @@ impl App {
             }
             return;
         }
-        heading(
-            ui,
-            tr("OpenAI compatible"),
-            if platform::DESKTOP_CONTROL {
-                tr("Use a trusted server with vision, tool calls and streaming.")
-            } else {
-                tr("Use a trusted server with tool calls and streaming.")
-            },
-        );
-        let top = block(ui, 68.);
-        let split = top.left() + top.width() * 0.32;
-        let draft = &mut self.settings.connection;
-        field(
-            ui,
-            top.with_max_x(split - 7.),
-            tr("Provider name"),
-            &mut draft.name,
-            "OpenRouter",
-            40,
-            false,
-        );
-        if field(
-            ui,
-            top.with_min_x(split + 7.),
-            tr("API base URL"),
-            &mut draft.url,
-            "https://openrouter.ai/api/v1",
-            2048,
-            false,
-        )
-        .changed()
-        {
-            self.secret = Secret::default();
-            self.settings.connection.model.clear();
-            self.clear_catalogue();
+        if let Some(preset) = self.settings.connection.preset {
+            catalog::Logo::Service(preset).heading(
+                ui,
+                &self.settings.connection.name,
+                &self.settings.connection.url,
+            );
+        } else {
+            heading(
+                ui,
+                tr("OpenAI compatible"),
+                if platform::DESKTOP_CONTROL {
+                    tr("Use a trusted server with vision, tool calls and streaming.")
+                } else {
+                    tr("Use a trusted server with tool calls and streaming.")
+                },
+            );
+            let top = block(ui, 68.);
+            let split = top.left() + top.width() * 0.32;
+            let draft = &mut self.settings.connection;
+            field(
+                ui,
+                top.with_max_x(split - 7.),
+                tr("Provider name"),
+                &mut draft.name,
+                tr("My server"),
+                40,
+                false,
+            );
+            if field(
+                ui,
+                top.with_min_x(split + 7.),
+                tr("API base URL"),
+                &mut draft.url,
+                "https://api.example.org/v1",
+                2048,
+                false,
+            )
+            .changed()
+            {
+                self.secret = Secret::default();
+                self.settings.connection.model.clear();
+                self.clear_catalogue();
+            }
         }
         ui.add_space(14.);
         let token = block(ui, 68.);
+        if !self.demo()
+            && let Some(preset) = self.settings.connection.preset
+        {
+            use crate::config::Preset;
+            let url = match preset {
+                Preset::Anthropic => "https://platform.claude.com/keys/api-keys",
+                Preset::Google => "https://aistudio.google.com/apikey",
+                Preset::OpenRouter => "https://openrouter.ai/keys",
+            };
+            key_link(ui, token.right_top() + vec2(0., 10.), url);
+        }
         let hint = if self.reusable() {
             tr("Leave blank to keep the saved token")
         } else {
-            tr("Paste your API token")
+            tr("Paste your API key")
         };
-        if field(
-            ui,
-            token,
-            tr("API token"),
-            &mut self.secret,
-            hint,
-            1024,
-            true,
-        )
-        .changed()
-        {
+        if field(ui, token, tr("API key"), &mut self.secret, hint, 1024, true).changed() {
             self.clear_catalogue();
         }
         ui.add_space(14.);
@@ -275,11 +199,7 @@ impl App {
         } else if !self.demo() && button(ui, load, tr("Load models"), Kind::Normal) {
             self.notice = self.request_models().err();
         }
-        ui.add_space(12.);
-        ui.add(Label::new(RichText::new(tr("Loading the list sends no screenshot or transcript. Listed models may lack required capabilities.")).font(body(12.5)).color(SECONDARY)).wrap());
-        if !self.settings.models.is_empty() {
-            self.model_picker(ui);
-        }
+        self.model_options(ui);
         if !self.settings.connection.id.is_nil() {
             ui.add_space(16.);
             let r = block(ui, 34.);
@@ -296,106 +216,19 @@ impl App {
         }
     }
 
-    fn clear_catalogue(&mut self) {
-        self.settings.listing = None;
-        self.settings.models.clear();
-        self.settings.filter.clear();
-        self.notice = None;
-    }
-
-    pub(super) fn poll_catalogue(&mut self) {
-        if let Some(rx) = &self.settings.listing {
-            match rx.try_recv() {
-                Err(TryRecvError::Empty) => return,
-                Ok(Ok(models)) if !models.is_empty() => self.settings.models = models,
-                Ok(Err(error)) => self.notice = Some(error),
-                _ => self.notice = Some("No models listed. Enter an ID manually."),
-            }
-            self.settings.listing = None;
-        }
-    }
-
-    fn model_picker(&mut self, ui: &mut Ui) {
-        ui.add_space(10.);
-        let row = block(ui, 35.);
-        ui.place(
-            row,
-            TextEdit::singleline(&mut self.settings.filter)
-                .id_salt("model-filter")
-                .font(body(14.))
-                .hint_text(tr("Filter by name or ID"))
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(6.);
-        let query = self.settings.filter.trim().to_lowercase();
-        let matches: Vec<_> = self
-            .settings
-            .models
-            .iter()
-            .filter(|m| {
-                m.id.to_lowercase().contains(&query) || m.name.to_lowercase().contains(&query)
-            })
-            .collect();
-        if matches.is_empty() {
-            ui.label(tr("No matching models."));
-            return;
-        }
-        let chosen = &mut self.settings.connection.model;
-        ScrollArea::vertical()
-            .id_salt("compatible-models")
-            .max_height(152.)
-            .auto_shrink([false, true])
-            .show_rows(ui, 48., matches.len(), |ui, range| {
-                for i in range {
-                    let model = matches[i];
-                    let r = block(ui, 48.);
-                    let hit = hit(ui, r, &model.id, &model.id).on_hover_text(&model.id);
-                    if *chosen == model.id || hit.hovered() {
-                        ui.painter().rect_filled(
-                            r,
-                            6,
-                            if *chosen == model.id { SELECTED } else { SOFT },
-                        );
-                    }
-                    let at = r.left_top() + vec2(12., 14.);
-                    label(ui, at, &preview(&model.name, 55), strong(13.), TEXT);
-                    label(
-                        ui,
-                        at + vec2(0., 19.),
-                        &preview(&model.id, 70),
-                        body(12.),
-                        SECONDARY,
-                    );
-                    if *chosen == model.id {
-                        icon(
-                            ui,
-                            r.right_center() - vec2(24., 0.),
-                            Icon::Check,
-                            SUCCESS,
-                            16.,
-                        );
-                    }
-                    if hit.clicked() {
-                        chosen.clone_from(&model.id);
-                        self.notice = None;
-                    }
-                }
-            });
-    }
-
-    pub(super) fn save_compatible(&mut self) {
-        if let Err(message) = self.commit_compatible() {
+    pub(super) fn save_connection(&mut self) {
+        if let Err(message) = self.commit_connection() {
             self.notice = Some(message);
         }
     }
 
-    fn commit_compatible(&mut self) -> Result<()> {
+    fn commit_connection(&mut self) -> Result<()> {
         let draft = &self.settings.connection;
         let old = self.preferences.connection(draft.id).ok().cloned();
         let token = self.secret.trim();
         let next = if self.remove {
             let mut next = self.preferences.clone();
-            next.connections.compatible.retain(|p| p.id != draft.id);
+            next.connections.profiles.retain(|p| p.id != draft.id);
             if next.connections.active == Some(draft.id) {
                 next.connections.active = None;
             }
@@ -439,7 +272,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Compatible;
+    use crate::config::Connection;
 
     #[test]
     fn select_a_filtered_model_then_switch_back_to_the_builtin_provider() {
@@ -491,8 +324,51 @@ mod tests {
                 );
             }
         };
+        click(&mut app, "OpenAI");
+        assert_eq!(app.page, Page::OpenAI);
+        click(
+            &mut app,
+            if platform::DESKTOP_CONTROL {
+                tr("Planning model")
+            } else {
+                tr("Conversation model")
+            },
+        );
+        assert_eq!(app.page, Page::Model);
+        app.draft.model = "model-49".into();
+        let (tx, rx) = mpsc::channel();
+        app.settings.listing = Some(rx);
+        tx.send(Ok((0..50)
+            .map(|i| roomkit_auth::Model {
+                name: format!("Display {i}"),
+                id: format!("model-{i}"),
+            })
+            .collect()))
+            .unwrap();
+        let _ = frame(&mut app, vec![]);
+        click(&mut app, "Display 49");
+        ctx.memory_mut(|m| m.request_focus(Id::new("model-filter")));
+        let _ = frame(&mut app, vec![Input::Text("display 1".into())]);
+        assert_eq!(app.settings.filter, "display 1");
+        click(&mut app, "Display 1");
+        assert_eq!(app.draft.model, "model-1");
+        click(&mut app, tr("Cancel"));
+        assert_eq!(app.preferences.model, providers::DEFAULT_MODEL);
+        click(&mut app, "OpenAI");
+        click(&mut app, tr("Done"));
+        for preset in crate::config::Preset::ALL {
+            let connection = preset.connection();
+            click(&mut app, &connection.name);
+            assert_eq!(app.page, Page::Connection);
+            assert_eq!(app.settings.connection, connection);
+            click(&mut app, tr("Cancel"));
+        }
+        click(&mut app, "Cohere");
+        assert_eq!(app.page, Page::Voice);
+        app.navigate(Page::Keys);
+        click(&mut app, tr("Advanced"));
         click(&mut app, tr("Add provider"));
-        assert_eq!(app.page, Page::Compatible);
+        assert_eq!(app.page, Page::Connection);
         app.settings.connection.name = "Example".into();
         app.settings.connection.url = "https://example.org/v1".into();
         app.secret = Secret::new("fixture-token".into());
@@ -503,57 +379,104 @@ mod tests {
             })
             .collect();
         app.settings.filter = "MODEL-349".into();
+        click(&mut app, tr("High"));
         click(&mut app, "Vision 349");
         assert_eq!(app.settings.connection.model, "vendor/model-349");
         click(&mut app, tr("Save and use"));
         assert_eq!(app.page, Page::Keys);
         assert_eq!(app.preferences.selected().unwrap().unwrap().name, "Example");
+        assert_eq!(
+            app.preferences.selected().unwrap().unwrap().effort,
+            crate::config::Effort::High
+        );
+        assert_eq!(app.preferences.effort, crate::config::Effort::Low);
         click(&mut app, tr("Use"));
         assert!(app.preferences.connections.active.is_none());
-        assert_eq!(app.preferences.connections.compatible.len(), 1);
+        assert_eq!(app.preferences.connections.profiles.len(), 1);
+
+        click(&mut app, "Google");
+        app.settings.connection.model = "gemini-2.5-flash".into();
+        app.secret = Secret::new("fixture-token".into());
+        click(&mut app, tr("Save and use"));
+        assert_eq!(app.page, Page::Keys);
+        assert_eq!(
+            app.preferences.selected().unwrap().unwrap().preset,
+            Some(crate::config::Preset::Google)
+        );
+        click(&mut app, "Google");
+        assert!(app.secret.is_empty());
+        assert!(app.reusable());
+        click(&mut app, tr("Cancel"));
+        let active = app.preferences.connections.active;
+        click(&mut app, "OpenAI");
+        assert_eq!(app.page, Page::OpenAI);
+        assert_eq!(app.preferences.connections.active, active);
+        click(&mut app, tr("Done"));
+        click(&mut app, tr("Use"));
+        assert!(app.preferences.connections.active.is_none());
+        click(&mut app, tr("Use"));
+        assert_eq!(app.preferences.selected().unwrap().unwrap().name, "Google");
     }
 
     #[test]
-    fn compatible_editor_cancels_changes_and_can_remove_an_active_connection() {
+    fn connection_editor_cancels_changes_and_can_remove_an_active_connection() {
         let mut app = App::initialize(None, Page::Keys, None, None);
-        app.navigate(Page::Compatible);
-        app.settings.connection = Compatible {
+        app.navigate(Page::Connection);
+        app.settings.connection = Connection {
             name: "Test".into(),
             url: "https://example.org/v1".into(),
             model: "sample/vision".into(),
             ..Default::default()
         };
         app.secret = Secret::new("fixture-value".into());
-        app.save_compatible();
+        app.save_connection();
         assert_eq!(app.page, Page::Keys);
         assert!(app.secret.is_empty());
         let saved = app.preferences.selected().unwrap().unwrap().clone();
-        app.navigate(Page::Compatible);
+        app.navigate(Page::Connection);
         app.settings.connection = saved.clone();
         app.settings.connection.url = "https://changed.example.org/v1".into();
-        app.save_compatible();
-        assert_eq!(app.page, Page::Compatible);
+        app.save_connection();
+        assert_eq!(app.page, Page::Connection);
         assert!(app.notice.is_some());
         app.navigate(Page::Keys);
         assert_eq!(app.preferences.selected().unwrap(), Some(&saved));
-        app.navigate(Page::Compatible);
+        app.navigate(Page::Connection);
         app.settings.connection = saved;
         app.remove = true;
-        app.save_compatible();
+        app.save_connection();
         assert_eq!(app.page, Page::Keys);
         assert_eq!(app.preferences, Preferences::default());
     }
 
     #[test]
+    fn managing_openai_keeps_the_selected_providers_credentials_separate() {
+        let mut app = App::initialize(None, Page::Keys, None, None);
+        app.preferences.connections.active = Some(crate::config::ConnectionId::new_v4());
+        app.connection_key = Ok(true);
+        assert!(app.provider_ready());
+        assert!(!app.configured());
+        app.openai_key = Err(crate::config::VAULT_ERROR);
+        app.navigate(Page::OpenAI);
+        assert_eq!(app.notice, Some(crate::config::VAULT_ERROR));
+        app.navigate(Page::Keys);
+        assert_eq!(app.notice, None);
+        app.connection_key = Ok(false);
+        app.openai_key = Ok(true);
+        assert!(app.configured());
+        assert!(!app.provider_ready());
+    }
+
+    #[test]
     fn old_listings_are_discarded_when_the_endpoint_or_token_changes() {
-        let mut app = App::initialize(None, Page::Compatible, None, None);
+        let mut app = App::initialize(None, Page::Connection, None, None);
         let (tx, rx) = mpsc::channel();
         app.settings.listing = Some(rx);
         app.clear_catalogue();
         assert!(tx.send(Ok(vec![])).is_err());
         assert!(app.settings.models.is_empty());
         app.preferences.connections.active = Some(crate::config::ConnectionId::new_v4());
-        app.key_saved = false;
+        app.connection_key = Ok(false);
         assert!(!app.provider_ready());
     }
 }

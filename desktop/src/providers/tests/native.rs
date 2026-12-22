@@ -1,0 +1,142 @@
+//! Exercise discovery and the desktop planner against the native wire formats.
+use super::*;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+};
+
+fn exchange(server: &TcpListener, path: &str, header: &str, mime: &str, reply: &str) -> String {
+    let (mut socket, _) = server.accept().unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(&mut socket);
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        assert!(reader.read_line(&mut headers).unwrap() > 0);
+    }
+    assert!(headers.starts_with(path), "{headers}");
+    let headers = headers.to_ascii_lowercase();
+    assert!(headers.contains(&format!("{header}: fixture-key")));
+    let length = headers
+        .lines()
+        .find_map(|s| s.strip_prefix("content-length: "))
+        .unwrap_or("0")
+        .parse()
+        .unwrap();
+    let mut bytes = vec![0; length];
+    reader.read_exact(&mut bytes).unwrap();
+    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+fn replay(
+    preset: Preset,
+    model: &str,
+    header: &'static str,
+    list: &'static str,
+    post: &'static str,
+    models: Value,
+    stream: String,
+) {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = server.local_addr().unwrap();
+    let profile = preset.connection();
+    // Discovery runs before a model has been chosen.
+    let local = |profile: &Connection| match Adapter::new(profile, "fixture-key").unwrap() {
+        Adapter::Anthropic(p) => Adapter::Anthropic(p.replaying(addr, 0.).unwrap().0),
+        Adapter::Gemini(p) => Adapter::Gemini(p.replaying(addr, 0.).unwrap().0),
+        Adapter::Chat(_) => panic!("expected native API"),
+    };
+    let worker = std::thread::spawn(move || {
+        let body = exchange(
+            &server,
+            list,
+            header,
+            "application/json",
+            &models.to_string(),
+        );
+        assert!(body.is_empty());
+        let body = exchange(&server, post, header, "text/event-stream", &stream);
+        assert!(body.contains("image/jpeg"));
+        assert!(body.contains("double_click"));
+        assert!(body.contains("Open this folder"));
+        assert!(!body.contains("fixture-key"));
+    });
+    let cards = crate::runtime()
+        .block_on(local(&profile).list_models())
+        .unwrap();
+    let choices = catalog::planning_models(Some(&profile), cards, true);
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].id, model);
+    let selected = Connection {
+        model: choices[0].id.clone(),
+        ..profile
+    };
+    let planner = Planner::new(
+        local(&selected).into_client(),
+        Command::Text("Open this folder".into(), Default::default()),
+    );
+    let screen = image::RgbImage::new(16, 16);
+    let decision = planner.decide(&screen, |_| Ok(())).unwrap();
+    worker.join().unwrap();
+    let Decision::Act(_, actions) = decision else {
+        panic!("expected a gesture")
+    };
+    assert_eq!(actions, [crate::action::Action::DoubleClick { x: 4, y: 3 }]);
+}
+
+fn args() -> Value {
+    json!({"x":4,"y":3,"effect":"normal","target":""})
+}
+
+#[test]
+fn anthropic_lists_models_and_streams_a_gesture_for_a_screenshot() {
+    let events = [
+        json!({"type":"message_start","message":{"id":"msg","role":"assistant","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call","name":"double_click","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":args().to_string()}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"}),
+    ];
+    let stream = events
+        .into_iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect();
+    replay(
+        Preset::Anthropic,
+        "claude-sonnet-4-5",
+        "x-api-key",
+        "GET /v1/models",
+        "POST /v1/messages",
+        json!({"data":[{"type":"model","id":"claude-sonnet-4-5","display_name":"Claude"}],"has_more":false}),
+        stream,
+    );
+}
+
+#[test]
+fn gemini_lists_models_and_finishes_a_gesture_with_stop() {
+    let reply = json!({"candidates":[{
+        "content":{"role":"model","parts":[{"functionCall":{"name":"double_click","args":args()}}]},
+        "finishReason":"STOP"
+    }]});
+    replay(
+        Preset::Google,
+        "gemini-2.5-flash",
+        "x-goog-api-key",
+        "GET /v1beta/models",
+        "POST /v1beta/models/gemini-2.5-flash:streamGenerateContent",
+        json!({"models":[
+            {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-live-duplex-1","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-nano-banana-3","inputModalities":["IMAGE","TEXT"],"supportedGenerationMethods":["generateContent"]}
+        ]}),
+        format!("data: {reply}\n\n"),
+    );
+}

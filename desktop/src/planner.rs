@@ -10,12 +10,12 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
 use image::{RgbImage, codecs::jpeg::JpegEncoder};
 use roomkit_ai::{
-    AiContentPart, AiContext, AiImagePart, AiMessage, AiRole, AiTextPart, AiTool, DynAiProvider,
-    FinishReason, ProviderStream, StreamEvent, StreamToolCall,
+    AiContentPart, AiContext, AiImagePart, AiMessage, AiRole, AiTextPart, AiTool, FinishReason,
+    ProviderStream, StreamEvent, StreamToolCall,
 };
 use roomkit_tools_cua::gestures::catalog;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -59,8 +59,7 @@ pub(crate) const DESKTOP_HINT: &str = if cfg!(target_os = "linux") {
 #[derive(Clone)]
 pub struct Planner {
     pub trace: crate::telemetry::Trace,
-    provider: Arc<dyn DynAiProvider>,
-    access: crate::usage::Access,
+    client: providers::Client,
     voice: bool,
     command: String,
     history: Vec<String>,
@@ -70,10 +69,7 @@ pub struct Planner {
     full: bool,
 }
 impl Planner {
-    pub fn new(
-        (provider, access): (Arc<dyn DynAiProvider>, crate::usage::Access),
-        command: Command,
-    ) -> Self {
+    pub fn new(client: providers::Client, command: Command) -> Self {
         let trace = command.trace();
         let (voice, command, history, dialogue) = match command {
             Command::Transcript {
@@ -86,8 +82,7 @@ impl Planner {
         };
         Self {
             trace,
-            provider,
-            access,
+            client,
             voice,
             command,
             history,
@@ -97,14 +92,14 @@ impl Planner {
         }
     }
     pub fn configured(command: Command, session: &providers::Session) -> Result<Self> {
-        let provider = session.planner()?;
+        let client = session.planner()?;
         let preferences = session.preferences();
         timing!(
-            "OSKV planner · model={} compatible={}",
-            provider.0.dyn_model_name(),
-            preferences.connections.active.is_some()
+            "OSKV planner · model={} provider={}",
+            client.provider.dyn_model_name(),
+            client.provider.dyn_name()
         );
-        Ok(Self::new(provider, command).with_preferences(preferences.instructions.clone()))
+        Ok(Self::new(client, command).with_preferences(preferences.instructions.clone()))
     }
     pub fn with_preferences(mut self, preferences: String) -> Self {
         self.preferences = preferences;
@@ -307,21 +302,30 @@ impl Planner {
         timeout: Duration,
         on_text: impl FnMut(&str) -> Result<()>,
     ) -> Result<Decision> {
-        context.reasoning_effort = Some("low".into());
-        providers::constrain(&mut context);
+        self.client.prepare(&mut context);
         let mut counts = crate::usage::Counts::default();
         let span = trace.stage("llm");
         let result = crate::runtime().block_on(trace.scope(async {
-            let stream = self.provider.dyn_generate_structured_stream(&context);
+            let stream = self
+                .client
+                .provider
+                .dyn_generate_structured_stream(&context);
             tokio::time::timeout(
                 timeout,
-                read_decision(stream, &context.tools, on_text, trace, &mut counts),
+                read_decision(
+                    stream,
+                    &self.client.tool_finish,
+                    &context.tools,
+                    on_text,
+                    trace,
+                    &mut counts,
+                ),
             )
             .await
             .map_err(|_| INTERRUPTED)?
         }));
         drop(span);
-        trace.account(counts, self.provider.as_ref(), self.access);
+        trace.account(counts, self.client.provider.as_ref(), self.client.access);
         trace.mark(match &result {
             Ok(Decision::Act(..) | Decision::Confirm(..)) => "llm.proposal",
             Ok(Decision::Done(_)) => "llm.reply",
@@ -334,6 +338,7 @@ impl Planner {
 
 async fn read_decision(
     mut events: ProviderStream<'_>,
+    tool_finish: &FinishReason,
     allowed: &[AiTool],
     mut on_text: impl FnMut(&str) -> Result<()>,
     trace: &crate::telemetry::Trace,
@@ -372,12 +377,8 @@ async fn read_decision(
                     (Some(FinishReason::Stop), None) if !text.trim().is_empty() => Ok(
                         Decision::Done(text.trim().chars().take(MAX_CHARS).collect()),
                     ),
-                    (Some(FinishReason::ToolCalls), Some(Decision::HangUp))
-                        if !text.trim().is_empty() =>
-                    {
-                        Err(BAD)
-                    }
-                    (Some(FinishReason::ToolCalls), Some(action)) => Ok(action),
+                    (_, Some(Decision::HangUp)) if !text.trim().is_empty() => Err(BAD),
+                    (Some(reason), Some(action)) if &reason == tool_finish => Ok(action),
                     _ => Err(INTERRUPTED),
                 };
             }
@@ -478,6 +479,7 @@ fn tools(voice: bool) -> Vec<AiTool> {
 mod tests {
     use super::*;
     use roomkit_ai::{MockAiProvider, MockAiProviderOptions, StreamDone, StreamTextDelta};
+    use std::sync::Arc;
     fn call(name: &str, args: Value) -> StreamToolCall {
         let mut call = StreamToolCall::new("step", name);
         call.arguments = args.as_object().unwrap().clone();
@@ -489,6 +491,7 @@ mod tests {
     fn read(events: Vec<StreamEvent>, voice: bool) -> Result<Decision> {
         crate::runtime().block_on(read_decision(
             Box::pin(futures_util::stream::iter(events.into_iter().map(Ok))),
+            &FinishReason::ToolCalls,
             &tools(voice),
             |_| Ok(()),
             &Default::default(),
@@ -528,6 +531,7 @@ mod tests {
             let mut counts = crate::usage::Counts::default();
             let decision = crate::runtime().block_on(read_decision(
                 Box::pin(futures_util::stream::iter(events.into_iter().map(Ok))),
+                &FinishReason::ToolCalls,
                 &[],
                 |_| Ok(()),
                 &Default::default(),
@@ -597,7 +601,10 @@ mod tests {
                     dialogue: String::new(),
                 },
             ] {
-                let planner = Planner::new((mock.clone(), crate::usage::Access::Api), command);
+                let planner = Planner::new(
+                    providers::Client::new(mock.clone(), crate::usage::Access::Api),
+                    command,
+                );
                 let decision = planner.decide(&RgbImage::new(20, 20), |_| Ok(())).unwrap();
                 assert!(
                     matches!(decision, Decision::Confirm(id,Action::Click{x:12,y:4},confirmation)
@@ -634,7 +641,7 @@ mod tests {
             ..Default::default()
         }));
         let mut model = Planner::new(
-            (mock.clone(), crate::usage::Access::Api),
+            providers::Client::new(mock.clone(), crate::usage::Access::Api),
             Command::Transcript {
                 text: "Continue".into(),
                 receipts: vec!["Tab opened".into()],

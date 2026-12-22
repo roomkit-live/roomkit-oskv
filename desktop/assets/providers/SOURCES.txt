@@ -1,0 +1,19 @@
+These marks identify their respective services. The artwork belongs to its
+respective owner and is separate from the MIT-licensed OSKV source code.
+The desktop embeds PNGs and never fetches artwork at runtime.
+
+OpenAI — white Blossom from the OpenAI brand kit, fitted for an inline icon
+and rasterized from the RoomKit GUI copy.
+https://cdn.openai.com/brand/openai-logos.zip (OpenAI-logos/SVGs/OAI_OpenAI-Blossom_White.svg)
+
+Anthropic — official website icon
+https://www.anthropic.com/images/icons/favicon-32x32.png
+
+Google — multicolour G
+https://developers.google.com/static/identity/images/g-logo.png
+
+OpenRouter — Cloud glyph, rasterized from the RoomKit GUI copy
+https://openrouter.ai/brand/logos/transparent/glyph/svg/glyph-cloud.svg
+
+Cohere — official website icon
+https://cohere.com/apple-touch-icon.png

@@ -1,7 +1,7 @@
 //! Secrets never enter the preferences file, CLI arguments or diagnostics.
-mod compatible;
+mod connections;
 mod store;
-pub use compatible::{Compatible, ConnectionId, validate_compatible_model};
+pub use connections::{Connection, ConnectionId, Preset, validate_compatible_model};
 use directories::ProjectDirs;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use keyring::{Entry, Error};
@@ -100,10 +100,14 @@ fn read(entry: &Entry) -> Result<Option<Secret>> {
 }
 
 // Model IDs can appear in settings and diagnostics. Reject credentials and URLs.
+fn looks_like_key(text: &str) -> bool {
+    text.to_ascii_lowercase().starts_with("sk-") || text.starts_with("AIza")
+}
+
 pub fn validate_model(id: &str) -> Result<()> {
     if id.is_empty()
         || id.len() > 128
-        || id.to_ascii_lowercase().starts_with("sk-")
+        || looks_like_key(id)
         || id.contains("://")
         || !id
             .bytes()
@@ -114,12 +118,42 @@ pub fn validate_model(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// A request to RoomKit. The adapter decides what the selected model accepts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    #[default]
+    Low,
+    Medium,
+    High,
+    Auto,
+}
+
+impl Effort {
+    pub fn request(self) -> Option<String> {
+        Some(
+            match self {
+                Self::Low => "low",
+                Self::Medium => "medium",
+                Self::High => "high",
+                Self::Auto => return None,
+            }
+            .to_owned(),
+        )
+    }
+    fn is_low(&self) -> bool {
+        *self == Self::Low
+    }
+}
+
 pub const INSTRUCTION_LIMIT: usize = 1500;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Connections {
-    pub compatible: Vec<Compatible>,
+    // Keep the on-disk key used by existing manual connections.
+    #[serde(rename = "compatible")]
+    pub profiles: Vec<Connection>,
     pub active: Option<ConnectionId>,
 }
 
@@ -129,6 +163,7 @@ pub struct Preferences {
     pub shortcut: HotKey,
     pub instructions: String,
     pub model: String,
+    pub effort: Effort,
     pub telemetry: bool,
     // Older OSKV builds rewrite preferences.json and drop fields they
     // don't know. Read the original inline format but save profiles separately.
@@ -143,6 +178,7 @@ impl Default for Preferences {
             shortcut: HotKey::new(Some(Modifiers::CONTROL), Code::Space),
             instructions: String::new(),
             model: crate::providers::DEFAULT_MODEL.into(),
+            effort: Effort::default(),
             telemetry: false,
             connections: Connections::default(),
             extra: Default::default(),
@@ -244,6 +280,7 @@ mod tests {
         let mut prefs = Preferences {
             shortcut: "control+shift+KeyM".parse().unwrap(),
             model: "another-model".into(),
+            effort: Effort::High,
             telemetry: true,
             instructions: "Be brief.\nUse an informal tone.".into(),
             ..Preferences::default()

@@ -37,10 +37,11 @@ pub enum Page {
     Repair,
     Settings,
     Keys,
+    OpenAI,
     Voice,
     Usage,
     Model,
-    Compatible,
+    Connection,
     Personalize,
     About,
     Edit(Provider),
@@ -141,8 +142,8 @@ pub struct App {
     review: bool,
     recording: crate::telemetry::Recording,
     ledger: Option<crate::usage::Ledger>,
-    key_saved: bool,
-    key_error: Option<&'static str>,
+    openai_key: Result<bool>,
+    connection_key: Result<bool>,
     account: Result<Option<roomkit_auth::Account>>,
     account_task: Option<settings::AccountTask>,
     access: (bool, bool),
@@ -223,8 +224,8 @@ impl App {
             review,
             recording: Default::default(),
             ledger: None,
-            key_saved: false,
-            key_error: None,
+            openai_key: Ok(false),
+            connection_key: Ok(false),
             account: Ok(None),
             account_task: None,
             access: (true, true),
@@ -267,6 +268,9 @@ impl App {
                 app.start_services();
             }
             app.page = app.readiness().on_launch(page);
+            if app.page == Page::Keys && app.preferences.connections.active.is_some() {
+                app.refresh_openai();
+            }
         }
         app
     }
@@ -293,13 +297,13 @@ impl App {
         self.account_task.is_none()
             && match &self.account {
                 Ok(Some(account)) => crate::chatgpt::active(account).is_ok(),
-                Ok(None) => self.key_saved,
+                Ok(None) => self.openai_key == Ok(true),
                 Err(_) => false,
             }
     }
     fn provider_ready(&self) -> bool {
         match self.preferences.connections.active {
-            Some(_) => self.key_saved,
+            Some(_) => self.connection_key == Ok(true),
             None => self.configured(),
         }
     }
@@ -321,38 +325,42 @@ impl App {
             )
         }
     }
+    fn refresh_openai(&mut self) {
+        self.account = crate::chatgpt::account();
+        self.openai_key = Provider::OpenAI.saved();
+    }
     fn reload(&mut self) {
-        self.key_saved = false;
-        if self.notice == self.key_error.take() {
+        if self.notice == self.key_error() {
             self.notice = None;
         }
-        let result = match self.preferences.selected() {
-            Ok(Some(provider)) => {
-                self.account = Ok(None);
-                provider.saved()
-            }
-            Ok(None) => {
-                self.account = crate::chatgpt::account();
-                Provider::OpenAI.saved()
-            }
-            Err(error) => Err(error),
-        };
-        match result {
-            Ok(saved) => self.key_saved = saved,
-            Err(e) => {
-                self.key_error = Some(e);
-                self.notice = Some(e);
-            }
+        match self.preferences.selected() {
+            Ok(Some(provider)) => self.connection_key = provider.saved(),
+            Ok(None) => self.refresh_openai(),
+            Err(error) => self.connection_key = Err(error),
+        }
+        if let Some(error) = self.key_error() {
+            self.notice = Some(error);
+        }
+    }
+    fn key_error(&self) -> Option<&'static str> {
+        if self.preferences.connections.active.is_some() {
+            self.connection_key.err()
+        } else {
+            self.openai_key.err()
         }
     }
     // A locked keychain is not a missing key. Name the actual problem.
     fn credential_problem(&self) -> &'static str {
-        match &self.account {
-            Err(error) => Some(*error),
-            Ok(Some(account)) => crate::chatgpt::active(account).err(),
-            Ok(None) => self.key_error,
-        }
-        .unwrap_or("Choose a provider and check its credentials.")
+        let problem = if self.preferences.connections.active.is_some() {
+            self.connection_key.err()
+        } else {
+            match &self.account {
+                Err(error) => Some(*error),
+                Ok(Some(account)) => crate::chatgpt::active(account).err(),
+                Ok(None) => self.openai_key.err(),
+            }
+        };
+        problem.unwrap_or("Choose a provider and check its credentials.")
     }
     fn navigate(&mut self, page: Page) {
         let page = page.unless_damaged(self.damaged.is_some());
@@ -366,12 +374,8 @@ impl App {
             if matches!(page, Page::Voice | Page::Keys) && !self.demo() {
                 self.speech_setup.refresh();
             }
-            if page == Page::Keys
-                && !self.demo()
-                && self.account_task.is_none()
-                && self.preferences.connections.active.is_none()
-            {
-                self.account = crate::chatgpt::account();
+            if page == Page::Keys && !self.demo() && self.account_task.is_none() {
+                self.refresh_openai();
             }
             self.settings = settings::State::default();
         }
@@ -381,7 +385,11 @@ impl App {
         } else {
             Preferences::default()
         };
-        self.notice = self.key_error.filter(|_| page == Page::Keys);
+        self.notice = match page {
+            Page::Keys => self.key_error(),
+            Page::OpenAI => self.openai_key.err(),
+            _ => None,
+        };
         self.secret = Secret::default();
         self.remove = false;
         self.copied = false;
@@ -577,7 +585,8 @@ impl App {
     fn available(&mut self) -> bool {
         self.refresh_access();
         if self.readiness() == Readiness::MissingCredentials
-            && (self.key_error.is_some() || self.account.is_err())
+            && (self.key_error().is_some()
+                || (self.preferences.connections.active.is_none() && self.account.is_err()))
         {
             // The user may have unlocked the keychain since the last attempt.
             self.reload();
@@ -1219,15 +1228,21 @@ impl eframe::App for App {
             self.cancel();
             return;
         }
-        let editing = matches!(self.page, Page::Edit(_) | Page::Compatible);
+        let editing = matches!(self.page, Page::Edit(_) | Page::Connection);
         if self.page != Page::Confirm && ctx.input(|i| i.key_pressed(Key::Escape) && i.focused) {
             match self.page {
                 Page::Personalize if self.recording_shortcut => {
                     self.recording_shortcut = false;
                     self.notice = None;
                 }
+                _ if !self.settings.filter.is_empty() => {
+                    self.settings.filter.clear();
+                    self.settings.reveal_model = true;
+                }
                 _ if !self.settings.query.is_empty() => self.settings.query.clear(),
-                Page::Edit(_) | Page::Model | Page::Compatible => self.navigate(Page::Keys),
+                Page::OpenAI | Page::Edit(_) | Page::Model | Page::Connection => {
+                    self.navigate(Page::Keys)
+                }
                 Page::Personalize => self.navigate(Page::Settings),
                 Page::About if self.settings.license_open => self.settings.license_open = false,
                 Page::Feedback => self.navigate(Page::About),
@@ -1280,7 +1295,7 @@ impl eframe::App for App {
                 _ => self.settings_panel(&mut inner, bounds),
             }
         });
-        if editing && !matches!(self.page, Page::Edit(_) | Page::Compatible) {
+        if editing && !matches!(self.page, Page::Edit(_) | Page::Connection) {
             ctx.data_mut(|d| d.remove::<text_edit::TextEditState>(Id::new("secret")));
         }
         let live = self.job.is_some()
@@ -1768,8 +1783,9 @@ mod tests {
             Page::Settings,
             Page::Personalize,
             Page::Keys,
+            Page::OpenAI,
             Page::Model,
-            Page::Compatible,
+            Page::Connection,
             Page::Edit(Provider::OpenAI),
             Page::Voice,
             Page::Usage,
@@ -1789,17 +1805,17 @@ mod tests {
     fn a_locked_keychain_is_reported_instead_of_a_missing_key() {
         let mut app = App::initialize(None, Page::Bar, None, None);
         let missing = app.credential_problem();
-        app.key_error = Some(crate::config::VAULT_ERROR);
+        app.openai_key = Err(crate::config::VAULT_ERROR);
         assert!(!app.configured());
         assert_eq!(app.credential_problem(), crate::config::VAULT_ERROR);
         app.navigate(Page::Keys);
-        assert_eq!(app.notice, app.key_error);
+        assert_eq!(app.notice, app.key_error());
         app.navigate(Page::Settings);
         assert!(app.notice.is_none());
         app.account = Err("Unavailable");
         assert_eq!(app.credential_problem(), "Unavailable");
         app.account = Ok(None);
-        app.key_error = None;
+        app.openai_key = Ok(false);
         assert_eq!(app.credential_problem(), missing);
     }
 
