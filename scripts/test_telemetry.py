@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from telemetry import describe, load, overlap, phase_times, summarize, usage_summary
+from telemetry import default_folder, describe, load, overlap, phase_times, summarize, usage_summary
 
 
 def row(event, at, **fields):
@@ -115,3 +115,14 @@ class HeaderTests(unittest.TestCase):
         self.assertTrue(describe(header(), rows).endswith(", changed during the session"))
         on = header(config={"review": True})
         self.assertNotIn("changed", describe(on, [row("job.review", 5)]))
+
+    def test_traces_are_read_where_each_platform_writes_them(self):
+        home = Path("/home/ada")
+        self.assertEqual(default_folder("linux", {}, home), home / ".local/state/oskv/telemetry")
+        self.assertEqual(default_folder("linux", {"XDG_STATE_HOME": "/srv/state"}, home),
+                         Path("/srv/state/oskv/telemetry"))
+        # XDG ignores a relative path, as the app does.
+        self.assertEqual(default_folder("linux", {"XDG_STATE_HOME": "state"}, home),
+                         home / ".local/state/oskv/telemetry")
+        self.assertEqual(default_folder("darwin", {"XDG_STATE_HOME": "/srv/state"}, Path("/Users/ada")),
+                         Path("/Users/ada/Library/Logs/OSKV/telemetry"))

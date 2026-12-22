@@ -5,6 +5,7 @@ import argparse
 from collections import defaultdict
 import json
 from math import ceil
+import os
 from pathlib import Path
 from statistics import median
 import sys
@@ -34,6 +35,16 @@ def load(path):
     elif closed["dropped"]:
         print(f"Incomplete trace. {closed['dropped']} events dropped.", file=sys.stderr)
     return header, sorted(rows, key=lambda r: r["at_us"])
+
+
+def default_folder(platform=sys.platform, environ=os.environ, home=None):
+    """Where OSKV writes traces: the user's Library on macOS, XDG state on Linux."""
+    home = Path.home() if home is None else home
+    if platform.startswith("linux"):
+        state = environ.get("XDG_STATE_HOME", "")
+        base = Path(state) if os.path.isabs(state) else home / ".local/state"
+        return base / "oskv/telemetry"
+    return home / "Library/Logs/OSKV/telemetry"
 
 
 def describe(header, rows):
@@ -239,7 +250,7 @@ if __name__ == "__main__":
     parser.add_argument("file", type=Path, nargs="?", help="JSONL file (default: newest local session)")
     parser.add_argument("--timeline", action="store_true", help="include all overlapping intervals")
     args = parser.parse_args()
-    folder = Path.home() / "Library/Logs/OSKV/telemetry"
+    folder = default_folder()
     path = args.file or max(folder.glob("oskv-*.jsonl"), default=None)
     if not path:
         parser.error("No local sessions found. Enable Local telemetry in General first.")

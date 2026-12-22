@@ -23,9 +23,18 @@ use std::{
 
 pub const ERROR: &str = "Cannot write local telemetry.";
 pub fn directory() -> Result<PathBuf> {
-    directories::BaseDirs::new()
-        .map(|d| d.home_dir().join("Library/Logs/OSKV/telemetry"))
-        .ok_or(ERROR)
+    let dirs = directories::BaseDirs::new().ok_or(ERROR)?;
+    folder(cfg!(target_os = "linux"), dirs.home_dir(), dirs.state_dir()).ok_or(ERROR)
+}
+
+// macOS keeps logs in the user's Library. Linux follows XDG, beside the
+// debug launcher's logs in `$XDG_STATE_HOME/oskv/logs`.
+fn folder(linux: bool, home: &Path, state: Option<&Path>) -> Option<PathBuf> {
+    if linux {
+        state.map(|dir| dir.join("oskv/telemetry"))
+    } else {
+        Some(home.join("Library/Logs/OSKV/telemetry"))
+    }
 }
 
 /// Settings that change planning or timing, as they were when the file
@@ -520,6 +529,20 @@ mod tests {
                 build_label(option_env!("OSKV_BUILD"))
             );
         }
+    }
+
+    #[test]
+    fn linux_traces_live_in_the_xdg_state_directory() {
+        let home = Path::new("/home/ada");
+        assert_eq!(
+            folder(true, home, Some(Path::new("/home/ada/.local/state"))),
+            Some(PathBuf::from("/home/ada/.local/state/oskv/telemetry"))
+        );
+        assert_eq!(folder(true, home, None), None);
+        assert_eq!(
+            folder(false, Path::new("/Users/ada"), None),
+            Some(PathBuf::from("/Users/ada/Library/Logs/OSKV/telemetry"))
+        );
     }
 
     #[test]
