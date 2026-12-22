@@ -42,11 +42,6 @@ tempfile = "3"
 directories = "6"
 keyring = { version = "3.6", features = ["apple-native","windows-native","linux-native-sync-persistent","crypto-rust"] }
 
-[target.'cfg(target_os = "macos")'.dependencies.roomkit-providers-mlx-audio]
-version = "=0.1.0-alpha.1"
-git = "https://github.com/roomkit-live/roomkit-providers"
-rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07"
-
 # Linux and Windows run the embedded transcribe.cpp recognizer on the CPU.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 roomkit-providers-transcribe-cpp = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07" }
@@ -71,6 +66,7 @@ xkeysym = "0.2"
 pipewire = "0.10.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+roomkit-providers-mlx-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07" }
 roomkit-tools-computer-use = { version = "=0.6.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "c49194bd2781dcd0840ad0a0c8d256550f0eb81f", features = ["macos-desktop"] }
 security-framework = "3.7"
 objc2 = "0.6"
