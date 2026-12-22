@@ -33,9 +33,13 @@ async fn bootstrap(temp: &Path) -> Result<PathBuf> {
         ])
         .arg(&archive)
         .arg(ARCHIVE);
-    run(download, None, FETCH_ERROR).await?;
-    let bytes = tokio::fs::read(&archive).await.map_err(|_| FETCH_ERROR)?;
+    let step = "voice setup · fetch uv";
+    run(step, download, None, FETCH_ERROR).await?;
+    let bytes = tokio::fs::read(&archive)
+        .await
+        .map_err(logged(step, FETCH_ERROR))?;
     if hex::encode(Sha256::digest(bytes)) != SHA256 {
+        note(step, "wrong checksum");
         return Err("Voice installer verification failed. Retry the download.");
     }
     let mut extract = installer(Path::new("/usr/bin/tar"));
@@ -45,12 +49,13 @@ async fn bootstrap(temp: &Path) -> Result<PathBuf> {
         .arg("-C")
         .arg(temp)
         .arg(MEMBER);
-    run(extract, None, FETCH_ERROR).await?;
+    run("voice setup · extract uv", extract, None, FETCH_ERROR).await?;
     Ok(temp.join(MEMBER))
 }
 
 pub(super) async fn install(files: &Installation, progress: &impl Fn(Progress)) -> Result<()> {
-    let temp = tempfile::tempdir().map_err(|_| RUNTIME_ERROR)?;
+    let temp =
+        tempfile::tempdir().map_err(logged("voice setup · temporary folder", RUNTIME_ERROR))?;
     let uv = match uv_path() {
         Some(uv) => uv,
         None => {
@@ -69,29 +74,38 @@ pub(super) async fn install(files: &Installation, progress: &impl Fn(Progress)) 
             "--allow-existing",
         ])
         .arg(&files.managed);
-    run(create, None, RUNTIME_ERROR).await?;
+    run("voice setup · uv venv", create, None, RUNTIME_ERROR).await?;
     progress(Progress::Stage("Installing the local speech runtime…"));
     let mut pip = installer(&uv);
     pip.args(["pip", "install", "--no-config", "--python"])
         .arg(&files.python)
         .args(["--only-binary", ":all:", "--require-hashes", "-r", "-"]);
-    run(pip, Some(REQUIREMENTS), RUNTIME_ERROR).await?;
-    fs::write(files.managed.join(".installed"), RUNTIME).map_err(|_| RUNTIME_ERROR)
+    run(
+        "voice setup · uv pip install",
+        pip,
+        Some(REQUIREMENTS),
+        RUNTIME_ERROR,
+    )
+    .await?;
+    fs::write(files.managed.join(".installed"), RUNTIME)
+        .map_err(logged("voice setup · .installed", RUNTIME_ERROR))
 }
 
-async fn run(mut command: Command, input: Option<&[u8]>, error: &'static str) -> Result<()> {
-    let mut child = command.stdin(Stdio::piped()).spawn().map_err(|_| error)?;
+async fn run(
+    step: &str,
+    mut command: Command,
+    input: Option<&[u8]>,
+    shown: &'static str,
+) -> Result<()> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(logged(step, shown))?;
     if let Some(input) = input {
-        let mut stdin = child.stdin.take().ok_or(error)?;
-        stdin.write_all(input).await.map_err(|_| error)?;
+        let mut stdin = child.stdin.take().ok_or(shown)?;
+        stdin.write_all(input).await.map_err(logged(step, shown))?;
     }
-    child
-        .wait()
-        .await
-        .map_err(|_| error)?
-        .success()
-        .then_some(())
-        .ok_or(error)
+    succeeded(step, child, shown).await
 }
 
 fn uv_path() -> Option<PathBuf> {

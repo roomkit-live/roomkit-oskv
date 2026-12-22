@@ -18,6 +18,7 @@ The desktop application owns the user experience, the current task and consent. 
 | macOS mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session/` and `confirmation.rs` |
 | [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
+| Technical cause of a failure, without private content | OSKV `cause.rs` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
 
 ## Pointer and replies

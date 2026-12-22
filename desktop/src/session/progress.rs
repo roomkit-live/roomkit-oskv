@@ -1,19 +1,35 @@
 //! A turn can be arbitrarily long. Keep a bounded, local sample of recent
 //! foreground states and the actual inputs that followed them. These samples
 //! never authorize an input and are never sent to the model.
-use crate::{action::Action, config::Result, frames::Frame};
+use crate::{action::Action, frames::Frame};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
 
 const HISTORY: usize = 16;
-const STALLED: &str = "Paused. Gestures are no longer making progress.";
-const LOOP: &str = "Paused. Repeated gestures return to the same screen.";
-pub(super) const SCROLL_LOOP: &str =
-    "Paused to avoid scrolling back and forth. Which way should I scroll?";
 const IDLE: &str = "Paused. No visible change for 30 seconds.";
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Why the next gestures would not make progress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Stuck {
+    ScrollReversal,
+    Loop,
+    Stalled,
+}
+
+impl From<Stuck> for &'static str {
+    fn from(stuck: Stuck) -> Self {
+        match stuck {
+            Stuck::ScrollReversal => {
+                "Paused to avoid scrolling back and forth. Which way should I scroll?"
+            }
+            Stuck::Loop => "Paused. Repeated gestures return to the same screen.",
+            Stuck::Stalled => "Paused. Gestures are no longer making progress.",
+        }
+    }
+}
 
 struct View {
     pid: i32,
@@ -118,7 +134,7 @@ impl Progress {
         }
     }
 
-    fn next_scroll(&self, frame: &Frame, actions: &[Action]) -> Result<Option<Scroll>> {
+    fn next_scroll(&self, frame: &Frame, actions: &[Action]) -> Result<Option<Scroll>, Stuck> {
         let [Action::Scroll { x, y, lines }] = actions else {
             return Ok(None);
         };
@@ -134,7 +150,7 @@ impl Progress {
         if let Some(last) = previous {
             let reversing = last.down != down;
             if reversing && last.corrected {
-                return Err(SCROLL_LOOP);
+                return Err(Stuck::ScrollReversal);
             }
             corrected = last.corrected || reversing;
         }
@@ -147,7 +163,7 @@ impl Progress {
 
     // A batch can contain intentional repeats, e.g. digits on a keypad.
     // Check before pointing or showing approval. Only retain successful steps.
-    pub(crate) fn propose(&self, frame: &Frame, actions: &[Action]) -> Result<Step> {
+    pub(crate) fn propose(&self, frame: &Frame, actions: &[Action]) -> Result<Step, Stuck> {
         let proposed = Step {
             scroll: self.next_scroll(frame, actions)?,
             view: View::from(frame),
@@ -159,7 +175,7 @@ impl Progress {
             if proposed.matches(&self.steps[last])
                 && (last..n).all(|i| self.steps[i].matches(&self.steps[i - period]))
             {
-                return Err(LOOP);
+                return Err(Stuck::Loop);
             }
         }
         if n >= 5
@@ -170,7 +186,7 @@ impl Progress {
                 .take(5)
                 .all(|s| proposed.view.matches(&s.view))
         {
-            return Err(STALLED);
+            return Err(Stuck::Stalled);
         }
         Ok(proposed)
     }
@@ -183,7 +199,7 @@ impl Progress {
     }
 
     #[cfg(test)]
-    fn input(&mut self, frame: &Frame, actions: &[Action]) -> Result<()> {
+    fn input(&mut self, frame: &Frame, actions: &[Action]) -> Result<(), Stuck> {
         let step = self.propose(frame, actions)?;
         self.commit(step);
         Ok(())
@@ -191,7 +207,7 @@ impl Progress {
 
     // A passive observation cannot use up the input history. Keep the
     // original reference until an actual change, including across requests.
-    pub(super) fn observe(&mut self, frame: &Frame) -> Result<bool> {
+    pub(super) fn observe(&mut self, frame: &Frame) -> crate::config::Result<bool> {
         let view = View::from(frame);
         // A flashing indicator or a short animation can alternate between
         // the same views while the actual task remains blocked.
@@ -284,7 +300,7 @@ mod tests {
         for i in 4..=5 {
             assert_eq!(
                 track.input(&frame(i), std::slice::from_ref(&again)),
-                Err(SCROLL_LOOP)
+                Err(Stuck::ScrollReversal)
             );
         }
         assert_eq!(track.steps.len(), 2);
@@ -302,7 +318,10 @@ mod tests {
         track.propose(&frame(30), &[scroll(3)]).unwrap();
         track.input(&frame(31), &[scroll(-4)]).unwrap();
         track.input(&frame(32), &[scroll(2)]).unwrap();
-        assert_eq!(track.input(&frame(33), &[scroll(-1)]), Err(SCROLL_LOOP));
+        assert_eq!(
+            track.input(&frame(33), &[scroll(-1)]),
+            Err(Stuck::ScrollReversal)
+        );
         let mut other = frame(34);
         other.screen.windows[0].id += 1;
         track.input(&other, &[scroll(-1)]).unwrap();
@@ -343,7 +362,7 @@ mod tests {
             track.observe(&frame(1)).unwrap();
             track.input(&frame(2), &[click(x + 25)]).unwrap();
         }
-        assert_eq!(track.input(&frame(1), &[click(49)]), Err(LOOP));
+        assert_eq!(track.input(&frame(1), &[click(49)]), Err(Stuck::Loop));
         assert_eq!(track.steps.len(), 4);
         assert!(track.input(&frame(3), &[click(49)]).is_ok());
     }
@@ -355,12 +374,12 @@ mod tests {
         track.input(&frame(1), &batch).unwrap();
         assert_eq!(track.steps.len(), 1);
         track.input(&frame(1), &batch).unwrap();
-        assert_eq!(track.input(&frame(1), &batch), Err(LOOP));
+        assert_eq!(track.input(&frame(1), &batch), Err(Stuck::Loop));
         let mut track = Progress::default();
         for x in [20, 30, 40, 50, 60] {
             track.input(&frame(0), &[click(x)]).unwrap();
         }
-        assert_eq!(track.input(&frame(0), &[click(80)]), Err(STALLED));
+        assert_eq!(track.input(&frame(0), &[click(80)]), Err(Stuck::Stalled));
     }
 
     #[test]

@@ -58,9 +58,17 @@ impl Installation {
         }
     }
 
-    async fn verify_weights(&self, progress: &impl Fn(Progress)) -> Result<()> {
+    // Speech recognition is built into OSKV. Only the model can be damaged.
+    pub(super) fn runtime_broken(&self, _: &ChannelError) -> bool {
+        false
+    }
+    pub(super) fn discard_runtime(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn verify_weights(&self, progress: &impl Fn(Progress)) -> Outcome {
         match verify(&self.weights, progress).await {
-            Err(_) if self.custom => Err(CUSTOM_ERROR),
+            Err(_) if self.custom => Err(CUSTOM_ERROR.into()),
             result => result,
         }
     }
@@ -69,7 +77,7 @@ impl Installation {
         &self,
         operation: Operation,
         progress: &impl Fn(Progress),
-    ) -> Result<()> {
+    ) -> Outcome {
         if self.custom
             || operation == Operation::Check
             || (operation == Operation::Install && self.weights_present())
@@ -78,45 +86,64 @@ impl Installation {
             return self.verify_weights(progress).await;
         }
         let dir = self.weights.parent().ok_or(MODEL_ERROR)?;
-        fs::create_dir_all(dir).map_err(|_| MODEL_ERROR)?;
-        let temporary = tempfile::NamedTempFile::new_in(dir).map_err(|_| MODEL_ERROR)?;
+        fs::create_dir_all(dir).map_err(logged("voice setup · model folder", MODEL_ERROR))?;
+        let temporary = tempfile::NamedTempFile::new_in(dir)
+            .map_err(logged("voice setup · model file", MODEL_ERROR))?;
         let (file, path) = temporary.into_parts();
         download(tokio::fs::File::from_std(file), progress).await?;
         // Keep incomplete or corrupt downloads out of the shared RoomKit cache.
         verify(&path, progress).await?;
-        path.persist(&self.weights).map_err(|_| MODEL_ERROR)?;
+        path.persist(&self.weights)
+            .map_err(|failed| logged("voice setup · model file", MODEL_ERROR)(failed.error))?;
         Ok(())
     }
 }
 
 async fn download(mut file: tokio::fs::File, progress: &impl Fn(Progress)) -> Result<()> {
     progress(Progress::Download(0));
-    let tls = roomkit_providers_http::tls_config().map_err(|_| RUNTIME_ERROR)?;
+    let tls = roomkit_providers_http::tls_config().map_err(|_| {
+        report(
+            "voice setup · download",
+            "no TLS configuration",
+            RUNTIME_ERROR,
+        )
+    })?;
     let client = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .https_only(true)
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
         .build()
-        .map_err(|_| RUNTIME_ERROR)?;
+        .map_err(logged("voice setup · download", RUNTIME_ERROR))?;
     let mut response = client
         .get(URL)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| RUNTIME_ERROR)?;
-    let mut report = weight_progress(Progress::Download, progress);
+        .map_err(logged("voice setup · download", RUNTIME_ERROR))?;
+    let mut meter = weight_progress(Progress::Download, progress);
     let mut bytes = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| RUNTIME_ERROR)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(logged("voice setup · download", RUNTIME_ERROR))?
+    {
         bytes += chunk.len() as u64;
         if bytes > WEIGHT_BYTES {
-            return Err(MODEL_ERROR);
+            break;
         }
-        file.write_all(&chunk).await.map_err(|_| MODEL_ERROR)?;
-        report(bytes);
+        file.write_all(&chunk)
+            .await
+            .map_err(logged("voice setup · model file", MODEL_ERROR))?;
+        meter(bytes);
     }
-    file.flush().await.map_err(|_| MODEL_ERROR)?;
-    (bytes == WEIGHT_BYTES).then_some(()).ok_or(MODEL_ERROR)
+    file.flush()
+        .await
+        .map_err(logged("voice setup · model file", MODEL_ERROR))?;
+    if bytes != WEIGHT_BYTES {
+        return Err(report("voice setup · download", "wrong size", MODEL_ERROR));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -132,10 +159,15 @@ mod tests {
         };
         fs::write(&files.weights, "partial").unwrap();
         assert_eq!(
-            files.prepare(Operation::Repair, &|_| panic!()).await,
-            Err(CUSTOM_ERROR)
+            files
+                .prepare(Operation::Repair(Part::Model), &|_| panic!())
+                .await,
+            Err(CUSTOM_ERROR.into())
         );
         assert_eq!(fs::read(&files.weights).unwrap(), b"partial");
-        assert_eq!(verify(&files.weights, &|_| {}).await, Err(CHECKSUM));
+        assert_eq!(
+            verify(&files.weights, &|_| {}).await,
+            Err(Failure::Damaged(Part::Model))
+        );
     }
 }

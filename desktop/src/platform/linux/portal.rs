@@ -1,6 +1,9 @@
 //! One user grant covers the monitor, pointer and keyboard. Only the desktop
 //! can issue a replacement token or restore a previous grant.
-use crate::config::{Profile, Result};
+use crate::{
+    cause::{logged, report},
+    config::{Profile, Result},
+};
 use futures_util::StreamExt;
 use std::{collections::HashMap, io::Write, path::PathBuf, time::Duration};
 use zbus::{
@@ -97,7 +100,7 @@ fn save_token(token: Option<String>) -> Option<()> {
 async fn proxy(bus: &Connection, path: &str, interface: &'static str) -> Result<Proxy<'static>> {
     Proxy::new_owned(bus.clone(), PORTAL, path.to_owned(), interface)
         .await
-        .map_err(|_| UNAVAILABLE)
+        .map_err(logged(format_args!("portal · {interface}"), UNAVAILABLE))
 }
 
 // Subscribe before making the call. The portal can reply before the method
@@ -108,10 +111,12 @@ async fn request(
     method: &str,
     mut options: Options<'_>,
 ) -> Result<Properties> {
+    let step = format!("portal · {method}");
+    let unexpected = |cause| report(&step, cause, UNAVAILABLE);
     let bus = service.connection();
     let sender = bus
         .unique_name()
-        .ok_or(UNAVAILABLE)?
+        .ok_or_else(|| unexpected("no bus name"))?
         .trim_start_matches(':')
         .replace('.', "_");
     let token = format!("oskv_{method}");
@@ -120,48 +125,55 @@ async fn request(
     let mut responses = request
         .receive_signal("Response")
         .await
-        .map_err(|_| UNAVAILABLE)?;
+        .map_err(logged(&step, UNAVAILABLE))?;
     options.insert("handle_token", Value::from(token));
     let handle: OwnedObjectPath = match path {
         None => service.call(method, &(options,)).await,
         Some(path) if method == "Start" => service.call(method, &(path, "", options)).await,
         Some(path) => service.call(method, &(path, options)).await,
     }
-    .map_err(|_| UNAVAILABLE)?;
+    .map_err(logged(&step, UNAVAILABLE))?;
     if handle.as_str() != expected {
-        return Err(UNAVAILABLE);
+        return Err(unexpected("unexpected request handle"));
     }
-    let message = responses.next().await.ok_or(UNAVAILABLE)?;
-    let (code, results): (u32, Properties) =
-        message.body().deserialize().map_err(|_| UNAVAILABLE)?;
-    if code != 0 {
-        return Err(DENIED);
+    let message = responses.next().await;
+    let message = message.ok_or_else(|| unexpected("no response"))?;
+    let (code, results): (u32, Properties) = message
+        .body()
+        .deserialize()
+        .map_err(logged(&step, UNAVAILABLE))?;
+    match code {
+        0 => Ok(results),
+        1 => Err(report(&step, "cancelled in the system dialog", DENIED)),
+        _ => Err(report(&step, format_args!("response {code}"), DENIED)),
     }
-    Ok(results)
 }
 
 impl Portal {
     pub async fn connect(
         token: Option<String>,
     ) -> Result<(Self, zbus::proxy::SignalStream<'static>)> {
-        let bus = Connection::session().await.map_err(|_| UNAVAILABLE)?;
+        let bus = Connection::session()
+            .await
+            .map_err(logged("portal · session bus", UNAVAILABLE))?;
         let remote = proxy(&bus, ROOT, REMOTE).await?;
         let cast = proxy(&bus, ROOT, CAST).await?;
         let version: u32 = remote
             .get_property("version")
             .await
-            .map_err(|_| UNAVAILABLE)?;
+            .map_err(logged("portal · version", UNAVAILABLE))?;
         let options = Options::from([("session_handle_token", Value::from("oskv"))]);
         let mut created = request(&remote, None, "CreateSession", options).await?;
-        let path = String::try_from(created.remove("session_handle").ok_or(UNAVAILABLE)?)
-            .ok()
+        let path = created
+            .remove("session_handle")
+            .and_then(|handle| String::try_from(handle).ok())
             .and_then(|s| OwnedObjectPath::try_from(s).ok())
-            .ok_or(UNAVAILABLE)?;
+            .ok_or_else(|| report("portal · CreateSession", "no session handle", UNAVAILABLE))?;
         let session = proxy(&bus, &path, SESSION).await?;
         let closed = session
             .receive_signal("Closed")
             .await
-            .map_err(|_| UNAVAILABLE)?;
+            .map_err(logged("portal · Closed", UNAVAILABLE))?;
         let mut devices = Options::from([("types", Value::from(DEVICES))]);
         if version >= 2 {
             devices.insert("persist_mode", Value::from(2u32));
@@ -182,7 +194,8 @@ impl Portal {
         let token = results
             .remove("restore_token")
             .and_then(|t| String::try_from(t).ok());
-        let monitor = Monitor::selected(results).ok_or(DENIED)?;
+        let monitor = Monitor::selected(results)
+            .ok_or_else(|| report("portal · Start", "no usable monitor", DENIED))?;
         save_token(token);
         Ok((
             Self {
@@ -203,8 +216,8 @@ impl Portal {
                 cast.call("OpenPipeWireRemote", &(&self.path, Options::new())),
             )
             .await
-            .map_err(|_| UNAVAILABLE)?
-            .map_err(|_| UNAVAILABLE)?;
+            .map_err(logged("portal · OpenPipeWireRemote", UNAVAILABLE))?
+            .map_err(logged("portal · OpenPipeWireRemote", UNAVAILABLE))?;
             Ok(fd.into())
         })
     }

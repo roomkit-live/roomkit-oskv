@@ -1,6 +1,7 @@
 //! Secrets never enter the preferences file, CLI arguments or diagnostics.
 mod connections;
 mod store;
+use crate::cause::logged;
 pub use connections::{Connection, ConnectionId, Preset, validate_compatible_model};
 use directories::ProjectDirs;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -37,7 +38,7 @@ impl Provider {
         }
     }
     fn entry(self) -> Result<Entry> {
-        Entry::new(SERVICE, self.account()).map_err(|_| VAULT_ERROR)
+        Entry::new(SERVICE, self.account()).map_err(logged("keychain · open", VAULT_ERROR))
     }
     pub fn saved(self) -> Result<bool> {
         #[cfg(target_os = "macos")]
@@ -52,12 +53,14 @@ impl Provider {
     }
     pub fn save(self, value: &str) -> Result<()> {
         validate(value)?;
-        self.entry()?.set_password(value).map_err(|_| VAULT_ERROR)
+        self.entry()?
+            .set_password(value)
+            .map_err(logged("keychain · save", VAULT_ERROR))
     }
     pub fn remove(self) -> Result<()> {
         match self.entry()?.delete_credential() {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
-            Err(_) => Err(VAULT_ERROR),
+            Err(error) => Err(logged("keychain · remove", VAULT_ERROR)(error)),
         }
     }
 }
@@ -70,8 +73,8 @@ fn present(service: &str, account: &str) -> Result<bool> {
         item::{ItemClass, ItemSearchOptions},
         os::macos::keychain::{SecKeychain, SecPreferencesDomain},
     };
-    let login =
-        SecKeychain::default_for_domain(SecPreferencesDomain::User).map_err(|_| VAULT_ERROR)?;
+    let login = SecKeychain::default_for_domain(SecPreferencesDomain::User)
+        .map_err(logged("keychain · open", VAULT_ERROR))?;
     match ItemSearchOptions::new()
         .keychains(&[login])
         .class(ItemClass::generic_password())
@@ -82,7 +85,7 @@ fn present(service: &str, account: &str) -> Result<bool> {
     {
         Ok(_) => Ok(true),
         Err(e) if e.code() == -25300 => Ok(false), // errSecItemNotFound
-        Err(_) => Err(VAULT_ERROR),
+        Err(e) => Err(logged("keychain · search", VAULT_ERROR)(e)),
     }
 }
 pub fn validate(value: &str) -> Result<()> {
@@ -95,7 +98,7 @@ fn read(entry: &Entry) -> Result<Option<Secret>> {
     match entry.get_password() {
         Ok(value) => Ok(Some(Zeroizing::new(value))),
         Err(Error::NoEntry) => Ok(None),
-        Err(_) => Err(VAULT_ERROR),
+        Err(error) => Err(logged("keychain · read", VAULT_ERROR)(error)),
     }
 }
 
@@ -234,8 +237,9 @@ impl Profile {
     }
     pub fn open() -> Result<Self> {
         let dir = Self::directory()?;
-        fs::create_dir_all(&dir).map_err(|_| FILE_ERROR)?;
-        let file = File::create(dir.join("session.lock")).map_err(|_| FILE_ERROR)?;
+        fs::create_dir_all(&dir).map_err(logged("settings folder", FILE_ERROR))?;
+        let file = File::create(dir.join("session.lock"))
+            .map_err(logged("settings · session.lock", FILE_ERROR))?;
         fs2::FileExt::try_lock_exclusive(&file).map_err(|_| "OSKV is already open.")?;
         Ok(Self {
             dir,
@@ -266,7 +270,7 @@ impl Profile {
             self.dir.join("review"),
             if review { "manual" } else { "automatic" },
         )
-        .map_err(|_| FILE_ERROR)
+        .map_err(logged("settings · review", FILE_ERROR))
     }
 }
 #[cfg(test)]

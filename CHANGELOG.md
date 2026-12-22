@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- When something fails, OSKV now writes the technical cause on its error output, for example a refused screen share or a timeout, even without the debug launcher. The lines start with `OSKV failure` and hold no private content.
+- On macOS, **Repair** now reinstalls the private voice runtime when the voice test fails with complete files. **Retry** kept the damaged runtime and failed again.
 - Local telemetry now records the reasoning effort of each model request next to its model and token counts.
 - On Linux, local telemetry now goes to `~/.local/state/oskv/telemetry` beside the debug logs, instead of `~/Library/Logs/OSKV/telemetry`. Earlier files stay where they are.
 - Local telemetry files now name the build, the platform and whether gesture review was on, so traces from two builds can be compared. `scripts/telemetry.py` still reads older files.

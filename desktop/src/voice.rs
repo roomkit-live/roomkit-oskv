@@ -1,5 +1,6 @@
 //! An explicit microphone session spans successive utterances. A pause ends
 //! only the current utterance. Dropping Mic closes the capture stream.
+use crate::cause::report;
 use crate::config::Result;
 use crate::providers::MIC_ERROR as ERROR;
 use earshot::{Detector, FRAME_SIZE};
@@ -49,7 +50,7 @@ impl Mic {
                 }),
                 Default::default(),
             )
-            .map_err(|_| ERROR)?;
+            .map_err(|error| report("microphone · subscribe", error, ERROR))?;
         let mic = Self {
             source,
             subscription,
@@ -60,7 +61,9 @@ impl Mic {
             captured: std::time::Instant::now(),
             level: 0.,
         };
-        mic.source.start().map_err(|_| ERROR)?;
+        mic.source
+            .start()
+            .map_err(|error| report("microphone · start", error, ERROR))?;
         Ok(mic)
     }
     #[cfg(test)]
@@ -78,7 +81,7 @@ impl Mic {
     }
     pub fn tick(&mut self) -> Result<Option<Utterance>> {
         if !self.subscription.active() {
-            return Err(ERROR);
+            return Err(report("microphone", "capture stopped", ERROR));
         }
         // The last callback can straddle a boundary between two commands.
         if self.speech.advance()? {
@@ -95,7 +98,13 @@ impl Mic {
                 {
                     return Ok(None);
                 }
-                _ => return Err(ERROR),
+                Ok(_) => return Err(report("microphone", "empty block", ERROR)),
+                Err(TryRecvError::Empty) => {
+                    return Err(report("microphone", "no sound for 3 s", ERROR));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    return Err(report("microphone", "capture closed", ERROR));
+                }
             };
             self.last_sample = std::time::Instant::now();
             let samples = chunk

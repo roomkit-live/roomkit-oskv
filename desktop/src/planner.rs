@@ -2,6 +2,7 @@
 use crate::{
     action::{Action, ActionExt},
     caption::MAX_CHARS,
+    cause::report,
     config::Result,
     confirmation::{Confirmation, Effect, SheetResult},
     providers,
@@ -322,7 +323,7 @@ impl Planner {
                 ),
             )
             .await
-            .map_err(|_| INTERRUPTED)?
+            .map_err(|_| interrupted(trace, "timeout"))?
         }));
         drop(span);
         trace.account(
@@ -384,13 +385,26 @@ async fn read_decision(
                     ),
                     (_, Some(Decision::HangUp)) if !text.trim().is_empty() => Err(BAD),
                     (Some(reason), Some(action)) if &reason == tool_finish => Ok(action),
-                    _ => Err(INTERRUPTED),
+                    (reason, _) => {
+                        let reason = reason.map_or("no reason".into(), |r| format!("{r:?}"));
+                        Err(interrupted(trace, format_args!("ended with {reason}")))
+                    }
                 };
             }
             StreamEvent::ThinkingDelta(_) | StreamEvent::ToolCallDelta(_) => {}
         }
     }
-    Err(INTERRUPTED)
+    Err(interrupted(trace, "cut before its end"))
+}
+
+// A preview has little time and few tokens. The full request follows it, so a
+// lost preview is not a failure.
+fn interrupted(trace: &crate::telemetry::Trace, cause: impl std::fmt::Display) -> &'static str {
+    if trace.preview() {
+        INTERRUPTED
+    } else {
+        report("model response", cause, INTERRUPTED)
+    }
 }
 
 fn proposal(call: StreamToolCall) -> Result<Decision> {

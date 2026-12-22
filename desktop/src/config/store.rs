@@ -2,6 +2,7 @@
 //! they could select another provider, and saving them would destroy what the
 //! user wrote. Report the damage and wait for a decision.
 use super::{Connections, FILE_ERROR, Preferences, Result};
+use crate::cause::{Cause, logged, note};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File},
@@ -26,7 +27,9 @@ impl Damaged {
     pub(super) fn set_aside(&self, dir: &Path) -> Result<()> {
         for name in &self.files {
             match fs::rename(dir.join(name), unused_copy(dir, name)?) {
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(FILE_ERROR),
+                Err(error) if error.kind() != ErrorKind::NotFound => {
+                    return Err(report_file(name)(error));
+                }
                 _ => {}
             }
         }
@@ -51,7 +54,7 @@ impl Preferences {
         let (mut prefs, general) = match read::<Self>(dir, GENERAL) {
             Ok(saved) => {
                 let prefs = saved.unwrap_or_default();
-                let valid = prefs.validate_general().is_ok();
+                let valid = usable(GENERAL, prefs.validate_general());
                 (prefs, valid)
             }
             Err(()) => (Self::default(), false),
@@ -62,16 +65,16 @@ impl Preferences {
         let separate = read::<Connections>(dir, CONNECTIONS);
         // Older builds kept the connections inside the general file.
         let inline = matches!(separate, Ok(None));
+        let source = if inline { GENERAL } else { CONNECTIONS };
         let connections = match separate {
             Ok(saved) => {
                 if let Some(saved) = saved {
                     prefs.connections = saved;
                 }
-                prefs.validate_connections().is_ok()
+                usable(source, prefs.validate_connections())
             }
             Err(()) => false,
         };
-        let source = if inline { GENERAL } else { CONNECTIONS };
         if !connections && !files.contains(&source) {
             files.push(source);
         }
@@ -106,25 +109,41 @@ fn writable(dir: &Path) -> Result<()> {
     Preferences::read(dir).map(|_| ()).map_err(|_| UNREADABLE)
 }
 
+fn usable(name: &str, checked: Result<()>) -> bool {
+    checked
+        .inspect_err(|reason| note(format_args!("settings · {name}"), reason))
+        .is_ok()
+}
+
+fn report_file(name: &str) -> impl FnOnce(std::io::Error) -> &'static str {
+    logged(format!("settings · {name}"), FILE_ERROR)
+}
+
 fn read<T: DeserializeOwned>(dir: &Path, name: &str) -> std::result::Result<Option<T>, ()> {
     match fs::read(dir.join(name)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| ()),
+        Ok(bytes) => serde_json::from_slice::<T>(&bytes)
+            .map(Some)
+            .map_err(|error| note(format_args!("settings · {name}"), error.cause())),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(()),
+        Err(error) => {
+            note(format_args!("settings · {name}"), error.cause());
+            Err(())
+        }
     }
 }
 
 fn write(dir: &Path, name: &str, settings: &impl Serialize) -> Result<()> {
     let tmp = dir.join(name).with_extension("tmp");
-    let bytes = serde_json::to_vec(settings).map_err(|_| FILE_ERROR)?;
+    let bytes = serde_json::to_vec(settings)
+        .map_err(logged(format_args!("settings · {name}"), FILE_ERROR))?;
     let mut options = File::options();
     options.write(true).truncate(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&tmp).map_err(|_| FILE_ERROR)?;
-    std::io::Write::write_all(&mut file, &bytes).map_err(|_| FILE_ERROR)?;
-    file.sync_all().map_err(|_| FILE_ERROR)?;
-    fs::rename(tmp, dir.join(name)).map_err(|_| FILE_ERROR)
+    let mut file = options.open(&tmp).map_err(report_file(name))?;
+    std::io::Write::write_all(&mut file, &bytes).map_err(report_file(name))?;
+    file.sync_all().map_err(report_file(name))?;
+    fs::rename(tmp, dir.join(name)).map_err(report_file(name))
 }
 
 #[cfg(test)]

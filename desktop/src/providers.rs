@@ -2,6 +2,7 @@
 mod catalog;
 
 use crate::{
+    cause::{Cause, logged, note, report},
     chatgpt,
     config::{Connection, Effort, Preferences, Preset, Provider, Result, Secret},
     usage::Access,
@@ -208,7 +209,7 @@ pub fn list_connection_models(profile: &Connection, token: Option<Secret>) -> Re
     crate::runtime().block_on(async {
         let models = tokio::time::timeout(Duration::from_secs(15), client.list_models())
             .await
-            .map_err(|_| "Model list timed out. Enter the ID manually.")?
+            .map_err(logged("model list", LIST_TIMEOUT))?
             .map_err(error)?;
         Ok(catalog::planning_models(
             Some(profile),
@@ -243,7 +244,7 @@ pub fn list_models() -> Result<Vec<Model>> {
             ))
         })
         .await
-        .map_err(|_| "Model list timed out. Enter the ID manually.")?
+        .map_err(logged("model list", LIST_TIMEOUT))?
     })
 }
 
@@ -285,6 +286,7 @@ fn desktop_config(mut config: OpenAiConfig, api: OpenAiApi) -> OpenAiConfig {
 }
 
 pub fn error(error: ProviderError) -> &'static str {
+    note("model provider", error.cause());
     match error.status_code {
         Some(401) => "Provider authentication failed. Check Settings.",
         Some(403 | 404) => "This account cannot access the selected model.",
@@ -293,6 +295,8 @@ pub fn error(error: ProviderError) -> &'static str {
         _ => "Provider unavailable. Check your connection and try again.",
     }
 }
+
+const LIST_TIMEOUT: &str = "Model list timed out. Enter the ID manually.";
 
 pub const SPEECH_ERROR: &str =
     "Local transcription unavailable. Check the speech runtime and model.";
@@ -306,34 +310,34 @@ pub async fn speech_for_capture(
     install
         .prepare(crate::speech_setup::Operation::Check, &|_| {})
         .await?;
-    speech(install)
+    speech(&install)
 }
 
-pub fn speech(install: crate::speech_setup::Installation) -> Result<impl SttProvider> {
+pub fn speech(install: &crate::speech_setup::Installation) -> Result<impl SttProvider + use<>> {
     let language =
         std::env::var("OSKV_STT_LANGUAGE").unwrap_or_else(|_| crate::i18n::language().into());
     #[cfg(target_os = "linux")]
     let local = TranscribeCppSttProvider::new(
-        install.weights,
+        install.weights.clone(),
         &TranscribeCppSttOptions {
             language,
             ..Default::default()
         },
     )
-    .map_err(|_| SPEECH_ERROR)?;
+    .map_err(|error| report("speech · configuration", error, SPEECH_ERROR))?;
     #[cfg(not(target_os = "linux"))]
     let local = MlxAudioSttProvider::new(
-        install.weights,
-        install.python,
+        install.weights.clone(),
+        install.python.clone(),
         MlxAudioSttOptions {
             language,
             ..Default::default()
         },
     )
-    .map_err(|_| SPEECH_ERROR)?;
+    .map_err(|error| report("speech · configuration", error, SPEECH_ERROR))?;
 
     StreamingSttAdapter::new(Arc::new(local), StreamingSttAdapterOptions::default())
-        .map_err(|_| SPEECH_ERROR)
+        .map_err(|error| report("speech · configuration", error, SPEECH_ERROR))
 }
 
 pub const MIC_ERROR: &str = "Microphone unavailable. Check audio input and permissions.";
@@ -344,7 +348,8 @@ pub fn microphone() -> Result<Arc<dyn AudioCaptureSource>> {
         backlog_seconds: 0.02,
         ..Default::default()
     };
-    let mic = LocalMicSource::new(config, None).map_err(|_| MIC_ERROR)?;
+    let mic = LocalMicSource::new(config, None)
+        .map_err(|error| report("microphone · configuration", error, MIC_ERROR))?;
     Ok(Arc::new(mic))
 }
 

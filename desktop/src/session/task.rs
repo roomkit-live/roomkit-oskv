@@ -2,7 +2,7 @@
 //! model, send its gestures and look again.
 use super::{
     Event, FOCUS, Outcome, PostInput, Progress, STOP, Step, Worker, foreground,
-    pending::PendingInput, progress, require_front,
+    pending::PendingInput, progress::Stuck, require_front,
 };
 use crate::{
     action::Action,
@@ -348,14 +348,15 @@ impl<'a> Task<'a> {
         }
         match self.progress.propose(frame, actions) {
             Ok(step) => self.step = Some(step),
-            Err(progress::SCROLL_LOOP) if self.pending.refreshes == 0 => {
+            Err(Stuck::ScrollReversal) if self.pending.refreshes == 0 => {
                 self.pending.refreshes += 1;
                 self.log.trace(format_args!("replan reason=ScrollReversal"));
                 self.model.record_scroll_reversal();
                 return Ok(false);
             }
-            Err(reason) => {
+            Err(stuck) => {
                 let sent = self.sent;
+                let reason: &str = stuck.into();
                 self.log
                     .trace(format_args!("pause sent={sent} reason={reason}"));
                 return Err(reason);

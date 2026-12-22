@@ -21,6 +21,7 @@ macro_rules! timing {
 
 mod action;
 mod caption;
+mod cause;
 mod chatgpt;
 mod config;
 mod confirmation;
@@ -72,6 +73,7 @@ fn linux_uses_the_real_profile_unless_demo_is_explicit() {
 }
 
 fn main() -> ExitCode {
+    std::sync::LazyLock::force(&timings::START);
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() > 1 {
         eprintln!("{}", i18n::tr("Expected one command. Use --help."));
@@ -101,7 +103,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
-                    eprintln!("{}", i18n::tr(error));
+                    eprintln!("{}", i18n::tr(error.into()));
                     ExitCode::FAILURE
                 }
             };

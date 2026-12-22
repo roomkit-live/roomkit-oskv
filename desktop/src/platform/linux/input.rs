@@ -1,6 +1,7 @@
 use super::{current, portal::Portal};
 use crate::{
     action::{Action, STALE},
+    cause::{logged, report},
     config::Result,
     platform::INTERRUPTED,
 };
@@ -29,12 +30,15 @@ impl Portal {
                 self.remote.call::<_, _, ()>(method, &body),
             )
             .await
-            .map_err(|_| FAILED)?
-            .map_err(|_| FAILED)
+            .map_err(logged(format_args!("input · {method}"), FAILED))?
+            .map_err(logged(format_args!("input · {method}"), FAILED))
         })
     }
     pub(super) fn motion(&self, point: (u32, u32)) -> Result<()> {
-        let motion = self.pointer.motion(point).ok_or(FAILED)?;
+        let motion = self
+            .pointer
+            .motion(point)
+            .ok_or_else(|| report("input · pointer", "no stream size yet", FAILED))?;
         let (x, y) = motion.absolute;
         self.notify(
             "NotifyPointerMotionAbsolute",

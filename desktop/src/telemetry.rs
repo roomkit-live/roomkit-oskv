@@ -1,6 +1,9 @@
 //! Opt-in, local RoomKit telemetry. A handle follows a particular command and
 //! inference across threads. There is no process-wide "current turn".
-use crate::config::Result;
+use crate::{
+    cause::{Cause, logged, note},
+    config::Result,
+};
 use roomkit::telemetry::{
     EndSpanOptions, RecordMetricOptions, SpanGuard, SpanKind, StartSpanOptions, TelemetryProvider,
     with_telemetry,
@@ -130,7 +133,7 @@ impl Recording {
         if !enabled {
             return Ok(Self::default());
         }
-        Self::in_dir(&directory()?, config).map_err(|_| ERROR)
+        Self::in_dir(&directory()?, config).map_err(logged("telemetry", ERROR))
     }
 
     pub(crate) fn in_dir(dir: &Path, config: Config) -> io::Result<Self> {
@@ -188,7 +191,8 @@ impl Recording {
                     )?;
                     out.flush()
                 };
-                if write().is_err() {
+                if let Err(error) = write() {
+                    note("telemetry", error.cause());
                     state.stopped.store(true, Relaxed);
                 }
             })?;
@@ -246,6 +250,10 @@ impl Trace {
         };
         trace.mark(event);
         trace
+    }
+
+    pub fn preview(&self) -> bool {
+        self.preview
     }
 
     pub fn account(

@@ -9,12 +9,13 @@ mod mlx;
 use mlx as backend;
 
 use crate::{
+    cause::{logged, note, report},
     config::{Profile, Result},
     providers,
 };
 pub use backend::{Installation, MODEL_DETAIL, MODEL_TITLE};
 use backend::{WEIGHT_BYTES, WEIGHT_SHA256};
-use roomkit::voice::SttProvider;
+use roomkit::{ChannelError, voice::SttProvider};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, time::Duration};
 use tokio::io::AsyncReadExt;
@@ -24,6 +25,42 @@ const MODEL_ERROR: &str = "Speech model incomplete. Check the download and avail
 const CUSTOM_ERROR: &str = "Check the custom speech paths. OSKV leaves those files unchanged.";
 
 pub const CHECKSUM: &str = "Speech model verification failed. Repair to download a fresh copy.";
+const BROKEN_RUNTIME: &str =
+    "Local transcription does not start. Repair to reinstall its private runtime.";
+
+/// What a repair replaces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Model,
+    Runtime,
+}
+
+/// A failed setup or test. It tells apart only what changes the next step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Failure {
+    /// The files look complete but do not work.
+    Damaged(Part),
+    Other(&'static str),
+}
+
+impl From<&'static str> for Failure {
+    fn from(message: &'static str) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<Failure> for &'static str {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Damaged(Part::Model) => CHECKSUM,
+            Failure::Damaged(Part::Runtime) => BROKEN_RUNTIME,
+            Failure::Other(message) => message,
+        }
+    }
+}
+
+pub type Outcome = std::result::Result<(), Failure>;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Progress {
     Stage(&'static str),
@@ -52,18 +89,23 @@ impl Progress {
 pub enum Operation {
     Install,
     Check,
-    Repair,
+    Repair(Part),
 }
 
-async fn verify(path: &Path, progress: &impl Fn(Progress)) -> Result<()> {
+async fn verify(path: &Path, progress: &impl Fn(Progress)) -> Outcome {
     progress(Progress::Verify(0));
-    let mut file = tokio::fs::File::open(path).await.map_err(|_| MODEL_ERROR)?;
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(logged("voice setup · open the model", MODEL_ERROR))?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0; 1024 * 1024];
     let mut read = 0;
     let mut report = weight_progress(Progress::Verify, progress);
     loop {
-        let size = file.read(&mut buffer).await.map_err(|_| MODEL_ERROR)?;
+        let size = file
+            .read(&mut buffer)
+            .await
+            .map_err(logged("voice setup · read the model", MODEL_ERROR))?;
         if size == 0 {
             break;
         }
@@ -72,7 +114,8 @@ async fn verify(path: &Path, progress: &impl Fn(Progress)) -> Result<()> {
         report(read);
     }
     if hex::encode(digest.finalize()) != WEIGHT_SHA256 {
-        return Err(CHECKSUM);
+        note("voice setup · model", "wrong checksum");
+        return Err(Failure::Damaged(Part::Model));
     }
     Ok(())
 }
@@ -89,23 +132,36 @@ fn weight_progress(stage: fn(u8) -> Progress, progress: &impl Fn(Progress)) -> i
     }
 }
 
-pub async fn check(operation: Operation, progress: impl Fn(Progress)) -> Result<()> {
-    let files = Installation::discover()?;
+pub async fn check(operation: Operation, progress: impl Fn(Progress)) -> Outcome {
+    let mut files = Installation::discover()?;
     // The optional CLI and the GUI share the same environment.
     let root = Profile::directory()?.join("voice");
-    fs::create_dir_all(&root).map_err(|_| RUNTIME_ERROR)?;
-    let lock = fs::File::create(root.join("setup.lock")).map_err(|_| RUNTIME_ERROR)?;
+    fs::create_dir_all(&root).map_err(logged("voice setup · folder", RUNTIME_ERROR))?;
+    let lock = fs::File::create(root.join("setup.lock"))
+        .map_err(logged("voice setup · setup.lock", RUNTIME_ERROR))?;
     fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| "Voice setup is already running.")?;
+    if operation == Operation::Repair(Part::Runtime) {
+        files.discard_runtime()?;
+    }
     files.prepare(operation, &progress).await?;
     progress(Progress::Stage(
         "Testing local transcription without the microphone…",
     ));
-    let provider = providers::speech(files)?;
+    let provider = providers::speech(&files)?;
     let result = tokio::time::timeout(Duration::from_secs(120), provider.warmup()).await;
     let _ = provider.close().await;
-    result
-        .map_err(|_| providers::SPEECH_ERROR)?
-        .map_err(|_| providers::SPEECH_ERROR)
+    let error = match result.map_err(logged("voice test", providers::SPEECH_ERROR))? {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    note("voice test", &error);
+    // If a new runtime fails too, offer a retry before another repair.
+    let repaired = operation == Operation::Repair(Part::Runtime);
+    Err(if !repaired && files.runtime_broken(&error) {
+        Failure::Damaged(Part::Runtime)
+    } else {
+        Failure::Other(providers::SPEECH_ERROR)
+    })
 }
 
 #[cfg(test)]

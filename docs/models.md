@@ -77,8 +77,8 @@ The Hugging Face client retrieves missing files from [the pinned 6-bit model](ht
 - For a custom environment set `ROOMKIT_MLX_AUDIO_PYTHON` to an absolute, trusted Python executable. Set `OSKV_STT_MODEL_DIR` to an absolute directory containing the complete, trusted model snapshot. OSKV leaves custom paths untouched and skips the default checksum for custom weights.
 - Set `OSKV_LANGUAGE=en` or `OSKV_LANGUAGE=fr` to override the system language. Set `OSKV_STT_LANGUAGE` to choose the speech recognition language independently.
 
-**Test voice** checks the installed files offline. If a download fails, check your network and free space and choose **Retry**. If the default weights fail verification, **Repair** downloads fresh weights into the shared cache. Custom model paths are never repaired automatically.
+**Test voice** checks the installed files offline. If a download fails, check your network and free space and choose **Retry**. If the default weights fail verification, **Repair** downloads fresh weights into the shared cache. On macOS, if the files are complete but the test fails, **Repair** reinstalls OSKV's private Python runtime and keeps the model. Custom paths and runtimes installed by other applications are never changed.
 
-For a terminal setup, use `./oskv setup-voice` to install missing components or `./oskv check-voice` to run the offline check. Both use the same installer and verification code as Settings.
+For a terminal setup, use `./oskv setup-voice` to install missing components or `./oskv check-voice` to run the offline check. Both use the same installer and verification code as Settings. To repair damaged files, open **Settings → Voice input** and choose **Test voice**, then **Repair**.
 
 A cold start can take time. The app waits for recognition to be ready before opening the microphone. After the model is installed, voice recognition runs locally. The selected planning provider receives the transcript.

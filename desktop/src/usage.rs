@@ -1,5 +1,6 @@
 //! Cost estimates use RoomKit's normalized counters and the price of each
 //! request, before aggregation. No provider metadata or command text is kept.
+use crate::cause::{Cause, note};
 use chrono::{Days, Local, NaiveDate};
 use roomkit::model::Metadata;
 use roomkit_ai::DynAiProvider;
@@ -11,6 +12,8 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     thread,
 };
+
+const HISTORY: &str = "usage history";
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -196,14 +199,26 @@ impl State {
                     let old = state.days.len();
                     state.days.retain(|day, _| *day >= first_day(today));
                     if old != state.days.len() {
-                        state.error = state.save(path).is_err();
+                        state.error = !state.saved(path);
                     }
                 }
-                Err(_) => state.error = true,
+                Err(error) => {
+                    note(HISTORY, error.cause());
+                    state.error = true;
+                }
             },
-            Err(e) => state.error = e.kind() != io::ErrorKind::NotFound,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                note(HISTORY, error.cause());
+                state.error = true;
+            }
         }
         state
+    }
+
+    fn saved(&self, path: &Path) -> bool {
+        let result = self.save(path);
+        result.inspect_err(|e| note(HISTORY, e.cause())).is_ok()
     }
 
     fn save(&self, path: &Path) -> io::Result<()> {
@@ -241,7 +256,7 @@ impl State {
             }
             Message::Stop => return,
         }
-        self.error = self.save(path).is_err();
+        self.error = !self.saved(path);
     }
 
     pub fn report(&self, period: Period, today: NaiveDate) -> Report {

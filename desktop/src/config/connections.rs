@@ -1,5 +1,6 @@
 //! Named connections. Only manual connections can choose an arbitrary server.
 use super::{Entry, Error, Preferences, Result, SERVICE, Secret, VAULT_ERROR, read, validate};
+use crate::cause::logged;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::{Host, Url};
@@ -141,7 +142,7 @@ impl Connection {
         Ok(format!("{namespace}-{}-{}", self.id, hex::encode(digest)))
     }
     fn entry(&self) -> Result<Entry> {
-        Entry::new(SERVICE, &self.account()?).map_err(|_| VAULT_ERROR)
+        Entry::new(SERVICE, &self.account()?).map_err(logged("keychain · open", VAULT_ERROR))
     }
     pub fn saved(&self) -> Result<bool> {
         #[cfg(target_os = "macos")]
@@ -157,12 +158,14 @@ impl Connection {
     pub fn remove(&self) -> Result<()> {
         match self.entry()?.delete_credential() {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
-            Err(_) => Err(VAULT_ERROR),
+            Err(error) => Err(logged("keychain · remove", VAULT_ERROR)(error)),
         }
     }
     pub fn store(&self, token: &str) -> Result<()> {
         validate(token)?;
-        self.entry()?.set_password(token).map_err(|_| VAULT_ERROR)
+        self.entry()?
+            .set_password(token)
+            .map_err(logged("keychain · save", VAULT_ERROR))
     }
 
     pub fn can_reuse(&self, saved: &Self) -> bool {

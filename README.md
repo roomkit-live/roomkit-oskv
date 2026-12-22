@@ -129,6 +129,8 @@ On Linux, `./oskv debug` runs the normal Cargo launcher and saves a private log 
 
 On macOS, the debug launcher uses the local app and writes timing logs under `~/Library/Logs/OSKV/`. The legacy `./oskv terra` command is an alias for `./oskv debug`. On macOS, `./oskv`, `./oskv settings` and `./oskv about` also use that bundle when present, without debug logging. Rebuild it with `./scripts/bundle.sh --local` after source changes. Without the local bundle these commands use Cargo, whose executable can have a different Keychain identity.
 
+When something fails, the interface says what to do and OSKV writes the technical cause on its error output, even without the debug launcher. Each line starts with `OSKV failure`, for example `OSKV failure · portal · Start · cancelled in the system dialog`. On Linux, run `journalctl --user -g "OSKV failure"` for an app opened from the desktop, or read the terminal. On macOS, reproduce the problem with `./oskv debug`. These lines omit typed and spoken text, window names, keys, file paths and server messages.
+
 Voice previews and the final command share one RoomKit client per call. A denied Keychain request stays denied for that call. Hang up and start a new call to try again.
 
 Read the [architecture](docs/architecture.md), [validation guide](docs/validation.md), [contributing guide](CONTRIBUTING.md) and [security policy](SECURITY.md). See the [changelog](CHANGELOG.md) and the [release checklist](RELEASING.md).

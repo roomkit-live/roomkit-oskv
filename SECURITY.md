@@ -18,6 +18,7 @@ Use [GitHub private vulnerability reporting](https://github.com/roomkit-live/roo
 - API keys saved in Settings use the login Keychain. Anthropic, Google, OpenRouter and manual connections have dedicated keys bound to each profile and URL. Use only trusted servers. Provider names, base URLs, model IDs and custom instructions are local configuration. Avoid putting secrets in them. Voice history is held in memory for the conversation. Ending a call does not remove data already sent to a provider.
 - Optional speech setup can download a digest-verified temporary uv executable from GitHub, Python, hash-locked packages and a pinned model from Hugging Face. Use trusted local installations and custom paths. See [model setup](docs/models.md) for checks and custom paths.
 - Debug logs under `~/Library/Logs/OSKV/` include model IDs, process IDs, coordinates, timing and error details. The debug launcher can also log recognized text with `OSKV_LOG_TRANSCRIPTS=1` or replies with `OSKV_LOG_REPLIES=1`. Leave those options off when collecting diagnostics for a report. Review and redact any excerpts.
+- `OSKV failure` lines are written even without the debug launcher. On Linux they reach the user journal when the desktop starts OSKV. They name the step and a technical cause, never typed or spoken text, window names, keys or file paths.
 
 ## Dependency advisories
 

@@ -2,6 +2,7 @@
 use super::INTERRUPTED;
 use crate::{
     action::{Action, Screen},
+    cause::report,
     config::Result,
 };
 use objc2::MainThreadMarker;
@@ -120,7 +121,7 @@ pub fn send(action: &Action, pid: i32, check: impl Fn() -> Result<()>) -> Result
 }
 
 pub fn capture(pid: i32) -> Result<Screen> {
-    let frame = desktop::capture(pid).map_err(|_| CAPTURE)?;
+    let frame = desktop::capture(pid).map_err(|error| report("video", error, CAPTURE))?;
     Ok(Screen {
         keyboard_owner: frame.keyboard_owner,
         pixels: frame.pixels,

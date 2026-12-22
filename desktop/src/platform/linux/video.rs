@@ -3,6 +3,7 @@
 use super::{current, display, portal::Portal};
 use crate::{
     action::{Screen, Surfaces},
+    cause::{Cause, logged, report},
     config::Result,
 };
 use image::RgbImage;
@@ -35,15 +36,15 @@ pub struct Capture(Option<Reader>);
 
 impl Capture {
     pub fn capture(&mut self, pid: i32) -> Result<Screen> {
-        let portal = current()?;
+        let portal = current().map_err(|shown| report("video", "no sharing session", shown))?;
         if self.0.is_none() {
-            self.0 = Some(Reader::open(portal.clone()).ok_or(FAILED)?);
+            self.0 = Some(Reader::open(portal.clone())?);
         }
         let reader = self.0.as_ref().ok_or(FAILED)?;
         if !Arc::ptr_eq(&reader.portal, &portal) {
-            return Err(FAILED);
+            return Err(report("video", "the sharing session changed", FAILED));
         }
-        let pixels = reader.next().ok_or(FAILED)?;
+        let pixels = reader.next()?;
         Ok(Screen {
             keyboard_owner: Some(pid),
             pixels,
@@ -70,12 +71,16 @@ struct Reader {
 }
 
 impl Reader {
-    fn open(portal: Arc<Portal>) -> Option<Self> {
+    fn open(portal: Arc<Portal>) -> Result<Self> {
         pw::init();
-        let fd = portal.open_video().ok()?;
-        let main = pw::main_loop::MainLoopRc::new(None).ok()?;
-        let context = pw::context::ContextRc::new(&main, None).ok()?;
-        let core = context.connect_fd_rc(fd, None).ok()?;
+        let fd = portal.open_video().map_err(|_| FAILED)?;
+        let main =
+            pw::main_loop::MainLoopRc::new(None).map_err(logged("video · main loop", FAILED))?;
+        let context =
+            pw::context::ContextRc::new(&main, None).map_err(logged("video · context", FAILED))?;
+        let core = context
+            .connect_fd_rc(fd, None)
+            .map_err(logged("video · connection", FAILED))?;
         let stream = StreamRc::new(
             core,
             "OSKV",
@@ -84,7 +89,7 @@ impl Reader {
                 *pw::keys::MEDIA_CATEGORY => "Capture"
             },
         )
-        .ok()?;
+        .map_err(logged("video · stream", FAILED))?;
         let latest = Rc::new(RefCell::new(None));
         let destination = latest.clone();
         let size = portal.monitor.size;
@@ -124,17 +129,21 @@ impl Reader {
                     .and_then(|bytes| rgb(bytes, stride, info, size));
             })
             .register()
-            .ok()?;
-        let format = formats()?;
+            .map_err(logged("video · listener", FAILED))?;
+        let format = formats();
+        let format = format
+            .as_deref()
+            .and_then(Pod::from_bytes)
+            .ok_or_else(|| report("video", "invalid format description", FAILED))?;
         stream
             .connect(
                 Direction::Input,
                 Some(portal.monitor.node),
                 StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
-                &mut [Pod::from_bytes(&format)?],
+                &mut [format],
             )
-            .ok()?;
-        Some(Self {
+            .map_err(logged("video · connect", FAILED))?;
+        Ok(Self {
             _listener: listener,
             stream,
             main,
@@ -143,7 +152,7 @@ impl Reader {
         })
     }
 
-    fn next(&self) -> Option<RgbImage> {
+    fn next(&self) -> Result<RgbImage> {
         let start = Instant::now();
         let mut ready = self.latest.borrow().is_some();
         loop {
@@ -155,20 +164,22 @@ impl Reader {
             let events = self.main.loop_().iterate(timeout);
             let state = self.stream.state();
             if events < 0 || matches!(state, StreamState::Error(_) | StreamState::Unconnected) {
-                return None;
+                let cause = format_args!("events={events}, {}", state.cause());
+                return Err(report("video", cause, FAILED));
             }
             // Compositors only publish changes. Drain pending buffers before
             // reusing pixels from a quiet, still-streaming monitor.
             if state == StreamState::Streaming && self.latest.borrow().is_some() {
                 if ready && (events == 0 || start.elapsed() > Duration::from_millis(30)) {
-                    return self.latest.borrow().clone();
+                    return self.latest.borrow().clone().ok_or(FAILED);
                 }
                 ready = true;
             } else {
                 ready = false;
             }
             if start.elapsed() > Duration::from_secs(3) {
-                return None;
+                let cause = format_args!("no image for 3 s, {}", state.cause());
+                return Err(report("video", cause, FAILED));
             }
         }
     }

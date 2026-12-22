@@ -8,7 +8,7 @@ mod pointer;
 mod portal;
 mod video;
 
-use crate::config::Result;
+use crate::{cause::report, config::Result};
 pub use display::shared_display;
 pub use focus::{
     focused_pid, front, has_keyboard, key_held, register, restore, take_focus, voice_panel,
@@ -81,7 +81,7 @@ pub fn request(_: bool) {
         let pending = Portal::connect(portal::saved_token());
         let result = tokio::time::timeout(Duration::from_secs(120), pending)
             .await
-            .unwrap_or(Err("Desktop sharing timed out."));
+            .unwrap_or_else(|_| Err(report("portal", "timeout", "Desktop sharing timed out.")));
         let (desktop, mut closed) = match result {
             Ok(session) => session,
             Err(reason) => {

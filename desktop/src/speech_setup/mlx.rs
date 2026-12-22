@@ -1,10 +1,11 @@
 //! Provision the MLX Python runtime and the pinned model snapshot.
 mod runtime;
 use super::*;
-use std::{env, path::PathBuf, process::Stdio};
+use roomkit_providers_mlx_audio::MlxAudioError;
+use std::{env, io::ErrorKind, path::PathBuf, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
+    process::{Child, Command},
 };
 
 pub const MODEL_TITLE: &str = "Cohere Transcribe 2.0 · MLX";
@@ -146,13 +147,37 @@ impl Installation {
         Ok(())
     }
 
+    // A slow start can succeed later. With a custom interpreter or model, the
+    // fault can be outside the files that OSKV installs.
+    pub(super) fn runtime_broken(&self, error: &ChannelError) -> bool {
+        !self.custom_python
+            && !self.custom_weights
+            && !matches!(error.downcast_ref(), Some(MlxAudioError::Timeout))
+    }
+
+    // An installer keeps the packages it finds, damaged or not. Remove OSKV's
+    // environment, then use it in place of one shared with another application.
+    pub(super) fn discard_runtime(&mut self) -> Result<()> {
+        if self.custom_python {
+            return Err(CUSTOM_ERROR);
+        }
+        match fs::remove_dir_all(&self.managed) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(logged("voice setup · old runtime", RUNTIME_ERROR)(error));
+            }
+            _ => {}
+        }
+        self.python = self.managed.join("bin/python");
+        Ok(())
+    }
+
     pub(super) async fn prepare(
         &self,
         operation: Operation,
         progress: &impl Fn(Progress),
-    ) -> Result<()> {
+    ) -> Outcome {
         if operation != Operation::Check {
-            self.install(operation == Operation::Repair, progress)
+            self.install(operation == Operation::Repair(Part::Model), progress)
                 .await?;
         }
         self.require_files()?;
@@ -198,26 +223,36 @@ impl Installation {
             .args(files)
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(|_| MODEL_ERROR)?;
+            .map_err(logged("voice setup · download", MODEL_ERROR))?;
         let mut lines = BufReader::new(child.stdout.take().ok_or(MODEL_ERROR)?).lines();
-        let mut report = weight_progress(Progress::Download, progress);
-        while let Some(line) = lines.next_line().await.map_err(|_| MODEL_ERROR)? {
+        let mut meter = weight_progress(Progress::Download, progress);
+        while let Some(line) = lines
+            .next_line()
+            .await
+            .map_err(logged("voice setup · download", MODEL_ERROR))?
+        {
             if let Ok(bytes) = line.parse::<u64>() {
-                report(bytes);
+                meter(bytes);
             }
         }
-        if !child.wait().await.map_err(|_| MODEL_ERROR)?.success() {
-            return Err(MODEL_ERROR);
-        }
-        Ok(())
+        succeeded("voice setup · download", child, MODEL_ERROR).await
     }
 
-    async fn verify_weights(&self, progress: &impl Fn(Progress)) -> Result<()> {
+    async fn verify_weights(&self, progress: &impl Fn(Progress)) -> Outcome {
         if self.custom_weights {
             return Ok(());
         }
         verify(&self.weights.join(WEIGHT), progress).await
     }
+}
+
+// The output of an installer can include local paths. Keep its exit status.
+async fn succeeded(step: &str, mut child: Child, shown: &'static str) -> Result<()> {
+    let status = child.wait().await.map_err(logged(step, shown))?;
+    if !status.success() {
+        return Err(report(step, status, shown));
+    }
+    Ok(())
 }
 
 // Do not pass API keys, shell configuration or arbitrary package indexes to installers.
@@ -258,7 +293,10 @@ mod tests {
         assert_eq!(files.require_files(), Err(MODEL_ERROR));
         fs::write(files.weights.join("model.safetensors"), "broken").unwrap();
         assert_eq!(files.require_files(), Err(MODEL_ERROR));
-        assert_eq!(files.verify_weights(&|_| {}).await, Err(CHECKSUM));
+        assert_eq!(
+            files.verify_weights(&|_| {}).await,
+            Err(Failure::Damaged(Part::Model))
+        );
         let custom = Installation::resolve(
             &home,
             home.join("voice"),
@@ -271,5 +309,45 @@ mod tests {
             Err(CUSTOM_ERROR)
         );
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_repair_removes_only_the_private_runtime() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let resolve = |python| {
+            Installation::resolve(home, home.join("voice"), home.join("cache"), python, None)
+        };
+        let runtime = |root: &Path| {
+            fs::create_dir_all(root.join("bin")).unwrap();
+            fs::write(root.join("bin/python"), "damaged").unwrap();
+            fs::write(root.join(".installed"), RUNTIME).unwrap();
+        };
+        let failed = || ChannelError::from(MlxAudioError::Worker("cannot start"));
+
+        let shared = home
+            .join("Library/Application Support/roomkit assistant/runtimes")
+            .join(RUNTIME);
+        runtime(&shared);
+        let mut files = resolve(None);
+        fs::create_dir_all(&files.weights).unwrap();
+        assert_eq!(files.python, shared.join("bin/python"));
+        assert!(files.runtime_broken(&failed()));
+        files.discard_runtime().unwrap();
+        // The next step installs a private runtime. The other app keeps its own.
+        assert_eq!(files.python, files.managed.join("bin/python"));
+        assert!(!files.runtime_present() && shared.join("bin/python").is_file());
+
+        runtime(&files.managed);
+        assert!(resolve(None).runtime_present());
+        files.discard_runtime().unwrap();
+        assert!(!files.managed.exists() && files.weights.is_dir());
+        assert!(!files.runtime_broken(&MlxAudioError::Timeout.into()));
+
+        let custom = shared.join("bin/python");
+        let mut files = resolve(Some(custom.clone()));
+        assert!(!files.runtime_broken(&failed()));
+        assert_eq!(files.discard_runtime(), Err(CUSTOM_ERROR));
+        assert!(custom.is_file());
     }
 }

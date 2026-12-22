@@ -1,5 +1,6 @@
 //! One local recognition stream per utterance, sharing the warm model.
 use super::*;
+use crate::cause::{note, report};
 use futures_util::{StreamExt, stream};
 use roomkit::voice::{AudioChunk, SttProvider};
 use tokio::{sync::mpsc as audio, task::JoinHandle};
@@ -26,7 +27,9 @@ impl Decoder {
                     return;
                 }
             };
-            if provider.warmup().await.is_ok() && ready.send(Ok(())).is_ok() {
+            let warm = provider.warmup().await;
+            let warm = warm.map_err(|error| report("speech · start", error, ERROR));
+            if ready.send(warm).is_ok() && warm.is_ok() {
                 timing!("OSKV speech · ready");
                 recognize(&provider, rx, tx).await;
             }
@@ -80,7 +83,13 @@ async fn recognize(
         let mut words = provider.transcribe_stream(source, None);
         let mut finished = false;
         while let Some(result) = words.next().await {
-            let Ok(result) = result else { return };
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    note("speech · transcription", error);
+                    return;
+                }
+            };
             finished = result.is_final;
             trace.mark(if finished { "stt.ready" } else { "stt.preview" });
             if tx.send((finished, result.text.trim().to_owned())).is_err() {

@@ -2,14 +2,14 @@
 use super::*;
 use crate::{
     providers,
-    speech_setup::{self, Installation, Operation, Progress},
+    speech_setup::{self, Failure, Installation, Operation, Outcome, Part, Progress},
 };
 use futures_util::FutureExt;
 use tokio::{sync::watch, task::JoinHandle};
 
 struct SetupJob {
     progress: watch::Receiver<Progress>,
-    task: JoinHandle<Result<()>>,
+    task: JoinHandle<Outcome>,
 }
 
 impl Drop for SetupJob {
@@ -30,7 +30,7 @@ enum Files {
 pub(crate) struct VoiceSetup {
     files: Files,
     job: Option<SetupJob>,
-    result: Option<Result<()>>,
+    result: Option<Outcome>,
 }
 
 impl VoiceSetup {
@@ -74,7 +74,7 @@ impl VoiceSetup {
         match outcome {
             Ok(result) => self.result = Some(result),
             Err(error) if error.is_cancelled() => {}
-            Err(_) => self.result = Some(Err(providers::SPEECH_ERROR)),
+            Err(_) => self.result = Some(Err(providers::SPEECH_ERROR.into())),
         }
     }
 }
@@ -232,7 +232,14 @@ impl VoiceSetup {
         }
         if let Some(Err(error)) = self.result {
             ui.add_space(8.);
-            ui.add(Label::new(RichText::new(tr(error)).font(body(13.)).color(WARNING)).wrap());
+            ui.add(
+                Label::new(
+                    RichText::new(tr(error.into()))
+                        .font(body(13.))
+                        .color(WARNING),
+                )
+                .wrap(),
+            );
         }
     }
 
@@ -240,13 +247,18 @@ impl VoiceSetup {
     fn offer(&self) -> (&'static str, Color32, &'static str, Operation) {
         let installed = self.files == Files::Installed;
         match self.result {
-            Some(Err(speech_setup::CHECKSUM)) => (
-                "Model verification failed",
+            Some(Err(Failure::Damaged(part))) => (
+                match part {
+                    Part::Model => "Model verification failed",
+                    Part::Runtime => "Voice test failed",
+                },
                 WARNING,
                 "Repair",
-                Operation::Repair,
+                Operation::Repair(part),
             ),
-            Some(Err(_)) => ("Setup interrupted", WARNING, "Retry", Operation::Install),
+            Some(Err(Failure::Other(_))) => {
+                ("Setup interrupted", WARNING, "Retry", Operation::Install)
+            }
             Some(Ok(())) if installed => (
                 "Local transcription ready.",
                 SUCCESS,
@@ -315,10 +327,19 @@ mod tests {
             (Files::Installed, Some(Ok(())), "Local transcription ready."),
             (
                 Files::Installed,
-                Some(Err(speech_setup::CHECKSUM)),
+                Some(Err(Failure::Damaged(Part::Model))),
                 "Repair",
             ),
-            (Files::Missing, Some(Err(providers::SPEECH_ERROR)), "Retry"),
+            (
+                Files::Installed,
+                Some(Err(Failure::Damaged(Part::Runtime))),
+                "Repair",
+            ),
+            (
+                Files::Missing,
+                Some(Err(Failure::Other(providers::SPEECH_ERROR))),
+                "Retry",
+            ),
         ] {
             let mut state = VoiceSetup {
                 files,
@@ -342,6 +363,9 @@ mod tests {
                 "{expected}"
             );
             assert!(!state.busy());
+            if let Some(Err(Failure::Damaged(part))) = result {
+                assert_eq!(state.offer().3, Operation::Repair(part));
+            }
             assert_eq!(
                 state.available(),
                 files == Files::Installed && !matches!(result, Some(Err(_)))
