@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The bar stays the same size while OSKV listens and works. The microphone and hang-up controls stay in place.
+- Click the logo on the bar to open Settings on the first try. Drag it to move the bar.
 - Choose Anthropic, Google or OpenRouter alongside OpenAI in **Providers and keys**. Existing OpenAI-compatible profiles remain under **Advanced**. The Cohere row opens local voice setup and shows where audio and transcripts go.
 - Search model lists by name or ID. OSKV hides known media generators and lets you set reasoning effort for each connection. **Low** remains the default.
 - Estimate new Anthropic requests for Claude Opus 5.6 and Sonnet 5.6, including prompt cache reads and writes. The usage page distinguishes missing rates from missing counters.

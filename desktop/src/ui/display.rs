@@ -100,7 +100,7 @@ mod tests {
     fn panels_dodge_the_target_without_changing_the_anchor() {
         for display in displays() {
             let anchor = display.anchor();
-            for size in [size(Page::Bar), vec2(176., 60.)] {
+            for size in [size(Page::Bar), size(Page::Confirm)] {
                 let usual = display.place(size, anchor, None);
                 assert_eq!(usual.y, display.area.top() + 32.);
                 for point in [(756, 60), (850, 100), (345, 840)] {

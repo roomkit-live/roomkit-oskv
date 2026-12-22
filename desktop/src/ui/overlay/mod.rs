@@ -53,7 +53,7 @@ impl App {
         }
     }
 
-    pub(super) fn has_inline_reply(&self) -> bool {
+    fn has_inline_reply(&self) -> bool {
         self.cursor.is_none() && self.page == Page::Bar && !self.caption.visible().is_empty()
     }
 

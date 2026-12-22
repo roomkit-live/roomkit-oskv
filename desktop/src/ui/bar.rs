@@ -1,8 +1,8 @@
 use super::*;
 
 impl App {
-    fn tool_bounds(&self) -> Rect {
-        let size = self.dimensions();
+    fn tool_bounds() -> Rect {
+        let size = size(Page::Bar);
         rect(size.x - PAD - 74., size.y * 0.5 - 15., 30., 30.)
     }
 
@@ -17,7 +17,7 @@ impl App {
             && self.text.is_empty()
             && ctx
                 .pointer_hover_pos()
-                .is_some_and(|pos| self.tool_bounds().contains(pos))
+                .is_some_and(|pos| Self::tool_bounds().contains(pos))
     }
 
     pub(super) fn bar_surface(&self, ui: &mut Ui, bounds: Rect, time: Option<f32>) {
@@ -71,19 +71,21 @@ impl App {
     pub(super) fn bar(&mut self, ui: &mut Ui, time: Option<f32>) {
         let busy = self.job.is_some();
         let voice = self.speaking() || (!busy && self.in_call());
-        let y = self.dimensions().y * 0.5;
-        let right = self.dimensions().x - PAD;
-        let stop = rect(right - 38., y - 15., 30., 30.);
-        let tool = self.tool_bounds();
+        let tool = Self::tool_bounds();
+        let stop = tool.translate(vec2(36., 0.));
+        let y = tool.center().y;
+        let logo = rect(19., y - 16., 32., 32.);
         if voice || busy {
             let t = time.unwrap_or_default();
-            mark(ui, pos2(34., y), 18.);
+            mark(ui, logo.center(), 21.);
+            let status = pos2(56., y);
+            let meter = pos2(tool.left() - 65., y);
             if voice {
                 let warming = self.dictation.is_some() && self.mic.is_none();
                 let level = self.mic.as_ref().map_or(0.45, |m| m.level);
-                label(
-                    ui,
-                    pos2(54., y),
+                let text = ui.painter().text(
+                    status,
+                    Align2::LEFT_CENTER,
                     if self.muted {
                         tr("Muted")
                     } else if warming {
@@ -97,14 +99,18 @@ impl App {
                     if self.muted { AMBER } else { CYAN },
                 );
                 if self.muted || warming {
-                    line(ui, pos2(141., y), pos2(236., y), LINE);
+                    let start = (meter.x - 48.).max(text.right() + 10.);
+                    line(ui, pos2(start, y), meter + vec2(48., 0.), LINE);
                 } else {
                     for i in 0..21 {
                         let wave = (0.5 + 0.5 * (i as f32 * 0.62 - t * 6.).sin()) * (0.15 + level);
                         let amp = (i as f32 * std::f32::consts::PI / 20.).sin();
                         let h = 3. + 22. * wave * amp;
                         ui.painter().rect_filled(
-                            Rect::from_center_size(pos2(131. + i as f32 * 5.4, y), vec2(2.6, h)),
+                            Rect::from_center_size(
+                                meter + vec2((i as f32 - 10.) * 4.8, 0.),
+                                vec2(2.6, h),
+                            ),
                             2.,
                             if i < 10 { LIGHT } else { CYAN },
                         );
@@ -113,7 +119,7 @@ impl App {
             } else {
                 label(
                     ui,
-                    pos2(52., y),
+                    status,
                     if self.queued.is_some() {
                         tr("Next +1")
                     } else {
@@ -122,16 +128,23 @@ impl App {
                     strong(12.),
                     INK,
                 );
+                for side in [-1., 1.] {
+                    line(
+                        ui,
+                        meter + vec2(16. * side, 0.),
+                        meter + vec2(48. * side, 0.),
+                        LINE,
+                    );
+                }
                 for i in 0..3 {
                     let h = time.map_or(1.75, |t| 1.75 + 0.7 * (6. * t - i as f32 * 0.85).sin());
                     ui.painter()
-                        .circle_filled(pos2(110. + i as f32 * 5.5, y), h, CYAN);
+                        .circle_filled(meter + vec2((i as f32 - 1.) * 7., 0.), h, CYAN);
                 }
             }
-            let control = if busy { stop.shrink(2.) } else { stop };
             if self.in_call() {
-                self.voice_controls(ui, tool, control);
-            } else if icon_btn(ui, control, tr("Cancel all"), Icon::Stop, INK, NAVY) {
+                self.voice_controls(ui, tool, stop);
+            } else if icon_btn(ui, stop, tr("Cancel all"), Icon::Stop, INK, NAVY) {
                 self.cancel()
             }
             return;
@@ -142,7 +155,6 @@ impl App {
         } else {
             tr("Settings and About")
         };
-        let logo = rect(19., y - 16., 32., 32.);
         let r = hit(ui, logo, "open", settings);
         if r.hovered() {
             card(ui, logo, 10, SLATE, LINE)
@@ -150,7 +162,7 @@ impl App {
         if r.on_hover_text(tr("Settings and About")).clicked() {
             self.navigate(Page::Settings)
         }
-        mark(ui, pos2(35., y), 21.);
+        mark(ui, logo.center(), 21.);
         let left = match state {
             Readiness::Ready if self.demo() => {
                 label(ui, pos2(56., y), tr("Demo"), strong(12.), LIGHT);
@@ -261,5 +273,140 @@ impl App {
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::Event;
+
+    fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) -> Vec<ViewportCommand> {
+        let screen = Rect::from_min_size(Pos2::ZERO, size(Page::Bar));
+        let input = RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run(input, |ctx| {
+            eframe::App::update(app, ctx, &mut eframe::Frame::_new_kittest());
+        });
+        output
+            .viewport_output
+            .remove(&ViewportId::ROOT)
+            .unwrap()
+            .commands
+    }
+
+    fn button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn listening_and_working_keep_the_bar_and_call_controls_in_place() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let size = size(Page::Bar);
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        let _ = ctx.run(RawInput::default(), |ctx| app.layout(ctx, 0.));
+        let render = |app: &mut App| {
+            let mut controls = None;
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.layout(ctx, 0.);
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        app.bar(ui, None);
+                        if app.in_call() {
+                            controls = Some(["Mute microphone", "Hang up and stop all tasks"].map(
+                                |name| ctx.read_response(ui.id().with(tr(name))).unwrap().rect,
+                            ));
+                        }
+                    });
+                },
+            );
+            assert_eq!(app.previous_size, size);
+            assert!(
+                !output.viewport_output[&ViewportId::ROOT]
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(
+                        cmd,
+                        ViewportCommand::InnerSize(_) | ViewportCommand::OuterPosition(_)
+                    ))
+            );
+            controls
+        };
+        app.voice();
+        let listening = render(&mut app).unwrap();
+        app.job = Some(Job::demo("voice".into()));
+        assert_eq!(render(&mut app), Some(listening));
+        app.clear_turn();
+        assert_eq!(render(&mut app), Some(listening));
+        app.cancel();
+        app.job = Some(Job::demo("typed".into()));
+        assert_eq!(render(&mut app), None);
+    }
+
+    #[test]
+    fn one_click_on_the_logo_opens_settings_without_moving_the_bar() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let logo = pos2(35., 35.);
+        let release = logo + vec2(1., 3.);
+        frame(&mut app, &ctx, vec![]);
+        // Deliver down and up in different frames, as with a real mouse.
+        for events in [
+            vec![Event::PointerMoved(logo), button(logo, true)],
+            vec![Event::PointerMoved(release)],
+            vec![button(release, false)],
+        ] {
+            let commands = frame(&mut app, &ctx, events);
+            assert!(
+                !commands.iter().any(|cmd| matches!(
+                    cmd,
+                    ViewportCommand::StartDrag | ViewportCommand::OuterPosition(_)
+                )),
+                "{commands:?}"
+            );
+        }
+        assert_eq!(app.page, Page::Settings);
+    }
+
+    #[test]
+    fn dragging_the_logo_moves_the_bar_once_without_opening_settings() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let logo = pos2(35., 35.);
+        let moved = logo + vec2(0., 12.);
+        frame(&mut app, &ctx, vec![]);
+        // No desktop coordinates in this fixture, so we use the native drag.
+        for (events, expected) in [
+            (vec![Event::PointerMoved(logo), button(logo, true)], 0),
+            (vec![Event::PointerMoved(moved)], 1),
+            (vec![], 0),
+            (vec![button(moved, false)], 0),
+        ] {
+            let commands = frame(&mut app, &ctx, events);
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|cmd| matches!(cmd, ViewportCommand::StartDrag))
+                    .count(),
+                expected
+            );
+        }
+        assert_eq!(app.page, Page::Bar);
     }
 }

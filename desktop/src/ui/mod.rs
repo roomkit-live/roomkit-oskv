@@ -105,6 +105,18 @@ fn intervening(ctx: &Context) -> bool {
     ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
 }
 
+fn drag_header(ctx: &Context, header: Rect, mouse: Pos2, area: Rect) {
+    if let Some(grab) = ctx.input(|i| i.pointer.press_origin()) {
+        let zoom = ctx.zoom_factor();
+        let mut pos = mouse / zoom - grab.to_vec2();
+        // Keep the header reachable above the Dock and below the menu bar.
+        let top = area.top() / zoom - header.top();
+        let bottom = area.bottom() / zoom - header.bottom();
+        pos.y = pos.y.clamp(top, bottom.max(top));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+    }
+}
+
 struct Dispatch {
     hold: Option<platform::PointerHold>,
     travel: Option<platform::Travel>,
@@ -1166,9 +1178,6 @@ impl App {
                 .approval
                 .as_ref()
                 .map_or(size(self.page), |p| p.size(self.in_call())),
-            Page::Bar if self.job.is_some() && !self.speaking() && !self.has_inline_reply() => {
-                vec2(if self.in_call() { 216. } else { 176. }, 60.)
-            }
             _ => size(self.page),
         }
     }
@@ -1177,7 +1186,22 @@ impl App {
             .map_or(display.anchor(), |p| p + vec2(size(Page::Bar).x * 0.5, 0.))
     }
 
-    // Reserve the full input even while the working indicator is compact.
+    fn drag_window(&self, handle: &Response) {
+        // By the time a drag is recognized, AppKit may no longer have the
+        // mouse-down event. Keep the original grab point under the pointer.
+        if cfg!(target_os = "macos")
+            && let Some((mouse, area)) = self
+                .cursor
+                .as_ref()
+                .and_then(overlay::Cursor::mouse_and_work_area)
+        {
+            drag_header(&handle.ctx, handle.rect, mouse, area);
+        } else if handle.drag_started_by(PointerButton::Primary) {
+            handle.ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
+    // Replies avoid the bar's resting position, even while it dodges a target.
     fn input_bounds(&self, ctx: &Context) -> Rect {
         let display = Display::controlled(ctx);
         let size = size(Page::Bar);
@@ -1279,9 +1303,11 @@ impl eframe::App for App {
 
             if !self.page.is_settings() {
                 let drag = rect(PAD, PAD, bounds.width(), bounds.height().min(60.));
-                let grab = inner.interact(drag, Id::new("move"), Sense::drag());
-                if grab.drag_started_by(PointerButton::Primary) && self.job.is_none() {
-                    ctx.send_viewport_cmd(ViewportCommand::StartDrag)
+                // This surface sits behind buttons. A drag-only sense starts
+                // on mouse-down and can take the release away from the button.
+                let grab = inner.interact(drag, Id::new("move"), Sense::click_and_drag());
+                if grab.dragged_by(PointerButton::Primary) && self.job.is_none() {
+                    self.drag_window(&grab);
                 }
             }
             if let Some(bubble) = bubble {

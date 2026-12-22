@@ -122,24 +122,6 @@ impl Section {
     }
 }
 
-fn drag_header(ctx: &Context, header: Rect, desktop: Option<(Pos2, Rect)>) {
-    let Some((mouse, area)) = desktop else {
-        if ctx.input(|i| i.pointer.primary_pressed()) {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-        return;
-    };
-    if let Some(grab) = ctx.input(|i| i.pointer.press_origin()) {
-        let zoom = ctx.zoom_factor();
-        let mut pos = mouse / zoom - grab.to_vec2();
-        // Keep the header reachable above the Dock and below the menu bar.
-        let top = area.top() / zoom - header.top();
-        let bottom = area.bottom() / zoom - header.bottom();
-        pos.y = pos.y.clamp(top, bottom.max(top));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-    }
-}
-
 impl App {
     pub(super) fn settings_panel(&mut self, ui: &mut Ui, bounds: Rect) {
         let cut = bounds.left() + RAIL_WIDTH;
@@ -186,16 +168,7 @@ impl App {
         let color = if handle.hovered() { TEXT } else { OUTLINE };
         if handle.dragged_by(PointerButton::Primary) {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-            // AppKit may no longer have the original mouse-down event when
-            // egui renders. Track the grab point directly on macOS.
-            let desktop = if cfg!(target_os = "macos") {
-                self.cursor
-                    .as_ref()
-                    .and_then(overlay::Cursor::mouse_and_work_area)
-            } else {
-                None
-            };
-            drag_header(ui.ctx(), header, desktop);
+            self.drag_window(&handle);
         } else if handle
             .hover_pos()
             .is_some_and(|p| p.x >= header.right() - HEADER)
@@ -588,7 +561,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    drag_header(ctx, header, Some((mouse, area)));
+                    drag_header(ctx, header, mouse, area);
                 },
             );
             output.viewport_output[&ViewportId::ROOT]
