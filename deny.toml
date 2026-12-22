@@ -1,5 +1,5 @@
 [graph]
-targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
 [advisories]
 yanked = "deny"
@@ -24,9 +24,14 @@ allow = [
     "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "OFL-1.1",
     "MPL-2.0", "Ubuntu-font-1.0", "CDLA-Permissive-2.0",
 ]
-# Build dependency of the PipeWire bindings. Nothing ships in the app.
 exceptions = [
+    # Build dependency of the PipeWire bindings. Nothing ships in the app.
     { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # egui's clipboard on Windows. BSL-1.0 is the permissive Boost license.
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "error-code", allow = ["BSL-1.0"] },
+    # An optional part of clipboard-win that OSKV does not build.
+    { crate = "windows-win", allow = ["BSL-1.0"] },
 ]
 
 [bans]
