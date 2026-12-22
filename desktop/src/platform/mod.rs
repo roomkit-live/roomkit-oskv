@@ -1,5 +1,7 @@
 pub const DESKTOP_CONTROL: bool = cfg!(any(target_os = "macos", target_os = "linux"));
 
+pub const INTERRUPTED: &str = "Gesture interrupted by desktop activity.";
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -28,17 +30,28 @@ pub fn configure_window_backend(builder: &mut eframe::EventLoopBuilder<eframe::U
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod preview {
-    pub struct PointerHold;
-    impl PointerHold {
-        pub fn poll(&mut self) -> Result<bool, ()> {
-            Err(())
+    use crate::config::Result;
+
+    const UNAVAILABLE: &str = "Desktop control is unavailable on this system.";
+
+    pub struct Ongoing;
+    impl Ongoing {
+        pub fn poll(&mut self, _: impl Fn(bool) -> Result<bool>) -> Result<bool> {
+            Err(UNAVAILABLE)
         }
     }
     pub struct Travel;
     impl Travel {
-        pub fn advance(_: &mut Option<Self>, _: (u32, u32)) -> crate::config::Result<bool> {
-            Err("Desktop control is unavailable on this system.")
+        pub fn advance(_: &mut Option<Self>, _: (u32, u32)) -> Result<bool> {
+            Err(UNAVAILABLE)
         }
+    }
+    pub fn send(
+        _: &crate::action::Action,
+        _: i32,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<Option<Ongoing>> {
+        check().and(Err(UNAVAILABLE))
     }
     pub fn access() -> (bool, bool) {
         (false, false)
@@ -51,8 +64,8 @@ mod preview {
     pub fn restore_desktop() -> bool {
         false
     }
-    pub fn capture(_: i32) -> crate::config::Result<crate::action::Screen> {
-        Err("Desktop control is unavailable on this system.")
+    pub fn capture(_: i32) -> Result<crate::action::Screen> {
+        Err(UNAVAILABLE)
     }
     pub(super) fn button_labels(_: (u32, u32)) -> Option<Vec<String>> {
         None

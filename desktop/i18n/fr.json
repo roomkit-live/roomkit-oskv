@@ -340,7 +340,6 @@
   "The screen changed outside the active window. Target could not be verified.": "L’écran a changé hors de la fenêtre active. Impossible de vérifier la cible.",
   "The selected provider receives text and screen images. Audio stays local.": "Le fournisseur choisi reçoit le texte et les captures. L’audio reste sur cet ordinateur.",
   "The shared screen keeps changing. Gesture cancelled. Pause any video and try again.": "L’écran partagé continue de changer. Geste annulé. Mettez les vidéos en pause et réessayez.",
-  "The target is obscured or the gesture was interrupted.": "Cible masquée ou geste interrompu.",
   "The visible command conflicts with the request. Gesture cancelled.": "La commande visible ne correspond pas à la demande. Geste annulé.",
   "This account cannot access the selected model.": "Ce compte n’a pas accès au modèle choisi.",
   "This gesture is unsupported. No input sent.": "Ce geste n’est pas pris en charge et n’a pas été envoyé.",

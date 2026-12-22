@@ -1,6 +1,6 @@
 //! One object of the accessibility tree: where it is, what it is called and
 //! what it contains. An error means that the object is gone.
-use atspi_connection::common::{MatchType, ObjectRef, Role, SortOrder, State};
+use atspi_connection::common::{MatchType, ObjectRef, Role, SortOrder, State, StateSet};
 use futures_util::future::join_all;
 use std::{collections::HashMap, time::Duration};
 use zbus::{Connection, Proxy, fdo::DBusProxy};
@@ -53,10 +53,28 @@ pub(super) async fn children(bus: &Connection, node: &ObjectRef) -> Option<Vec<O
         .ok()
 }
 
+// A table can count millions of cells. Listing them would freeze its
+// application.
+async fn child_count(bus: &Connection, node: &ObjectRef) -> Option<i32> {
+    proxy(bus, node, ACCESSIBLE)
+        .await?
+        .get_property("ChildCount")
+        .await
+        .ok()
+}
+
 pub(super) async fn name(bus: &Connection, node: &ObjectRef) -> Option<String> {
     proxy(bus, node, ACCESSIBLE)
         .await?
         .get_property("Name")
+        .await
+        .ok()
+}
+
+pub(super) async fn states(bus: &Connection, node: &ObjectRef) -> Option<StateSet> {
+    proxy(bus, node, ACCESSIBLE)
+        .await?
+        .call("GetState", &())
         .await
         .ok()
 }
@@ -77,11 +95,13 @@ pub(super) async fn application_name(bus: &Connection, node: &ObjectRef) -> Opti
 }
 
 pub(super) async fn role(bus: &Connection, node: &ObjectRef) -> Option<Role> {
-    proxy(bus, node, ACCESSIBLE)
-        .await?
-        .call("GetRole", &())
-        .await
-        .ok()
+    let node = proxy(bus, node, ACCESSIBLE).await?;
+    node.call("GetRole", &()).await.ok().map(known_role)
+}
+
+// GTK 4 has roles that are newer than the library, for example for a switch.
+fn known_role(role: u32) -> Role {
+    Role::try_from(role).unwrap_or(Role::Unknown)
 }
 
 pub(super) async fn bounds(bus: &Connection, node: &ObjectRef, space: Space) -> Option<Bounds> {
@@ -168,6 +188,76 @@ pub(super) async fn windows(bus: &Connection) -> (Vec<(ObjectRef, Bounds)>, bool
     )
 }
 
+/// The windows that say they are active. False if an application did not
+/// answer, or if there is no list of them.
+pub(super) async fn active_windows(bus: &Connection) -> (Vec<ObjectRef>, bool) {
+    const PATIENCE: Duration = Duration::from_millis(500);
+    let Some(applications) = applications(bus).await else {
+        return (Vec::new(), false);
+    };
+    let answers = applications.iter().map(|application| {
+        tokio::time::timeout(PATIENCE, async {
+            let windows = children(bus, application).await?;
+            let known = join_all(windows.iter().map(|w| states(bus, w))).await;
+            Some(windows.into_iter().zip(known).collect::<Vec<_>>())
+        })
+    });
+    let answers = join_all(answers).await;
+    let mut complete = answers.iter().all(|answer| matches!(answer, Ok(Some(_))));
+    let mut active = Vec::new();
+    for (window, states) in answers.into_iter().flatten().flatten().flatten() {
+        match states {
+            Some(states) if states.contains(State::Active) => active.push(window),
+            Some(_) => {}
+            None => complete = false,
+        }
+    }
+    (active, complete)
+}
+
+/// The innermost visible object of a window that has the keyboard, and whether
+/// the search covered the window.
+pub(super) async fn focused_in(bus: &Connection, window: &ObjectRef) -> (Option<ObjectRef>, bool) {
+    const LIMIT: usize = 2000;
+    let mut found = None;
+    let mut complete = true;
+    let mut level = vec![window.clone()];
+    let mut seen = 0;
+    while !level.is_empty() && seen < LIMIT {
+        seen += level.len();
+        let known = join_all(level.iter().map(|node| states(bus, node))).await;
+        let mut shown = Vec::new();
+        for (node, states) in level.into_iter().zip(known) {
+            let Some(states) = states else {
+                complete = false;
+                continue;
+            };
+            if states.contains(State::Focused) {
+                // Only what it contains can be more precise.
+                shown = vec![(node.clone(), states)];
+                found = Some(node);
+                break;
+            }
+            if states.contains(State::Showing) {
+                shown.push((node, states));
+            }
+        }
+        let inside = shown.iter().map(|(node, states)| async {
+            let table = states.contains(State::ManagesDescendants);
+            let small = |count| count <= LIMIT as i32;
+            if table && !child_count(bus, node).await.is_some_and(small) {
+                return None;
+            }
+            // WebKit does not list its page in a form that can be read.
+            Some(children(bus, node).await.unwrap_or_default())
+        });
+        let inside = join_all(inside).await;
+        complete &= inside.iter().all(Option::is_some);
+        level = inside.into_iter().flatten().flatten().collect();
+    }
+    (found, complete && level.is_empty())
+}
+
 /// The objects under a point of a window, from the innermost to the outermost.
 /// GTK 3 answers one level at a time, GTK 4 with the innermost object at once.
 pub(super) async fn path_at(
@@ -218,4 +308,16 @@ pub(super) async fn text(bus: &Connection, node: &ObjectRef) -> Option<String> {
         .call("GetText", &(0i32, -1i32))
         .await
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_newer_role_is_not_a_missing_answer() {
+        const GTK_SWITCH: u32 = 130;
+        assert_eq!(known_role(GTK_SWITCH), Role::Unknown);
+        assert_eq!(known_role(35), Role::MenuItem);
+    }
 }

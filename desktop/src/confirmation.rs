@@ -157,10 +157,15 @@ impl Observed {
 
     /// Whether the control still matches what was cleared for dispatch.
     pub fn still_cleared(cleared: Option<Self>, action: &Action) -> bool {
-        if cleared == Some(Self::Unread) {
-            return Self::covers(cleared, Self::detect(action));
-        }
         Self::covers(cleared, Self::settle(action))
+    }
+
+    /// Like `still_cleared`, without waiting for a busy application. None if it
+    /// did not answer.
+    pub fn recheck(cleared: Option<Self>, action: &Action) -> Option<bool> {
+        let now = Self::detect(action);
+        let covered = Self::covers(cleared, now);
+        (covered || now != Some(Self::Unread)).then_some(covered)
     }
 
     // Approving an unread control also covers one that turns out to have no
@@ -175,9 +180,14 @@ impl Observed {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let observed = Self::detect(action);
-            if observed != Some(Self::Unread) || Instant::now() >= deadline {
+            if observed != Some(Self::Unread) {
                 return observed;
             }
+            if Instant::now() >= deadline {
+                timing!("OSKV control · not identified kind={}", action.kind());
+                return observed;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -197,6 +207,8 @@ impl Observed {
                     _ => None,
                 }
             }
+            // A space activates a button that has the keyboard.
+            Action::Type { text } if text.contains(' ') => platform::focused_effect(),
             _ => None,
         }
     }

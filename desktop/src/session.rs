@@ -2,9 +2,10 @@
 //! Dropping a job disconnects every pending approval and dispatch.
 use crate::intent::GestureTurn;
 use crate::{
-    action::{Action, ActionExt, Change, Control, InputReceipt, Screen},
+    action::{Action, ActionExt, Change, Control, Screen},
     config::Result,
     confirmation::{Observed, SheetResult, SheetWatch, review_label},
+    delivery::{InputReceipt, Origin, Request},
     dictation::Prepared,
     frames::{Frame, Reader},
     planner::{Command, Decision, Planner},
@@ -25,7 +26,7 @@ const STOP: &str = "Command cancelled.";
 mod post_input;
 pub(crate) use post_input::PostInput;
 mod progress;
-pub(crate) use progress::Progress;
+pub(crate) use progress::{Progress, Step};
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Approval {
     pub label: String,
@@ -45,15 +46,7 @@ pub enum Event {
     ClearText,
     Aim((u32, u32)),
     Approval(Approval),
-    Dispatch(
-        Action,
-        Option<Control>,
-        Option<Observed>,
-        i32,
-        Instant,
-        bool,
-        Sender<Result<InputReceipt>>,
-    ),
+    Dispatch(Request),
     Finished(Result<Outcome>),
 }
 
@@ -814,19 +807,20 @@ impl Worker {
                 trace("dispatch", round);
                 let (reply, rx) = mpsc::channel();
                 self.tx
-                    .send(Event::Dispatch(
-                        action.clone(),
+                    .send(Event::Dispatch(Request {
+                        action: action.clone(),
                         control,
                         observed,
                         pid,
-                        Instant::now(),
-                        index == 0,
-                        reply,
-                    ))
+                        first_in_call: index == 0,
+                        created: Instant::now(),
+                        trace: telemetry.clone(),
+                        origin: Origin::Task(reply),
+                    }))
                     .map_err(|_| STOP)?;
-                let receipt = rx
-                    .recv_timeout(Duration::from_secs(3))
-                    .map_err(|_| STOP)??;
+                // A long text takes seconds. The UI thread always answers, or
+                // drops the request when the task stops.
+                let receipt = rx.recv().map_err(|_| STOP)??;
                 drop(dispatch);
                 trace("sent", round);
                 if let Some(step) = step.take() {

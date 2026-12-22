@@ -1,12 +1,12 @@
 //! What only GNOME Shell knows: its own panel buttons and where each window is.
-use atspi_connection::common::{ObjectRef, Role, State, StateSet};
+use atspi_connection::common::{ObjectRef, Role, State};
 use futures_util::future::join_all;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use zbus::{Connection, fdo::DBusProxy};
 
 use super::accessible::{
     self, ACCESSIBLE, Bounds, Point, Space, applications, bounds, child_at, children, contains,
-    controls, name, proxy, role,
+    controls, name, proxy, role, states,
 };
 use super::control::Windows;
 use crate::{action::Window, platform::linux::portal::Monitor};
@@ -157,11 +157,7 @@ async fn layers(bus: &Connection, stage: &ObjectRef) -> Option<Option<[ObjectRef
 // The outer None is a missing answer, the inner one an object that is not a
 // visible window: the wallpaper has no name, a minimized window is not showing.
 async fn visible_window(bus: &Connection, node: &ObjectRef) -> Option<Option<Bounds>> {
-    let states: StateSet = proxy(bus, node, ACCESSIBLE)
-        .await?
-        .call("GetState", &())
-        .await
-        .ok()?;
+    let states = states(bus, node).await?;
     if !states.contains(State::Showing) || name(bus, node).await?.is_empty() {
         return Some(None);
     }

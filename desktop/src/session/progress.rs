@@ -72,7 +72,7 @@ impl View {
     }
 }
 
-pub(super) struct Step {
+pub(crate) struct Step {
     view: View,
     actions: Vec<Action>,
     scroll: Option<Scroll>,
@@ -147,7 +147,7 @@ impl Progress {
 
     // A batch can contain intentional repeats, e.g. digits on a keypad.
     // Check before pointing or showing approval. Only retain successful steps.
-    pub(super) fn propose(&self, frame: &Frame, actions: &[Action]) -> Result<Step> {
+    pub(crate) fn propose(&self, frame: &Frame, actions: &[Action]) -> Result<Step> {
         let proposed = Step {
             scroll: self.next_scroll(frame, actions)?,
             view: View::from(frame),
@@ -174,7 +174,7 @@ impl Progress {
         }
         Ok(proposed)
     }
-    pub(super) fn commit(&mut self, step: Step) {
+    pub(crate) fn commit(&mut self, step: Step) {
         self.waiting.clear();
         if self.steps.len() == HISTORY {
             self.steps.pop_front();
@@ -182,7 +182,8 @@ impl Progress {
         self.steps.push_back(step);
     }
 
-    pub(crate) fn input(&mut self, frame: &Frame, actions: &[Action]) -> Result<()> {
+    #[cfg(test)]
+    fn input(&mut self, frame: &Frame, actions: &[Action]) -> Result<()> {
         let step = self.propose(frame, actions)?;
         self.commit(step);
         Ok(())

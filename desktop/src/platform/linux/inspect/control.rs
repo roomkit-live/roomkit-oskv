@@ -4,12 +4,13 @@
 //! top-left corner of the screen. GNOME Shell knows the place of every window,
 //! but not which application owns it. The two are matched by size, and the
 //! application is then asked with coordinates relative to its own window.
-use atspi_connection::common::{ObjectRef, Role};
+use atspi_connection::common::{ObjectRef, Role, State};
 use futures_util::future::{join, join_all};
 use zbus::Connection;
 
 use super::accessible::{
-    Bounds, Point, Space, bounds, child_at, contains, controls, name, path_at, role, text, windows,
+    Bounds, Point, Space, bounds, child_at, contains, controls, name, path_at, role, states, text,
+    windows,
 };
 use super::geometry::{is_row, offset, only_place};
 use crate::confirmation::Observed;
@@ -107,15 +108,24 @@ impl Scene<'_> {
     // Without the list of windows, only the application can tell where its
     // window is. A Wayland application cannot.
     async fn read_as_reported(&self, names: &mut Vec<String>) -> bool {
-        let Owner::Active(window) = &self.owner else {
-            return true;
+        let window = match &self.owner {
+            Owner::Active(window) => window,
+            // Only an open menu shows its items. Without a list, the click can
+            // be anywhere, for example in an application without names.
+            Owner::Previous(window) => {
+                let items = self.read_items(window, MENU_ITEMS, None, names).await;
+                return items.unwrap_or(true);
+            }
+            Owner::Unknown => return true,
         };
-        let (screen, frame) = join(
+        let areas = join(
             bounds(self.bus, window, Space::Screen),
             bounds(self.bus, window, Space::Window),
-        )
-        .await;
-        if screen.is_some() && screen == frame {
+        );
+        let (Some(screen), Some(frame)) = areas.await else {
+            return false;
+        };
+        if screen == frame {
             let items = self.read_items(window, &CONTROLS, None, names).await;
             return items.unwrap_or(false);
         }
@@ -190,9 +200,13 @@ impl Scene<'_> {
         let labels = join_all(items.iter().map(|item| name(self.bus, item))).await;
         let mut complete = items.len() < LIMIT as usize;
         for (item, label) in items.iter().zip(labels) {
-            let Some(label) = label.filter(|label| consequential(label)) else {
+            let Some(label) = label else {
+                complete = false;
                 continue;
             };
+            if !consequential(&label) {
+                continue;
+            }
             match bounds(self.bus, item, Space::Window).await.zip(menu) {
                 Some((area, menu)) if is_row(area, menu) => {
                     let point = (self.point.0 - menu.0, self.point.1 - menu.1);
@@ -233,7 +247,7 @@ impl Scene<'_> {
 
     // Several toolkits report an inner label or image instead of the button,
     // so go up to the control. Its containers say nothing about its effect.
-    // False if an object disappeared before it gave its name.
+    // False if one of them cannot be read.
     async fn name(
         &self,
         window: &ObjectRef,
@@ -247,17 +261,9 @@ impl Scene<'_> {
         let known = join_all(known).await;
         let title = self.menu_title(path, &known, place).await;
         for (node, (label, role)) in path.iter().zip(known).skip(title.unwrap_or(0)) {
-            let Some(mut label) = label else {
+            let Some(label) = displayed(self.bus, window, node, label, role).await else {
                 return false;
             };
-            if label.is_empty() {
-                let shown = match role {
-                    Some(Role::Invalid) => text(self.bus, node).await,
-                    Some(Role::MenuItem) => self.text_in_row(window, node).await,
-                    _ => None,
-                };
-                label = shown.unwrap_or_default();
-            }
             let found = consequential(&label) || role.is_some_and(|r| CONTROLS.contains(&r));
             names.extend((!label.is_empty()).then_some(label));
             if found {
@@ -281,21 +287,77 @@ impl Scene<'_> {
         let area = bounds(self.bus, &path[title], place.space).await?;
         contains(area, place.point).then_some(title)
     }
+}
 
-    // GTK 4 gives no name to a menu item and does not list its label either.
-    // The label is found by its position, after a possible check mark.
-    async fn text_in_row(&self, window: &ObjectRef, row: &ObjectRef) -> Option<String> {
-        let (x, y, w, h) = bounds(self.bus, row, Space::Window).await?;
-        for part in [8, 4, 2] {
-            let place = (x.saturating_add(w / part), y.saturating_add(h / 2));
-            if let Some(node) = child_at(self.bus, window, place, Space::Window).await
-                && let Some(label) = text(self.bus, &node).await.filter(|s| !s.is_empty())
-            {
-                return Some(label);
-            }
+/// Collect the names of the objects that have the keyboard. False if one of
+/// them has a name that cannot be read. None if the active window must be
+/// searched: an event can be late, and the last one of LibreOffice names a
+/// container that does not keep the keyboard. A silent window was searched
+/// already.
+pub(super) async fn read_focused(
+    bus: &Connection,
+    owner: &Owner,
+    focused: &[ObjectRef],
+    silent: bool,
+    names: &mut Vec<String>,
+) -> Option<bool> {
+    if let Owner::Active(window) = owner
+        && !silent
+    {
+        let node = focused.iter().find(|node| node.name == window.name)?;
+        if !states(bus, node).await?.contains(State::Focused) {
+            return None;
         }
-        None
     }
+    let mut complete = true;
+    for node in focused {
+        let (label, role) = join(name(bus, node), role(bus, node)).await;
+        let window = owner.window();
+        // An application that has closed leaves its last object behind.
+        if label.is_none() && window.is_none_or(|window| window.name != node.name) {
+            continue;
+        }
+        match displayed(bus, window.unwrap_or(node), node, label, role).await {
+            Some(label) => names.extend((!label.is_empty()).then_some(label)),
+            None => complete = false,
+        }
+    }
+    Some(complete)
+}
+
+// The name of an object, or the text that it shows if it has none. None if the
+// object is gone, or if it is a menu item without any readable label.
+async fn displayed(
+    bus: &Connection,
+    window: &ObjectRef,
+    node: &ObjectRef,
+    label: Option<String>,
+    role: Option<Role>,
+) -> Option<String> {
+    let label = label?;
+    if !label.is_empty() {
+        return Some(label);
+    }
+    match role? {
+        Role::Invalid => Some(text(bus, node).await.unwrap_or_default()),
+        Role::MenuItem => text_in_row(bus, window, node).await,
+        _ => Some(label),
+    }
+}
+
+// GTK 4 gives no name to a menu item and does not list its label either. The
+// label is found by its position, after a possible check mark.
+async fn text_in_row(bus: &Connection, window: &ObjectRef, row: &ObjectRef) -> Option<String> {
+    let (x, y, w, h) = bounds(bus, row, Space::Window).await?;
+    for part in [8, 4, 2] {
+        let place = (x.saturating_add(w / part), y.saturating_add(h / 2));
+        if let Some(node) = child_at(bus, window, place, Space::Window).await
+            && let Some(label) = text(bus, &node).await.filter(|s| !s.is_empty())
+        {
+            return Some(label);
+        }
+    }
+    None
 }
 
 fn consequential(label: &str) -> bool {

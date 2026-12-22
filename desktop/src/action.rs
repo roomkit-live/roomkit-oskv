@@ -1,27 +1,8 @@
-//! Typed boundary between the planner and a single desktop writer.
-use crate::config::Result;
+//! What a proposed gesture targets, and whether the desktop still matches it.
 use image::RgbImage;
 pub use roomkit_tools_cua::gestures::Gesture as Action;
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum InputReceipt {
-    Sent,
-    QuitRequested,
-}
-
-pub enum Delivery {
-    Complete(InputReceipt),
-    Holding(crate::platform::PointerHold),
-}
-
 pub(crate) const INVALID: &str = "This gesture is unsupported. No input sent.";
-#[cfg(not(target_os = "linux"))]
-const INPUT: &str = "Input interrupted. Check desktop access.";
-#[cfg(target_os = "macos")]
-const KEYBOARD_INTERRUPTED: &str =
-    "Keyboard input interrupted. Release any held keys and check the active field.";
-#[cfg(target_os = "macos")]
-const INPUT_DENIED: &str = "Allow OSKV to control the Mac in Accessibility settings.";
 pub const STALE: &str = "Target changed. Remaining gestures cancelled.";
 // Pixels that may differ in reviewed content, for a blinking caret.
 const REVIEW_TOLERANCE: u32 = 75;
@@ -249,18 +230,6 @@ pub(crate) trait ActionExt {
         now: &Screen,
         control: Option<Control>,
     ) -> Option<Change>;
-    fn begin(
-        &self,
-        pid: i32,
-        control: Option<Control>,
-        observed: Option<crate::confirmation::Observed>,
-    ) -> Result<Delivery>;
-    fn send_checked(
-        &self,
-        pid: i32,
-        control: Option<Control>,
-        still_target: impl Fn() -> bool,
-    ) -> Result<Option<crate::platform::PointerHold>>;
 }
 
 impl ActionExt for Action {
@@ -521,112 +490,6 @@ impl ActionExt for Action {
             }
         }
         None
-    }
-
-    fn begin(
-        &self,
-        pid: i32,
-        control: Option<Control>,
-        observed: Option<crate::confirmation::Observed>,
-    ) -> Result<Delivery> {
-        // Only the writer can acknowledge a Quit. If the menu disappears
-        // during travel, do not click the application underneath it.
-        let quit = self.requests_quit(pid);
-        // Re-read the control after mouse travel, including for automatic
-        // inputs. A newly appeared destructive button has no approval.
-        let hold = self.send_checked(pid, control, || {
-            (!quit || self.requests_quit(pid))
-                && crate::confirmation::Observed::still_cleared(observed, self)
-        })?;
-        Ok(match hold {
-            Some(hold) => Delivery::Holding(hold),
-            // Only the Mac backend can verify that a process exited.
-            None if quit && cfg!(target_os = "macos") => {
-                Delivery::Complete(InputReceipt::QuitRequested)
-            }
-            None => Delivery::Complete(InputReceipt::Sent),
-        })
-    }
-    fn send_checked(
-        &self,
-        pid: i32,
-        control: Option<Control>,
-        still_target: impl Fn() -> bool,
-    ) -> Result<Option<crate::platform::PointerHold>> {
-        let check = || {
-            if crate::platform::front() != Some(pid) {
-                return Err(crate::session::FOCUS);
-            }
-            if !still_target() {
-                return Err(STALE);
-            }
-            let current = match control {
-                Some(Control::SystemItem { point, item }) => {
-                    self.point() == Some(point) && crate::platform::system_item(point) == Some(item)
-                }
-                Some(Control::Keyboard { owner }) => {
-                    owner != Some(std::process::id().cast_signed())
-                        && owner == crate::platform::focused_pid()
-                }
-                Some(Control::Close { point, window }) => {
-                    crate::platform::close_owner(point) == Some(window.owner)
-                }
-                Some(Control::Sheet {
-                    point,
-                    window,
-                    button,
-                }) => {
-                    self.point() == Some(point)
-                        && crate::platform::sheet_button(point, &[window]) == Some((window, button))
-                }
-                Some(Control::Panel {
-                    point,
-                    window,
-                    item,
-                }) => crate::platform::panel_hit(point) == Some((window.owner, item)),
-                None => true,
-            };
-            if !current {
-                return Err(STALE);
-            }
-            Ok(())
-        };
-        #[cfg(target_os = "macos")]
-        {
-            // Preserve a transient failure. Checking again after dispatch can
-            // lose the original reason if focus has already returned.
-            let rejected = std::cell::Cell::new(None);
-            roomkit_tools_cua::begin(self, pid, || match check() {
-                Ok(()) => true,
-                Err(reason) => {
-                    rejected.set(Some(reason));
-                    false
-                }
-            })
-            .map_err(|error| {
-                timing!(
-                    "OSKV input · failed kind={} validation={:?} driver={error}",
-                    self.kind(),
-                    rejected.get()
-                );
-                rejected.get().unwrap_or_else(|| {
-                    if !crate::platform::access().1 {
-                        INPUT_DENIED
-                    } else if matches!(self, Self::Type { .. } | Self::Press { .. }) {
-                        KEYBOARD_INTERRUPTED
-                    } else {
-                        INPUT
-                    }
-                })
-            })
-        }
-        #[cfg(target_os = "linux")]
-        {
-            check()?;
-            crate::platform::send(self, check)
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        check().and(Err(INPUT))
     }
 }
 

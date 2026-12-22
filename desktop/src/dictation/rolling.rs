@@ -49,6 +49,21 @@ pub(crate) struct Rolling {
 }
 
 impl Rolling {
+    /// The state after a first reply to “Click here”.
+    #[cfg(test)]
+    pub(crate) fn proposing(frame: Arc<Frame>, actions: VecDeque<Action>) -> Self {
+        let mut live = Self::default();
+        live.update(false, "Click here".into());
+        let ticket = live.reserve(&frame).unwrap();
+        live.receive(Reply {
+            trace: Default::default(),
+            ticket,
+            frame,
+            actions: Ok(actions),
+            partial: false,
+        });
+        live
+    }
     pub(crate) fn invalidate(&mut self) {
         self.epoch += 1;
         self.aim = None;

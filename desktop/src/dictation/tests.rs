@@ -71,7 +71,7 @@ fn discarded_final_cannot_become_the_next_command() {
     let mut commands = 0;
     while session.pending() {
         assert!(Instant::now() < deadline);
-        match session.poll(None, Mode::Off, false, |_| false).unwrap() {
+        match session.poll(None, Mode::Off, false).unwrap() {
             None => thread::sleep(Duration::from_millis(10)),
             Some(Event::Final(Command::Transcript { text, receipts, .. }, None)) => {
                 assert!(!text.is_empty() && receipts.is_empty());
@@ -107,9 +107,7 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
         None,
     ));
     words.send((true, "Find Calculator".into())).unwrap();
-    let result = session.poll(Some(&video.reader()), Mode::Live, false, |_| {
-        panic!("no input")
-    });
+    let result = session.poll(Some(&video.reader()), Mode::Live, false);
     assert!(matches!(
         result,
         Ok(Some(Event::Interrupted(NO_POST_INPUT_FRAME)))
@@ -118,7 +116,7 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
     words.send((true, "Earlier follow-up".into())).unwrap();
     session.turns.push_back(Turn::new(Some(5)));
     words.send((true, "Next command".into())).unwrap();
-    let result = session.poll(Some(&video.reader()), Mode::Off, false, |_| false);
+    let result = session.poll(Some(&video.reader()), Mode::Off, false);
     assert!(
         matches!(result, Ok(Some(Event::Final(Command::Transcript {text, ..}, None))) if text == "Next command")
     );
@@ -126,17 +124,7 @@ fn missing_post_click_image_interrupts_the_command_but_keeps_the_decoder() {
 
 // Keep the planner's click or complete sequence on the same input path.
 fn propose(actions: &[Action]) -> Rolling {
-    let mut live = Rolling::default();
-    live.update(false, "Click here".into());
-    let ticket = live.reserve(&frame(1)).unwrap();
-    live.receive(Reply {
-        trace: Default::default(),
-        ticket,
-        frame: Arc::new(frame(1)),
-        actions: Ok(live_clicks(actions)),
-        partial: false,
-    });
-    live
+    Rolling::proposing(Arc::new(frame(1)), live_clicks(actions))
 }
 
 #[test]
@@ -242,11 +230,7 @@ fn partial() -> Turn {
 
 #[test]
 fn closure_takes_over_before_the_next_gesture_even_with_a_queued_followup() {
-    let poll = |session: &mut Conversation, busy| {
-        session
-            .poll(None, Mode::Off, busy, |_| panic!("unexpected input"))
-            .unwrap()
-    };
+    let poll = |session: &mut Conversation, busy| session.poll(None, Mode::Off, busy).unwrap();
     let (mut session, tx) = Conversation::test_input(2);
     for text in ["Ok.", "OK, can you..."] {
         tx.send((false, text.into())).unwrap();
@@ -287,9 +271,7 @@ fn stop_retires_a_live_sequence_without_waiting_for_its_frame_or_decoder_final()
     first.live.update(true, "Click here".into());
     let mut poll = || {
         session
-            .poll(Some(&screen.reader()), Mode::Live, false, |_| {
-                panic!("late click")
-            })
+            .poll(Some(&screen.reader()), Mode::Live, false)
             .unwrap()
     };
     tx.send((false, "Can you stop?".into())).unwrap();
@@ -310,6 +292,59 @@ fn stop_retires_a_live_sequence_without_waiting_for_its_frame_or_decoder_final()
     assert!(!session.pending());
 }
 
+// A click that waits for the UI thread, as `Turn::advance` leaves it.
+fn on_its_way() -> (Conversation, Sender<(bool, String)>, Request) {
+    let click = Action::Click { x: 25, y: 33 };
+    let (mut session, words) = Conversation::test_input(1);
+    let turn = &mut session.turns[0];
+    turn.live = propose(std::slice::from_ref(&click));
+    turn.aim = Some(((25, 33), None));
+    let Ok(Event::Dispatch(request)) = turn.request(click, None, 5) else {
+        panic!("no click to send")
+    };
+    assert!(request.is_spoken() && session.sending());
+    (session, words, request)
+}
+
+#[test]
+fn a_click_on_its_way_is_recorded_only_once_it_was_sent() {
+    let screen = crate::frames::LiveScreen::produce(|| Ok(None));
+    let (mut session, words, request) = on_its_way();
+    session.turns[0].ended = Some(Instant::now() - MAX_AGE);
+    words.send((true, "Click here".into())).unwrap();
+    let poll = |session: &mut Conversation| {
+        let reader = screen.reader();
+        session.poll(Some(&reader), Mode::Live, false).unwrap()
+    };
+    // The full request must not start while its first click is in transit.
+    assert!(poll(&mut session).is_none());
+    assert!(session.sending() && session.turns[0].receipts.is_empty());
+
+    let action = request.action.clone();
+    session.sent(request);
+    let turn = &session.turns[0];
+    assert!(!session.sending() && turn.wait.is_some());
+    assert_eq!(turn.live.history, [action]);
+    assert_eq!(turn.receipts.len(), 1);
+}
+
+#[test]
+fn the_next_words_take_back_a_click_on_its_way() {
+    let (mut session, words, _) = on_its_way();
+    words.send((false, "Click here and".into())).unwrap();
+    assert!(session.poll(None, Mode::Live, false).unwrap().is_none());
+    assert!(session.sending());
+    words.send((false, "Click there".into())).unwrap();
+    assert!(session.poll(None, Mode::Live, false).unwrap().is_none());
+    assert!(!session.sending());
+
+    let (mut session, words, _) = on_its_way();
+    words.send((false, "Stop".into())).unwrap();
+    let event = session.poll(None, Mode::Live, false).unwrap();
+    assert!(matches!(event, Some(Event::Preempt { stop: true, .. })));
+    assert!(!session.sending());
+}
+
 #[test]
 fn a_short_stop_can_turn_into_a_targeted_request_in_the_same_segment() {
     let screen = crate::frames::LiveScreen::produce(|| Ok(None));
@@ -319,7 +354,7 @@ fn a_short_stop_can_turn_into_a_targeted_request_in_the_same_segment() {
     tx.send((true, close.into())).unwrap();
     let mut poll = || {
         session
-            .poll(Some(&screen.reader()), Mode::Prepare, true, |_| false)
+            .poll(Some(&screen.reader()), Mode::Prepare, true)
             .unwrap()
     };
     assert!(matches!(poll(), Some(Event::Preempt { stop: true, .. })));
@@ -427,9 +462,7 @@ fn microphone_waits_for_successful_warmup() {
 }
 
 fn hear(session: &mut Conversation, busy: bool) -> Option<Event> {
-    session
-        .poll(None, Mode::Off, busy, |_| panic!("unexpected input"))
-        .unwrap()
+    session.poll(None, Mode::Off, busy).unwrap()
 }
 
 fn stopped(event: Option<Event>) -> bool {

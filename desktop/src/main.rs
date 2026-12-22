@@ -24,6 +24,7 @@ mod caption;
 mod chatgpt;
 mod config;
 mod confirmation;
+mod delivery;
 mod dictation;
 mod frames;
 mod i18n;

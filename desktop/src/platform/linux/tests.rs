@@ -2,7 +2,9 @@ use super::*;
 use crate::{
     action::{Action, ActionExt, Change, Control, STALE, Surfaces},
     confirmation::Observed,
+    delivery::{Delivery, InputReceipt, Origin, Request, Step, Surroundings},
     frames::LiveScreen,
+    session::FOCUS,
 };
 use std::{thread::sleep, time::Instant};
 use x11rb::{
@@ -28,6 +30,48 @@ fn wait_for(condition: impl Fn() -> bool) {
             "desktop did not reach the expected state"
         );
         sleep(Duration::from_millis(30));
+    }
+}
+
+fn press(key: &str) -> Action {
+    Action::Press { key: key.into() }
+}
+
+fn text(text: &str) -> Action {
+    Action::Type { text: text.into() }
+}
+
+fn start(
+    action: &Action,
+    pid: i32,
+    control: Option<Control>,
+    observed: Option<Observed>,
+) -> Delivery {
+    Delivery::new(Request {
+        action: action.clone(),
+        control,
+        observed,
+        pid,
+        first_in_call: true,
+        created: Instant::now(),
+        trace: Default::default(),
+        origin: Origin::Task(std::sync::mpsc::channel().0),
+    })
+}
+
+// Like the UI thread, with nothing in the way.
+fn deliver(
+    action: &Action,
+    pid: i32,
+    control: Option<Control>,
+    observed: Option<Observed>,
+) -> Result<InputReceipt> {
+    let mut delivery = start(action, pid, control, observed);
+    loop {
+        match delivery.advance(&Surroundings::default())? {
+            Step::Wait(pause) => sleep(pause),
+            Step::Sent(receipt) => return Ok(receipt),
+        }
     }
 }
 
@@ -128,15 +172,9 @@ fn check_handoff(x: &RustConnection, window: u32) {
 fn exercise_bar(x: &RustConnection, window: u32) {
     sleep(Duration::from_millis(500));
     // Move off the GNOME hot corner before leaving the overview.
-    send(&Action::Move { x: 719, y: 411 }, || Ok(())).unwrap();
+    send(&Action::Move { x: 719, y: 411 }, 0, || Ok(())).unwrap();
     sleep(Duration::from_millis(300));
-    send(
-        &Action::Press {
-            key: "escape".into(),
-        },
-        || Ok(()),
-    )
-    .unwrap(); // exit GNOME overview
+    send(&press("escape"), 0, || Ok(())).unwrap(); // exit GNOME overview
     sleep(Duration::from_millis(700));
     x.map_window(window).unwrap().check().unwrap();
     wait_for(|| x.get_input_focus().unwrap().reply().unwrap().focus == window);
@@ -145,43 +183,47 @@ fn exercise_bar(x: &RustConnection, window: u32) {
     // A real click must restore keyboard focus for the next request.
     let root = x.get_geometry(window).unwrap().reply().unwrap().root;
     let display = x.get_geometry(root).unwrap().reply().unwrap();
-    let center = x
-        .translate_coordinates(window, root, 150, 30)
-        .unwrap()
-        .reply()
-        .unwrap();
-    let click = Action::Click {
-        x: center.dst_x as u32 * 1440 / u32::from(display.width),
-        y: center.dst_y as u32 * 900 / u32::from(display.height),
-    };
+    let (left, top) = origin(x, window);
+    let (px, py) = (
+        (left as u32 + 150) * 1440 / u32::from(display.width),
+        (top as u32 + 30) * 900 / u32::from(display.height),
+    );
+    let click = Action::Click { x: px, y: py };
+    // The bar was mapped again. Mutter must show it and place the pointer on it.
+    send(&Action::Move { x: px, y: py }, 0, || Ok(())).unwrap();
+    wait_for(|| {
+        let pointer = x.query_pointer(window).unwrap().reply().unwrap();
+        (0..300).contains(&pointer.win_x) && (0..60).contains(&pointer.win_y)
+    });
+    wait_for(|| Observed::detect(&click).is_none());
     exercise_voice_controls(x, window, &click);
-    travel_to(click.point().unwrap());
-    send(&click, || Ok(())).unwrap();
+    deliver(&click, front().unwrap(), None, None).unwrap();
     wait_for(|| x.get_input_focus().unwrap().reply().unwrap().focus == window);
     check_handoff(x, window);
 }
 
+fn origin(x: &RustConnection, window: u32) -> (i16, i16) {
+    let root = x.get_geometry(window).unwrap().reply().unwrap().root;
+    let point = x.translate_coordinates(window, root, 0, 0);
+    let point = point.unwrap().reply().unwrap();
+    (point.dst_x, point.dst_y)
+}
+
 fn exercise_voice_controls(x: &RustConnection, window: u32, click: &Action) {
-    let origin = || {
-        let g = x.get_geometry(window).unwrap().reply().unwrap();
-        let p = x
-            .translate_coordinates(window, g.root, 0, 0)
-            .unwrap()
-            .reply()
-            .unwrap();
-        (p.dst_x, p.dst_y)
-    };
-    let initial = origin();
+    let initial = origin(x, window);
     let target = front().unwrap();
     while x.poll_for_event().unwrap().is_some() {}
     voice_panel(true);
     for _ in 0..3 {
-        travel_to(click.point().unwrap());
-        send(click, || Ok(())).unwrap();
+        deliver(click, target, None, None).unwrap();
         sleep(Duration::from_millis(100));
         restore(Some(target));
         sleep(Duration::from_millis(180));
-        assert_eq!(origin(), initial, "the voice bar moved under the pointer");
+        assert_eq!(
+            origin(x, window),
+            initial,
+            "the voice bar moved under the pointer"
+        );
         let mut received = false;
         while let Some(event) = x.poll_for_event().unwrap() {
             match event {
@@ -194,6 +236,109 @@ fn exercise_voice_controls(x: &RustConnection, window: u32, click: &Action) {
         assert_eq!(front(), Some(target), "microphone click changed focus");
     }
     voice_panel(false);
+}
+
+// Stopping in the middle of a long text keeps what was typed and leaves no key
+// down. Until then, the UI thread gets its turn between two steps.
+fn exercise_interrupted_typing(home: &std::path::Path) {
+    let pid = front().unwrap();
+    let long = "0123456789abcdef".repeat(64);
+    deliver(&press("cmd+a"), pid, None, None).unwrap();
+    let mut typing = start(&text(&long), pid, None, None);
+    for _ in 0..3 {
+        let begin = Instant::now();
+        let step = typing.advance(&Surroundings::default()).unwrap();
+        assert!(matches!(step, Step::Wait(_)), "typed at once");
+        assert!(begin.elapsed() < Duration::from_millis(200));
+    }
+    drop(typing);
+    deliver(&press("return"), pid, None, None).unwrap();
+    let typed = || {
+        let events = std::fs::read_to_string(home.join("events")).unwrap();
+        events.lines().nth(3).map(str::to_owned)
+    };
+    wait_for(|| typed().is_some());
+    let typed = typed().unwrap();
+    assert!(!typed.is_empty() && typed.len() < long.len());
+    assert!(long.starts_with(&typed), "unexpected text: {typed}");
+    // The next check compares images. Let the field finish drawing.
+    sleep(Duration::from_millis(200));
+}
+
+// The application stops answering for a second in the middle of a text. The
+// next space waits for it, and the text is complete at the end.
+fn exercise_busy_typing(home: &std::path::Path) {
+    let pid = front().unwrap();
+    let words = "some words ".repeat(20);
+    deliver(&press("cmd+a"), pid, None, None).unwrap();
+    let mut typing = start(&text(&words), pid, None, None);
+    let mut step = typing.advance(&Surroundings::default()).unwrap();
+    std::fs::write(home.join("freeze"), []).unwrap();
+    while let Step::Wait(pause) = step {
+        sleep(pause);
+        let begin = Instant::now();
+        step = typing.advance(&Surroundings::default()).unwrap();
+        assert!(begin.elapsed() < Duration::from_millis(200));
+    }
+    deliver(&press("return"), pid, None, None).unwrap();
+    wait_for(|| {
+        let events = std::fs::read_to_string(home.join("events")).unwrap();
+        events.lines().last() == Some(words.as_str())
+    });
+    // Leave a short text, whose changes stay at the left of the field.
+    for action in [press("cmd+a"), text("Notes")] {
+        deliver(&action, pid, None, None).unwrap();
+    }
+}
+
+fn clicks(home: &std::path::Path) -> usize {
+    let events = std::fs::read_to_string(home.join("events")).unwrap();
+    events.lines().filter(|line| *line == "clicked").count()
+}
+
+// The field gives the keyboard to a “Delete” button before the end of a text.
+// The space that follows would activate it.
+fn exercise_moving_focus(home: &std::path::Path) {
+    let pid = front().unwrap();
+    let before = clicks(home);
+    std::fs::write(home.join("advance"), []).unwrap();
+    let words = text(&format!("{} notes", "0123456789".repeat(30)));
+    assert_eq!(deliver(&words, pid, None, None), Err(STALE));
+    sleep(Duration::from_millis(100));
+    assert_eq!(clicks(home), before, "a space activated the button");
+    std::fs::remove_file(home.join("advance")).unwrap();
+    let field = Action::Click { x: 550, y: 675 };
+    for action in [field, press("backspace")] {
+        deliver(&action, pid, None, None).unwrap();
+    }
+    let button = Action::Click { x: 550, y: 225 };
+    wait_for(|| Observed::detect(&button).is_none());
+}
+
+// A click proposed before the end of the sentence goes through the same path as
+// a planned one, from the conversation to the application.
+fn exercise_spoken_click(reader: &crate::frames::Reader, home: &std::path::Path) {
+    let before = clicks(home);
+    let frame = reader
+        .latest(front().unwrap(), Some(Instant::now()))
+        .unwrap();
+    let click = Action::Click { x: 550, y: 225 };
+    let (call, _words) = crate::dictation::Conversation::test_click(frame, click);
+    let mut app = crate::ui::App::test_call(call);
+    let ctx = eframe::egui::Context::default();
+    let bar = eframe::egui::Rect::from_min_size([200., 50.].into(), [300., 60.].into());
+    let until = Instant::now() + Duration::from_secs(5);
+    while app.test_state().0.is_empty() {
+        app.test_tick(&ctx, bar);
+        let error = app.test_state().1;
+        assert!(Instant::now() < until && error.is_empty(), "{error}");
+        sleep(Duration::from_millis(8));
+    }
+    wait_for(|| clicks(home) == before + 1);
+    // Give the keyboard back to the field.
+    let field = Action::Click { x: 550, y: 675 };
+    deliver(&field, front().unwrap(), None, None).unwrap();
+    sleep(Duration::from_millis(200));
 }
 
 // The entry has the focus and stands for a recipient. Nothing but its pixels
@@ -229,10 +374,7 @@ fn exercise_review(x: &RustConnection, bar: u32, reader: &crate::frames::Reader)
             .is_none()
     });
 
-    let edit = Action::Type {
-        text: "!!!!".into(),
-    };
-    send(&edit, || Ok(())).unwrap();
+    deliver(&text("!!!!"), front().unwrap(), None, None).unwrap();
     wait_for(|| {
         submit.review_change(&planned.screen, &current().screen, None) == Some(Change::Shared)
     });
@@ -265,28 +407,35 @@ fn exercise_floating_window(home: &std::path::Path) {
         wait_for(|| observed(x, y) == Some(Observed::Delete));
     }
     assert_eq!(observed(550, 750), None);
+    exercise_focused_button();
 
     // The menu opens over the button, in a window of its own.
     let (menu, rename, delete) = ((600, 258), (600, 294), (600, 320));
     assert_eq!(observed(menu.0, menu.1), None);
     assert_eq!(observed(rename.0, rename.1), Some(Observed::Delete));
-    travel_to(menu);
-    let open = Action::Click {
-        x: menu.0,
-        y: menu.1,
-    };
-    send(&open, || Ok(())).unwrap();
+    let (x, y) = menu;
+    deliver(&Action::Click { x, y }, front().unwrap(), None, None).unwrap();
     wait_for(|| observed(rename.0, rename.1).is_none());
     assert_eq!(observed(delete.0, delete.1), Some(Observed::Delete));
     for y in (246..270).step_by(2) {
         assert_eq!(observed(menu.0, y), None, "menu bar at {y}");
     }
-    let close = Action::Press {
-        key: "escape".into(),
-    };
-    send(&close, || Ok(())).unwrap();
+    send(&press("escape"), 0, || Ok(())).unwrap();
     std::fs::remove_file(home.join("dialog")).unwrap();
     wait_for(|| observed(beside_the_bar.0, beside_the_bar.1).is_none());
+}
+
+// The dialog gives the keyboard to its “Delete” button. A space activates a
+// button like Enter, also inside a text.
+fn exercise_focused_button() {
+    for action in [press("return"), press("space"), text("Old notes")] {
+        wait_for(|| Observed::settle(&action) == Some(Observed::Delete));
+        inspect::lose_focus_event();
+        assert_eq!(Observed::settle(&action), Some(Observed::Delete));
+    }
+    for action in [press("tab"), press("escape"), text("Notes")] {
+        assert_eq!(Observed::settle(&action), None);
+    }
 }
 
 fn exercise_prompt_focus(x: &RustConnection, window: u32) {
@@ -324,8 +473,8 @@ fn exercise_launcher(reader: &crate::frames::Reader, home: &std::path::Path) {
         point,
         item: item ^ 1,
     });
-    assert!(matches!(click.begin(pid, replaced, observed), Err(STALE)));
-    click.begin(pid, control, observed).unwrap();
+    assert_eq!(deliver(&click, pid, replaced, observed), Err(STALE));
+    deliver(&click, pid, control, observed).unwrap();
     if home.join("fixture.html").exists() {
         exercise_chrome(reader);
     } else {
@@ -368,8 +517,7 @@ fn exercise_chrome(reader: &crate::frames::Reader) {
             y: 700,
             lines,
         };
-        travel_to(scroll.point().unwrap());
-        scroll.begin(pid, None, None).unwrap();
+        deliver(&scroll, pid, None, None).unwrap();
         wait_for(|| {
             chrome_position(reader).is_some_and(|current| {
                 if lines > 0 {
@@ -409,48 +557,35 @@ fn isolated_portal() {
     wait_for(|| access() == (true, true));
     let video = LiveScreen::start(Default::default());
     let reader = video.reader();
-    reader.after_input(Instant::now()).unwrap();
+    wait_for(|| reader.after_input(Instant::now()).is_ok());
     exercise_bar(&x, window);
     let click = Action::Click { x: 550, y: 225 };
-    assert!(
-        click
-            .send_checked(std::process::id().cast_signed(), None, || true)
-            .is_err()
-    );
+    let own = std::process::id().cast_signed();
+    assert_eq!(deliver(&click, own, None, None), Err(FOCUS));
     for action in [
         click,
         Action::Click { x: 550, y: 675 },
-        Action::Type {
-            text: "Bonjour été".into(),
-        },
-        Action::Press {
-            key: "return".into(),
-        },
-        Action::Press {
-            key: "cmd+a".into(),
-        },
-        Action::Type {
-            text: "Test".into(),
-        },
-        Action::Press {
-            key: "return".into(),
-        },
+        text("Bonjour été"),
+        press("return"),
+        press("cmd+a"),
+        text("Test"),
+        press("return"),
     ] {
         let target = front().unwrap();
         let frame = reader.latest(target, Some(Instant::now())).unwrap();
         assert_eq!(frame.screen.pixels.dimensions(), (1440, 900));
         assert_ne!(frame.screen.pixels.get_pixel(400, 225).0, [0; 3]);
         let observed = Observed::detect(&action);
-        if let Some(point) = action.point() {
-            travel_to(point);
-        }
-        action
-            .begin(target, action.control(&frame.screen), observed)
-            .unwrap();
+        let control = action.control(&frame.screen);
+        deliver(&action, target, control, observed).unwrap();
         sleep(Duration::from_millis(200));
     }
     let events = std::fs::read_to_string(home.join("events")).unwrap();
     assert_eq!(events, "clicked\nBonjour été\nTest\n");
+    exercise_interrupted_typing(&home);
+    exercise_moving_focus(&home);
+    exercise_busy_typing(&home);
+    exercise_spoken_click(&reader, &home);
     exercise_review(&x, window, &reader);
     exercise_busy_application(&home);
     exercise_floating_window(&home);

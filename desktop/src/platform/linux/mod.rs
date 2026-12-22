@@ -14,7 +14,7 @@ pub use focus::{
     focused_pid, front, has_keyboard, key_held, register, restore, take_focus, voice_panel,
 };
 use futures_util::StreamExt;
-pub use input::{PointerHold, Travel, send};
+pub use input::{Ongoing, Travel, send};
 pub(crate) use inspect::system_item;
 pub(super) use inspect::{button_labels, focused_labels};
 use portal::Portal;

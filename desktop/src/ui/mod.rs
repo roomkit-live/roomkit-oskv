@@ -9,8 +9,10 @@ mod repair;
 mod settings;
 mod theme;
 use super::{
+    action::Action,
     caption::Caption,
     config::{Damaged, Preferences, Profile, Provider, Result, Secret},
+    delivery::{Delivery, InputReceipt, Origin, Request, Step, Surroundings},
     dictation::Prepared,
     i18n::tr,
     planner::Command,
@@ -117,18 +119,6 @@ fn drag_header(ctx: &Context, header: Rect, mouse: Pos2, area: Rect) {
     }
 }
 
-struct Dispatch {
-    hold: Option<platform::PointerHold>,
-    travel: Option<platform::Travel>,
-    first_in_call: bool,
-    action: crate::action::Action,
-    control: Option<crate::action::Control>,
-    observed: Option<crate::confirmation::Observed>,
-    pid: i32,
-    created: Instant,
-    reply: std::sync::mpsc::Sender<Result<crate::action::InputReceipt>>,
-}
-
 struct Lookahead {
     job: Job,
     pid: i32,
@@ -182,7 +172,7 @@ pub struct App {
     cursor: Option<overlay::Cursor>,
     avoid: Option<Pos2>,
     aimed: Option<Instant>,
-    pending: Option<Dispatch>,
+    pending: Option<Delivery>,
     simulated: bool,
     job: Option<Job>,
     approval: Option<approval::Prompt>,
@@ -827,9 +817,7 @@ impl App {
                 })
                 .reader()
         });
-        let update = conversation.poll(video.as_ref(), mode, self.job.is_some(), |p| {
-            !intervening(ctx) && Display::controlled(ctx).panel_clear(ctx, p)
-        })?;
+        let update = conversation.poll(video.as_ref(), mode, self.job.is_some())?;
         if mode == Mode::Live && !conversation.aiming() {
             self.avoid = None;
         }
@@ -844,12 +832,7 @@ impl App {
                     c.aim(tip, tr("Target"));
                 }
             }
-            Some(LiveEvent::Sent) => {
-                self.avoid = None;
-                if let Some(c) = &mut self.cursor {
-                    c.pulse(tr("Click"));
-                }
-            }
+            Some(LiveEvent::Dispatch(request)) => self.pending = Some(Delivery::new(request)),
             Some(LiveEvent::Final(command, plan)) => {
                 if self.job.is_some() {
                     self.queue_followup(command, plan)?;
@@ -987,8 +970,8 @@ impl App {
             self.poll_approval(ctx, front);
             return;
         }
-        if let Some(request) = self.pending.take() {
-            self.dispatch(ctx, request);
+        if let Some(delivery) = self.pending.take() {
+            self.deliver(ctx, delivery);
             return;
         }
         // Drain available text before painting so a burst of small deltas
@@ -1035,22 +1018,9 @@ impl App {
                 Event::Finished(Err(error)) => self.finish(Err(error)),
                 Event::Aim(point) => self.aim(Display::controlled(ctx).point(point), false),
                 Event::Approval(request) => self.show_approval(ctx, request),
-                Event::Dispatch(action, control, observed, pid, created, first_in_call, reply) => {
+                Event::Dispatch(request) => {
                     self.invalidate_lookahead();
-                    self.dispatch(
-                        ctx,
-                        Dispatch {
-                            first_in_call,
-                            hold: None,
-                            travel: None,
-                            action,
-                            control,
-                            observed,
-                            pid,
-                            created,
-                            reply,
-                        },
-                    );
+                    self.deliver(ctx, Delivery::new(request));
                 }
             }
             break;
@@ -1071,95 +1041,57 @@ impl App {
         }
     }
 
-    fn dispatch(&mut self, ctx: &Context, mut request: Dispatch) {
-        use crate::action::{ActionExt, Delivery, InputReceipt};
-        let clear = request
-            .action
-            .point()
-            .is_none_or(|p| Display::controlled(ctx).panel_clear(ctx, p));
-        let traveling = request.action.point().is_some()
-            && self.aimed.is_some_and(|t| t.elapsed() < platform::AIM_TIME);
-        let result = if !self.controls_desktop() || self.page != Page::Bar || intervening(ctx) {
-            Err("Gesture interrupted by desktop activity.")
-        } else if let crate::action::Action::Press { key } = &request.action
-            && platform::shortcut_matches(key, self.preferences.shortcut)
-        {
-            Err("This shortcut is reserved for the OSKV microphone.")
-        } else if platform::front() != Some(request.pid) {
-            Err(crate::session::FOCUS)
-        } else if let Some(mut hold) = request.hold.take() {
-            match hold.poll() {
-                Ok(false) => Ok(Delivery::Holding(hold)),
-                Ok(true) => Ok(Delivery::Complete(InputReceipt::Sent)),
-                Err(_) => Err("Gesture interrupted by desktop activity."),
-            }
-        } else if request.created.elapsed() > Duration::from_millis(500) {
-            Err(if clear {
-                "Gesture expired. No input sent."
+    fn surroundings(&self, ctx: &Context, action: &Action) -> Surroundings {
+        let display = Display::controlled(ctx);
+        let reserved = matches!(action, Action::Press { key }
+            if platform::shortcut_matches(key, self.preferences.shortcut));
+        Surroundings {
+            refusal: if !self.controls_desktop() || self.page != Page::Bar || intervening(ctx) {
+                Some(platform::INTERRUPTED)
+            } else if reserved {
+                Some("This shortcut is reserved for the OSKV microphone.")
             } else {
-                "Area still obscured. Click cancelled."
-            })
-        } else if clear
-            && let Some(point) = request.action.point()
-            && match platform::Travel::advance(&mut request.travel, point) {
-                Ok(arrived) => !arrived,
-                Err(error) => {
-                    self.aimed = None;
-                    let _ = request.reply.send(Err(error));
-                    return;
+                None
+            },
+            covered: action.point().is_some_and(|p| !display.panel_clear(ctx, p)),
+            aiming: action.point().is_some()
+                && self.aimed.is_some_and(|t| t.elapsed() < platform::AIM_TIME),
+        }
+    }
+
+    fn deliver(&mut self, ctx: &Context, mut delivery: Delivery) {
+        let proposed = self.dictation.as_ref().is_some_and(|call| call.sending());
+        if delivery.request.is_spoken() && !proposed {
+            return;
+        }
+        let around = self.surroundings(ctx, &delivery.request.action);
+        match delivery.advance(&around) {
+            Ok(Step::Wait(pause)) => {
+                if around.covered {
+                    self.previous_size = Vec2::ZERO;
+                }
+                self.pending = Some(delivery);
+                ctx.request_repaint_after(pause);
+            }
+            Ok(Step::Sent(receipt)) => self.sent(delivery.request, receipt),
+            Err(reason) => {
+                self.aimed = None;
+                match delivery.request.origin {
+                    Origin::Task(reply) => {
+                        let _ = reply.send(Err(reason));
+                    }
+                    Origin::Speech => self.finish(Err(reason)),
                 }
             }
-        {
-            self.pending = Some(request);
-            ctx.request_repaint_after(Duration::from_millis(8));
-            return;
-        } else if !clear || traveling {
-            if !clear {
-                self.previous_size = Vec2::ZERO;
-            }
-            self.pending = Some(request);
-            ctx.request_repaint();
-            return;
-        } else {
-            if let Some(job) = &self.job {
-                job.trace.mark("input.begin");
-            }
-            request
-                .action
-                .begin(request.pid, request.control, request.observed)
-        };
-        let result = match result {
-            Ok(Delivery::Holding(hold)) => {
-                request.hold = Some(hold);
-                self.pending = Some(request);
-                ctx.request_repaint_after(Duration::from_millis(8));
-                return;
-            }
-            Ok(Delivery::Complete(receipt)) => Ok(receipt),
-            Err(error) => {
-                request.hold = None;
-                Err(error)
-            }
-        };
-        if result.is_ok()
-            && let Some(job) = &self.job
-        {
-            job.trace
-                .input(request.action.kind(), request.first_in_call, false);
         }
-        if result.is_ok()
-            && let Some(session) = &mut self.dictation
+    }
+
+    fn sent(&mut self, request: Request, receipt: InputReceipt) {
+        self.aimed = None;
+        if request.action.point().is_some()
+            && let Some(cursor) = &mut self.cursor
         {
-            session.dialogue.sent();
-            session.dialogue.refresh(&mut self.queued);
-            session.desktop_changed();
-        }
-        if result.is_ok()
-            && request.action.point().is_some()
-            && let Some(c) = self.cursor.as_mut()
-        {
-            use crate::action::Action;
-            c.pulse(match request.action {
+            cursor.pulse(match request.action {
                 Action::Click { .. } => tr("Click"),
                 Action::DoubleClick { .. } => tr("Double-click"),
                 Action::RightClick { .. } => tr("Right-click"),
@@ -1168,8 +1100,22 @@ impl App {
                 _ => tr("Scroll"),
             });
         }
-        self.aimed = None;
-        let _ = request.reply.send(result);
+        match &request.origin {
+            Origin::Speech => {
+                self.avoid = None;
+                if let Some(call) = &mut self.dictation {
+                    call.sent(request);
+                }
+            }
+            Origin::Task(reply) => {
+                if let Some(call) = &mut self.dictation {
+                    call.dialogue.sent();
+                    call.dialogue.refresh(&mut self.queued);
+                    call.desktop_changed();
+                }
+                let _ = reply.send(Ok(receipt));
+            }
+        }
     }
 
     fn dimensions(&self) -> Vec2 {
@@ -1336,6 +1282,31 @@ impl eframe::App for App {
     }
 }
 
+/// Let the desktop test run the event loop without a window.
+#[cfg(all(test, target_os = "linux"))]
+impl App {
+    pub(crate) fn test_call(call: crate::dictation::Conversation) -> Self {
+        let mut app = Self::initialize(None, Page::Bar, None, None);
+        app.profile = Some(Profile::open().unwrap());
+        app.review = false;
+        app.mic = Some(Mic::test_input().0);
+        app.dictation = Some(call);
+        app
+    }
+
+    pub(crate) fn test_tick(&mut self, ctx: &Context, bar: Rect) {
+        let mut input = RawInput::default();
+        let window = input.viewports.entry(input.viewport_id).or_default();
+        window.outer_rect = Some(bar);
+        let _ = ctx.run(input, |ctx| self.tick(ctx));
+    }
+
+    pub(crate) fn test_state(&self) -> (&[String], &str) {
+        let receipts = self.dictation.as_ref().map(|call| call.test_receipts());
+        (receipts.unwrap_or_default(), self.caption.visible())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1375,17 +1346,16 @@ mod tests {
                 };
                 present(&mut app, a);
             } else {
-                app.pending = Some(Dispatch {
+                app.pending = Some(Delivery::new(Request {
                     first_in_call: true,
-                    action: crate::action::Action::Click { x: 12, y: 34 },
+                    action: Action::Click { x: 12, y: 34 },
                     pid: 5,
                     control: None,
                     observed: None,
-                    hold: None,
-                    travel: None,
                     created: Instant::now(),
-                    reply,
-                });
+                    trace: Default::default(),
+                    origin: Origin::Task(reply),
+                }));
             }
             app.lookahead = Some(Lookahead {
                 pid: 5,
@@ -1412,6 +1382,27 @@ mod tests {
             source.feed(vec![0; 1024].into()).unwrap();
             assert!(app.mic.as_mut().unwrap().tick().unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn a_spoken_click_that_was_taken_back_is_dropped_without_an_error() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (conversation, _words) = crate::dictation::Conversation::test_input(1);
+        app.dictation = Some(conversation);
+        app.pending = Some(Delivery::new(Request {
+            first_in_call: true,
+            action: Action::Click { x: 12, y: 34 },
+            pid: 5,
+            control: None,
+            observed: None,
+            created: Instant::now(),
+            trace: Default::default(),
+            origin: Origin::Speech,
+        }));
+        app.tick(&Context::default());
+        assert!(app.pending.is_none());
+        app.caption.advance(Instant::now(), true);
+        assert!(app.caption.visible().is_empty());
     }
 
     #[test]

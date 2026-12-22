@@ -16,6 +16,11 @@ cleanup() {
         if ! mountpoint -q "$work/run/doc"; then break; fi
         sleep .1
     done
+    # Chrome can still write to its profile while it stops.
+    for _ in {1..20}; do
+        if rm -r --one-file-system -- "$work" 2>/dev/null; then return; fi
+        sleep .1
+    done
     rm -r --one-file-system -- "$work"
 }
 trap cleanup EXIT
@@ -160,10 +165,18 @@ def refresh():
     button.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     return False
 
+def advance(field):
+    # A field that gives the keyboard to a button by itself.
+    advancing = (Path.home() / "advance").exists() and len(field.get_text()) > 5
+    button.set_label("Delete" if advancing else "Click here")
+    if advancing:
+        button.grab_focus()
+
 GLib.timeout_add(50, refresh)
 GLib.timeout_add(20, freeze)
 GLib.timeout_add(20, show_dialog)
 button.connect("clicked", lambda _: record("clicked"))
+entry.connect("changed", advance)
 entry.connect("activate", lambda field: record(field.get_text()))
 for widget in [button, entry]:
     box.pack_start(widget, True, True, 0)
@@ -196,7 +209,7 @@ for _ in range(25):
     time.sleep(.25)
     for i in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(i)
-        if app.get_name() != "xdg-desktop-portal-gnome":
+        if not app or app.get_name() != "xdg-desktop-portal-gnome":
             continue
         for node in controls(app):
             if node.get_role_name() == "switch" and node.get_name() == "Allow Remote Interaction":

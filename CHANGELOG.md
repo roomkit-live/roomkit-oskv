@@ -11,6 +11,9 @@
 - On GNOME, **Tab** and **Esc** now answer the approval prompt. They used to reach the application underneath unless you clicked the prompt first. A Tab already held when the prompt opens approves nothing.
 - On Linux, a click on a control that the application does not name in time now needs your approval.
 - On GNOME, OSKV now reads the button that is really under a click, whatever the place of the window. A **Send** or **Delete** button or menu item could be clicked without approval when the model did not announce it.
+- On Linux, **Enter** or **Space** on a **Send** or **Delete** button that has the keyboard now needs your approval, also in the middle of a text. OSKV did not know which button that was. It asks too when the application does not answer.
+- On Linux, you can stop OSKV while it types a long text, and the bar keeps responding. What was already typed stays.
+- A click made while you are still speaking now passes the same checks as the others. The bar moves off the target instead of cancelling the click, and your next words can take it back until it is sent.
 - With several monitors on Linux, the bar and the approval prompt stay on the shared one, next to the target.
 - Keep the GNOME voice bar visible when muting or unmuting the microphone. The previous window keeps keyboard focus.
 - Support `./oskv debug` on Linux with private timing logs and the command's exit status.

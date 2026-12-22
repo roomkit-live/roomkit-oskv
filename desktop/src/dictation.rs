@@ -15,6 +15,7 @@ use rolling::{Reply, Rolling, Ticket};
 use crate::{
     action::{Action, ActionExt, Control},
     config::Result,
+    delivery::{Origin, Request},
     frames::{Frame, Reader},
     planner::{Command, Decision, Planner},
     platform,
@@ -74,10 +75,18 @@ struct Turn {
     ended: Option<Instant>,
     pid: Option<i32>,
     aim: Option<((u32, u32), Option<Control>)>,
+    // The current aim is on its way to the desktop.
+    sending: Option<Sending>,
     wait: Option<PostInput>,
     receipts: Vec<String>,
     progress: crate::session::Progress,
 }
+
+struct Sending {
+    // Recorded once the input was sent, for the first one of a proposal.
+    step: Option<crate::session::Step>,
+}
+
 impl Turn {
     fn new(pid: Option<i32>) -> Self {
         let (tx, rx) = mpsc::channel();
@@ -96,6 +105,7 @@ impl Turn {
             ended: None,
             pid,
             aim: None,
+            sending: None,
             wait: None,
             receipts: vec![],
             progress: Default::default(),
@@ -107,7 +117,12 @@ impl Turn {
     fn invalidate(&mut self) {
         self.live.invalidate();
         self.aim = None;
+        self.sending = None;
         self.pending = None;
+    }
+    // The next words can still take the aim back.
+    fn sending(&self) -> bool {
+        self.sending.is_some() && self.live.aim.is_some()
     }
     fn take_plan(&mut self) -> Option<Prepared> {
         let pending = self.pending.take()?;
@@ -216,7 +231,6 @@ impl Turn {
         mode: Mode,
         session: &Arc<Session>,
         dialogue: &Dialogue,
-        allowed: impl Fn((u32, u32)) -> bool,
     ) -> Result<Option<Event>> {
         if !self.confirmed(&frame)? {
             return Ok(None);
@@ -234,6 +248,10 @@ impl Turn {
             self.invalidate();
             self.pid = Some(frame.pid);
         }
+        if self.sending() {
+            return Ok(None);
+        }
+        self.sending = None;
         for reply in self.rx.try_iter() {
             timing!(
                 "OSKV voice · proposal r={} point={:?} age_ms={}",
@@ -297,48 +315,7 @@ impl Turn {
                 self.aim = None;
                 self.live.aim = None;
             } else if let Some(action) = self.live.ready(&frame, target) {
-                if !allowed(point) {
-                    return Err("The target is obscured or the gesture was interrupted.");
-                }
-                // The remaining clicks of an explicit sequence retain the
-                // original planning frame, which predates the first click.
-                let (_, reply) = self.live.aim.as_mut().ok_or(crate::action::STALE)?;
-                let first = self.live.sent.is_none_or(|at| reply.frame.started > at);
-                if first {
-                    self.progress.input(
-                        &reply.frame,
-                        reply.actions.as_mut().map_err(|e| *e)?.make_contiguous(),
-                    )?;
-                }
-                let dispatch = reply.trace.stage("dispatch");
-                reply.trace.mark("input.begin");
-                let crate::action::Delivery::Complete(_) = action.begin(frame.pid, target, None)?
-                else {
-                    return Err(crate::action::STALE);
-                };
-                drop(dispatch);
-                reply.trace.input(action.kind(), first, true);
-                let previous = action.description();
-                let click = matches!(action, Action::Click { .. });
-                self.live.commit(action);
-                self.pending = None;
-                self.receipts.push(format!(
-                    "{previous} already sent. Check the screen and continue without repeating it."
-                ));
-                self.wait = Some(PostInput::new(
-                    Instant::now() + post_input_delay(target, &self.live),
-                    frame.pid,
-                    click,
-                    target,
-                ));
-                self.aim = None;
-                timing!(
-                    "OSKV voice · click frame={} sent={} is_final={}",
-                    frame.number,
-                    self.receipts.len(),
-                    self.live.is_final
-                );
-                return Ok(Some(Event::Sent));
+                return self.request(action, target, frame.pid).map(Some);
             }
         } else {
             self.live.aim = None;
@@ -350,6 +327,56 @@ impl Turn {
             self.plan(frame, session, mode, dialogue);
         }
         Ok(None)
+    }
+
+    // The remaining clicks of an explicit sequence retain the original
+    // planning frame, which predates the first click.
+    fn request(&mut self, action: Action, target: Option<Control>, pid: i32) -> Result<Event> {
+        let (_, reply) = self.live.aim.as_mut().ok_or(crate::action::STALE)?;
+        let first = self.live.sent.is_none_or(|at| reply.frame.started > at);
+        let step = if first {
+            let actions = reply.actions.as_mut().map_err(|e| *e)?;
+            let actions = actions.make_contiguous();
+            Some(self.progress.propose(&reply.frame, actions)?)
+        } else {
+            None
+        };
+        self.sending = Some(Sending { step });
+        Ok(Event::Dispatch(Request {
+            action,
+            control: target,
+            observed: None,
+            pid,
+            first_in_call: first,
+            created: Instant::now(),
+            trace: reply.trace.clone(),
+            origin: Origin::Speech,
+        }))
+    }
+
+    fn sent(&mut self, request: Request) {
+        if let Some(step) = self.sending.take().and_then(|sending| sending.step) {
+            self.progress.commit(step);
+        }
+        let previous = request.action.description();
+        let click = matches!(request.action, Action::Click { .. });
+        self.live.commit(request.action);
+        self.pending = None;
+        self.receipts.push(format!(
+            "{previous} already sent. Check the screen and continue without repeating it."
+        ));
+        self.wait = Some(PostInput::new(
+            Instant::now() + post_input_delay(request.control, &self.live),
+            request.pid,
+            click,
+            request.control,
+        ));
+        self.aim = None;
+        timing!(
+            "OSKV voice · click sent={} is_final={}",
+            self.receipts.len(),
+            self.live.is_final
+        );
     }
 }
 
@@ -409,10 +436,14 @@ fn join_fragment(turns: &mut VecDeque<Turn>, now: Instant) -> Result<bool> {
 }
 
 pub enum Event {
-    Preempt { stop: bool, is_final: bool },
+    Preempt {
+        stop: bool,
+        is_final: bool,
+    },
     Interrupted(&'static str),
     Aim((u32, u32)),
-    Sent,
+    /// Send this click, then report it with `Conversation::sent`.
+    Dispatch(Request),
     Final(Command, Option<Prepared>),
 }
 
@@ -490,6 +521,19 @@ impl Conversation {
         };
         (session, tx)
     }
+    /// A call in which the model proposed this click before the final words.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn test_click(frame: Arc<Frame>, click: Action) -> (Self, Sender<(bool, String)>) {
+        let (mut session, words) = Self::test_input(1);
+        let turn = &mut session.turns[0];
+        turn.pid = Some(frame.pid);
+        turn.live = Rolling::proposing(frame, [click].into());
+        (session, words)
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn test_receipts(&self) -> &[String] {
+        &self.turns[0].receipts
+    }
     pub fn start(trace: crate::telemetry::Trace, provider: Arc<Session>) -> Result<Self> {
         trace.mark("mic.warmup");
         Ok(Self {
@@ -534,6 +578,15 @@ impl Conversation {
             turn.invalidate();
             turn.live.sent = Some(Instant::now());
             turn.pid = None;
+        }
+    }
+    /// Whether the click of the last `Event::Dispatch` can still be sent.
+    pub fn sending(&self) -> bool {
+        self.turns.front().is_some_and(Turn::sending)
+    }
+    pub fn sent(&mut self, request: Request) {
+        if let Some(turn) = self.turns.front_mut() {
+            turn.sent(request);
         }
     }
     pub fn aiming(&self) -> bool {
@@ -587,7 +640,6 @@ impl Conversation {
         video: Option<&Reader>,
         mode: Mode,
         busy: bool,
-        allowed: impl Fn((u32, u32)) -> bool,
     ) -> Result<Option<Event>> {
         loop {
             match self.decoder.output.try_recv() {
@@ -643,7 +695,7 @@ impl Conversation {
         // A second microphone segment does not cancel a pointer in flight.
         if mode != Mode::Off && (last || turn.aim.is_some() || turn.wait.is_some()) {
             if let Some(frame) = video.and_then(Reader::current) {
-                match turn.advance(frame, mode, &self.provider, &self.dialogue, allowed) {
+                match turn.advance(frame, mode, &self.provider, &self.dialogue) {
                     Ok(Some(event)) => return Ok(Some(event)),
                     Ok(None) => {}
                     Err(reason) => return Ok(Some(Event::Interrupted(reason))),
@@ -670,7 +722,7 @@ impl Conversation {
             }
             turn.pid = None;
         }
-        if !turn.live.is_final {
+        if !turn.live.is_final || turn.sending() {
             return Ok(None);
         }
         let mut turn = self.turns.pop_front().ok_or(ERROR)?;
