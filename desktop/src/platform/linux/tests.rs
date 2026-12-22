@@ -252,6 +252,43 @@ fn exercise_busy_application(home: &std::path::Path) {
     wait_for(|| Observed::detect(&click).is_none());
 }
 
+// A Wayland application does not know the place of its window. The dialog is
+// in the middle of the screen, partly under the bar moved by the review.
+fn exercise_floating_window(home: &std::path::Path) {
+    let observed = |x, y| Observed::settle(&Action::Click { x, y });
+    let (beside_the_bar, under_the_bar) = ((640, 450), (750, 530));
+    for (x, y) in [beside_the_bar, under_the_bar] {
+        assert_eq!(observed(x, y), None);
+    }
+    std::fs::write(home.join("dialog"), []).unwrap();
+    for (x, y) in [beside_the_bar, under_the_bar] {
+        wait_for(|| observed(x, y) == Some(Observed::Delete));
+    }
+    assert_eq!(observed(550, 750), None);
+
+    // The menu opens over the button, in a window of its own.
+    let (menu, rename, delete) = ((600, 258), (600, 294), (600, 320));
+    assert_eq!(observed(menu.0, menu.1), None);
+    assert_eq!(observed(rename.0, rename.1), Some(Observed::Delete));
+    travel_to(menu);
+    let open = Action::Click {
+        x: menu.0,
+        y: menu.1,
+    };
+    send(&open, || Ok(())).unwrap();
+    wait_for(|| observed(rename.0, rename.1).is_none());
+    assert_eq!(observed(delete.0, delete.1), Some(Observed::Delete));
+    for y in (246..270).step_by(2) {
+        assert_eq!(observed(menu.0, y), None, "menu bar at {y}");
+    }
+    let close = Action::Press {
+        key: "escape".into(),
+    };
+    send(&close, || Ok(())).unwrap();
+    std::fs::remove_file(home.join("dialog")).unwrap();
+    wait_for(|| observed(beside_the_bar.0, beside_the_bar.1).is_none());
+}
+
 fn exercise_prompt_focus(x: &RustConnection, window: u32) {
     assert!(front().is_some());
     assert_eq!(has_keyboard(), Some(false));
@@ -416,6 +453,7 @@ fn isolated_portal() {
     assert_eq!(events, "clicked\nBonjour été\nTest\n");
     exercise_review(&x, window, &reader);
     exercise_busy_application(&home);
+    exercise_floating_window(&home);
     exercise_prompt_focus(&x, window);
     if home
         .join(".local/share/applications/fixture-browser.desktop")

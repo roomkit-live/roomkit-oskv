@@ -1,44 +1,102 @@
-//! Native GNOME panel buttons in the portal's logical coordinate space.
-use atspi_connection::common::{MatchType, ObjectRef, Role, SortOrder, State};
-use std::{
-    collections::HashMap,
-    hash::{DefaultHasher, Hash, Hasher},
-};
-use zbus::{Connection, Proxy, fdo::DBusProxy};
+//! What only GNOME Shell knows: its own panel buttons and where each window is.
+use atspi_connection::common::{ObjectRef, Role, State, StateSet};
+use futures_util::future::join_all;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use zbus::{Connection, fdo::DBusProxy};
 
-use super::{ACCESSIBLE, COMPONENT, child_at, name, proxy};
+use super::accessible::{
+    self, ACCESSIBLE, Bounds, Point, Space, applications, bounds, child_at, children, contains,
+    controls, name, proxy, role,
+};
+use crate::{action::Window, platform::linux::portal::Monitor};
 
 pub(super) struct Item {
     pub identity: u64,
     pub label: String,
 }
 
-type Bounds = (i32, i32, i32, i32);
+#[derive(Clone)]
+pub(super) struct Shell {
+    pub stage: ObjectRef,
+    // Containers of the application windows, from bottom to top.
+    layers: Option<[ObjectRef; 2]>,
+}
 
-// Match the shell across the session and accessibility buses by process,
-// never by an application's self-reported display name.
-pub(super) async fn stage(bus: &Connection, session: &Connection) -> Option<ObjectRef> {
-    let owner = DBusProxy::new(session)
+impl Shell {
+    pub(super) async fn find(bus: &Connection, process: u32) -> Option<Self> {
+        let stage = stage(bus, process).await?;
+        let layers = layers(bus, &stage).await;
+        Some(Self { stage, layers })
+    }
+
+    pub(super) fn knows_windows(&self) -> bool {
+        self.layers.is_some()
+    }
+
+    /// The application windows, from top to bottom and without OSKV's own.
+    /// The bounds are relative to the shared monitor and include the invisible
+    /// shadow that some applications draw. None if the shell does not tell.
+    pub(super) async fn windows(
+        &self,
+        bus: &Connection,
+        monitor: &Monitor,
+        own: &[Window],
+    ) -> Option<Vec<Bounds>> {
+        let (left, top) = monitor.position.unwrap_or_default();
+        let mut found = Vec::new();
+        for layer in self.layers.as_ref()?.iter().rev() {
+            let windows = children(bus, layer).await?;
+            let shown = join_all(windows.iter().rev().map(|w| visible_window(bus, w))).await;
+            found.extend(
+                shown
+                    .into_iter()
+                    .flatten()
+                    .map(|(x, y, w, h)| (x.saturating_sub(left), y.saturating_sub(top), w, h))
+                    .filter(|&area| !is_own(area, own)),
+            );
+        }
+        Some(found)
+    }
+
+    pub(super) async fn item(
+        &self,
+        bus: &Connection,
+        (x, y): (u32, u32),
+        size: (u32, u32),
+    ) -> Option<Item> {
+        let point = (x as i32, y as i32);
+        let desktop = child_at(bus, &self.stage, point, Space::Screen).await?;
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        if bounds(bus, &desktop, Space::Screen).await? != (0, 0, w, h) {
+            return None;
+        }
+        let panel = child_at(bus, &desktop, point, Space::Screen).await?;
+        let rect = bounds(bus, &panel, Space::Screen).await?;
+        if !edge_panel(rect, (w, h)) || !contains(rect, point) {
+            return None;
+        }
+        if role(bus, &panel).await? != Role::Panel {
+            return None;
+        }
+        button_at(bus, &panel, point).await
+    }
+}
+
+/// The process of GNOME Shell on the session bus. None on another desktop.
+pub(super) async fn process(session: &Connection) -> Option<u32> {
+    DBusProxy::new(session)
         .await
         .ok()?
         .get_connection_unix_process_id("org.gnome.Shell".try_into().ok()?)
         .await
-        .ok()?;
-    let registry = Proxy::new(
-        bus,
-        "org.a11y.atspi.Registry",
-        "/org/a11y/atspi/accessible/root",
-        ACCESSIBLE,
-    )
-    .await
-    .ok()?;
-    let apps: Vec<ObjectRef> = registry.call("GetChildren", &()).await.ok()?;
-    let dbus = DBusProxy::new(bus).await.ok()?;
-    for app in apps {
-        let pid = dbus
-            .get_connection_unix_process_id((&app.name).into())
-            .await;
-        if pid.ok() == Some(owner) {
+        .ok()
+}
+
+// Match the shell across the session and accessibility buses by process,
+// never by an application's self-reported display name.
+async fn stage(bus: &Connection, process: u32) -> Option<ObjectRef> {
+    for app in applications(bus).await? {
+        if accessible::process(bus, &app).await == Some(process) {
             let root = proxy(bus, &app, ACCESSIBLE).await?;
             let stage: ObjectRef = root.call("GetChildAtIndex", &0i32).await.ok()?;
             return (stage.name == app.name).then_some(stage);
@@ -47,54 +105,58 @@ pub(super) async fn stage(bus: &Connection, session: &Connection) -> Option<Obje
     None
 }
 
-async fn bounds(bus: &Connection, node: &ObjectRef) -> Option<Bounds> {
-    proxy(bus, node, COMPONENT)
+// Mutter names its two window containers. The second one holds X11 menus and
+// tooltips. The names are not translated.
+async fn layers(bus: &Connection, stage: &ObjectRef) -> Option<[ObjectRef; 2]> {
+    let parts = children(bus, stage).await?;
+    let nodes = join_all(parts.iter().map(|part| children(bus, part))).await;
+    let nodes: Vec<ObjectRef> = nodes.into_iter().flatten().flatten().collect();
+    let names = join_all(nodes.iter().map(|node| name(bus, node))).await;
+    let find = |label: &str| {
+        let place = names
+            .iter()
+            .position(|name| name.as_deref() == Some(label))?;
+        Some(nodes[place].clone())
+    };
+    Some([find("Window group")?, find("Top window group")?])
+}
+
+// The wallpaper has no name. A minimized window is not showing.
+async fn visible_window(bus: &Connection, node: &ObjectRef) -> Option<Bounds> {
+    let states: StateSet = proxy(bus, node, ACCESSIBLE)
         .await?
-        .call("GetExtents", &0u32)
+        .call("GetState", &())
         .await
-        .ok()
+        .ok()?;
+    if !states.contains(State::Showing) || name(bus, node).await?.is_empty() {
+        return None;
+    }
+    bounds(bus, node, Space::Screen).await
+}
+
+// OSKV knows its windows from X11, rounded outwards.
+fn is_own((x, y, w, h): Bounds, own: &[Window]) -> bool {
+    let near = |a: i32, b: u32| a.abs_diff(b as i32) <= 2;
+    let (right, bottom) = (x.saturating_add(w), y.saturating_add(h));
+    own.iter().any(|o| {
+        near(x, o.left) && near(y, o.top) && near(right, o.right) && near(bottom, o.bottom)
+    })
 }
 
 // GNOME can hit the transparent dock background instead of its sibling
 // containing the buttons. Ask only that panel for its enabled, visible buttons.
-async fn buttons(bus: &Connection, panel: &ObjectRef) -> Option<Vec<ObjectRef>> {
-    let collection = proxy(bus, panel, "org.a11y.atspi.Collection").await?;
-    // Collection.GetMatches takes signed 32-bit bitsets, not a list of roles.
-    let states = (State::Showing | State::Visible | State::Enabled | State::Sensitive).bits();
-    let mut roles = vec![0i32; 4];
-    let button = Role::Button as usize;
-    roles[button / 32] |= 1 << (button % 32);
-    let rule = (
-        vec![states as i32, (states >> 32) as i32],
-        MatchType::All,
-        HashMap::<&str, &str>::new(),
-        MatchType::All,
-        roles,
-        MatchType::Any,
-        Vec::<&str>::new(),
-        MatchType::All,
-        false,
-    );
+async fn button_at(bus: &Connection, panel: &ObjectRef, point: Point) -> Option<Item> {
     const LIMIT: i32 = 64;
-    let items: Vec<ObjectRef> = collection
-        .call("GetMatches", &(rule, SortOrder::Canonical, LIMIT, true))
-        .await
-        .ok()?;
-    (items.len() < LIMIT as usize).then_some(items)
-}
-
-fn contains((left, top, w, h): Bounds, (x, y): (u32, u32)) -> bool {
-    (left..left.saturating_add(w)).contains(&(x as i32))
-        && (top..top.saturating_add(h)).contains(&(y as i32))
-}
-
-async fn button_at(bus: &Connection, panel: &ObjectRef, point: (u32, u32)) -> Option<Item> {
+    let buttons = controls(bus, panel, &[Role::Button], LIMIT).await?;
+    if buttons.len() >= LIMIT as usize {
+        return None;
+    }
     let mut found = None;
-    for item in buttons(bus, panel).await? {
+    for item in buttons {
         if item.name != panel.name {
             return None;
         }
-        let rect = bounds(bus, &item).await?;
+        let rect = bounds(bus, &item, Space::Screen).await?;
         if !contains(rect, point) {
             continue;
         }
@@ -113,33 +175,6 @@ async fn button_at(bus: &Connection, panel: &ObjectRef, point: (u32, u32)) -> Op
         });
     }
     found
-}
-
-pub(super) async fn item(
-    bus: &Connection,
-    stage: &ObjectRef,
-    point: (u32, u32),
-    size: (u32, u32),
-) -> Option<Item> {
-    let desktop = child_at(bus, stage, point).await?;
-    let (w, h) = (size.0 as i32, size.1 as i32);
-    if bounds(bus, &desktop).await? != (0, 0, w, h) {
-        return None;
-    }
-    let panel = child_at(bus, &desktop, point).await?;
-    let rect = bounds(bus, &panel).await?;
-    if !edge_panel(rect, (w, h)) || !contains(rect, point) {
-        return None;
-    }
-    let role: Role = proxy(bus, &panel, ACCESSIBLE)
-        .await?
-        .call("GetRole", &())
-        .await
-        .ok()?;
-    if role != Role::Panel {
-        return None;
-    }
-    button_at(bus, &panel, point).await
 }
 
 // Exclude full-screen containers (e.g. the overview) and off-screen actors.

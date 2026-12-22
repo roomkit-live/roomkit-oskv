@@ -1,6 +1,8 @@
 //! XWayland can report the same X focus window for two native apps.
 //! Track accessible window identities as well, without enabling a screen
-//! reader or reading the desktop tree. Only inspect the proposed control.
+//! reader. Read only the bounds of the windows and the proposed control.
+mod accessible;
+mod control;
 mod shell;
 
 use crate::platform::hit_test::Labels;
@@ -15,30 +17,53 @@ use atspi_connection::{
         },
     },
 };
+use control::{Owner, Scene};
 use futures_util::StreamExt;
+use shell::Shell;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::Mutex,
     time::Duration,
 };
 use tokio::time::error::Elapsed;
-use zbus::{Connection, Proxy};
+use zbus::Connection;
 
 // Time for an application to describe the control under a gesture.
 const ANSWER: Duration = Duration::from_millis(55);
 
+#[derive(Clone, Default)]
+enum Desktop {
+    #[default]
+    Other,
+    Searching,
+    Gnome(Shell),
+}
+
+impl Desktop {
+    fn shell(&self) -> Option<&Shell> {
+        match self {
+            Self::Gnome(shell) => Some(shell),
+            Self::Other | Self::Searching => None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Active {
     connection: Option<Connection>,
-    shell: Option<ObjectRef>,
+    desktop: Desktop,
     window: Option<ObjectRef>,
+    // The window that was active before. GTK 3 deactivates a window while one
+    // of its menus is open.
+    previous: Option<ObjectRef>,
     field: Option<ObjectRef>,
 }
 
 static ACTIVE: Mutex<Active> = Mutex::new(Active {
     connection: None,
-    shell: None,
+    desktop: Desktop::Other,
     window: None,
+    previous: None,
     field: None,
 });
 
@@ -47,21 +72,32 @@ pub(super) async fn observe() -> Option<()> {
     bus.register_event::<ActivateEvent>().await.ok()?;
     bus.register_event::<DeactivateEvent>().await.ok()?;
     bus.register_event::<FocusEvent>().await.ok()?;
+    // The connection delivers no answer while its event queue is full, so ask
+    // for the desktop and empty the queue at the same time.
+    tokio::join!(find_desktop(bus.connection()), follow(&bus)).1
+}
+
+async fn follow(bus: &AccessibilityConnection) -> Option<()> {
     let stream = bus.event_stream();
     futures_util::pin_mut!(stream);
-    attach(bus.connection()).await?;
     while let Some(message) = stream.next().await {
         let Ok(event) = message else { continue };
+        if let Event::Window(WindowEvents::Activate(event)) = &event
+            && !is_application(bus.connection(), &event.item).await
+        {
+            continue;
+        }
         let mut active = ACTIVE.lock().ok()?;
         match event {
             Event::Window(WindowEvents::Activate(event)) => {
                 active.window = Some(event.item);
+                active.previous = None;
                 active.field = None;
             }
             Event::Window(WindowEvents::Deactivate(event))
                 if Some(&event.item) == active.window.as_ref() =>
             {
-                active.window = None;
+                active.previous = active.window.take();
                 active.field = None;
             }
             other => {
@@ -74,19 +110,38 @@ pub(super) async fn observe() -> Option<()> {
     None
 }
 
-async fn attach(bus: &Connection) -> Option<()> {
+// Neither OSKV nor the process that draws the title bars of X11 windows for
+// Mutter can own the control under a gesture.
+async fn is_application(bus: &Connection, window: &ObjectRef) -> bool {
+    let read = async {
+        futures_util::join!(
+            accessible::process(bus, window),
+            accessible::application_name(bus, window)
+        )
+    };
+    let Ok((process, name)) = tokio::time::timeout(ANSWER, read).await else {
+        return true;
+    };
+    process != Some(std::process::id()) && name.as_deref() != Some("mutter-x11-frames")
+}
+
+async fn find_desktop(bus: &Connection) -> Option<()> {
     let portal = super::current().ok()?;
-    let stage = tokio::time::timeout(
-        Duration::from_millis(300),
-        shell::stage(bus, portal.remote.connection()),
-    )
-    .await
-    .ok()
-    .flatten();
-    timing!("OSKV accessibility · gnome_shell={}", stage.is_some());
-    let mut active = ACTIVE.lock().ok()?;
-    active.connection = Some(bus.clone());
-    active.shell = stage;
+    let process = shell::process(portal.remote.connection()).await;
+    {
+        let mut active = ACTIVE.lock().ok()?;
+        active.connection = Some(bus.clone());
+        active.desktop = process.map_or(Desktop::Other, |_| Desktop::Searching);
+    }
+    let process = process?;
+    let search = tokio::time::timeout(Duration::from_secs(5), Shell::find(bus, process));
+    let found = search.await.ok().flatten();
+    timing!(
+        "OSKV accessibility · gnome_shell={} windows={}",
+        found.is_some(),
+        found.as_ref().is_some_and(Shell::knows_windows)
+    );
+    ACTIVE.lock().ok()?.desktop = found.map_or(Desktop::Other, Desktop::Gnome);
     Some(())
 }
 
@@ -108,15 +163,19 @@ fn shell_item(point: (u32, u32)) -> Result<Option<shell::Item>, Elapsed> {
     let known = ACTIVE
         .lock()
         .ok()
-        .and_then(|active| active.connection.clone().zip(active.shell.clone()))
+        .and_then(|active| {
+            active
+                .connection
+                .clone()
+                .zip(active.desktop.shell().cloned())
+        })
         .zip(super::current().ok());
-    let Some(((bus, stage), portal)) = known else {
+    let Some(((bus, shell), portal)) = known else {
         return Ok(None);
     };
     let size = portal.monitor.size;
-    crate::runtime().block_on(async {
-        tokio::time::timeout(ANSWER, shell::item(&bus, &stage, point, size)).await
-    })
+    crate::runtime()
+        .block_on(async { tokio::time::timeout(ANSWER, shell.item(&bus, point, size)).await })
 }
 
 pub(crate) fn system_item(point: (u32, u32)) -> Option<u64> {
@@ -124,7 +183,7 @@ pub(crate) fn system_item(point: (u32, u32)) -> Option<u64> {
 }
 
 pub(in crate::platform) fn button_labels(point: (u32, u32)) -> Labels {
-    let mut labels = labels(Some(point));
+    let mut labels = control_labels(point).unwrap_or_else(|| Labels::from(None));
     match shell_item(point) {
         Ok(item) => labels.names.extend(item.map(|item| item.label)),
         Err(_) => labels.answered = false,
@@ -133,88 +192,56 @@ pub(in crate::platform) fn button_labels(point: (u32, u32)) -> Labels {
 }
 
 pub(in crate::platform) fn focused_labels() -> Labels {
-    labels(None)
+    focused_name().unwrap_or_else(|| Labels::from(None))
 }
 
-const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
-const COMPONENT: &str = "org.a11y.atspi.Component";
-
-async fn proxy<'a>(
-    bus: &'a Connection,
-    node: &'a ObjectRef,
-    interface: &'static str,
-) -> Option<Proxy<'a>> {
-    Proxy::new(bus, node.name.as_str(), node.path.as_str(), interface)
-        .await
-        .ok()
-}
-
-async fn child_at(bus: &Connection, parent: &ObjectRef, (x, y): (u32, u32)) -> Option<ObjectRef> {
-    let component = proxy(bus, parent, COMPONENT).await?;
-    let node: ObjectRef = component
-        .call("GetAccessibleAtPoint", &(x as i32, y as i32, 0u32))
-        .await
-        .ok()?;
-    (node.name == parent.name && node != *parent && !node.path.as_str().ends_with("/null"))
-        .then_some(node)
-}
-
-async fn name(bus: &Connection, node: &ObjectRef) -> Option<String> {
-    proxy(bus, node, ACCESSIBLE)
-        .await?
-        .get_property("Name")
-        .await
-        .ok()
-}
-
-// The application to ask, and where to start. There is none when no active
-// window is known to accessibility.
-fn target(point: Option<(u32, u32)>) -> Option<(Connection, ObjectRef)> {
-    let active = ACTIVE.lock().ok()?;
-    let window = active.window.as_ref()?;
-    let item = match point {
-        Some(_) => window,
-        None => active.field.as_ref().filter(|f| f.name == window.name)?,
+fn control_labels((x, y): (u32, u32)) -> Option<Labels> {
+    let monitor = super::current().ok()?.monitor;
+    let (bus, desktop, owner) = {
+        let state = ACTIVE.lock().ok()?;
+        let owner = Owner::new(state.window.as_ref(), state.previous.as_ref());
+        (state.connection.clone()?, state.desktop.clone(), owner)
     };
-    Some((active.connection.clone()?, item.clone()))
-}
-
-fn labels(point: Option<(u32, u32)>) -> Labels {
+    if matches!(desktop, Desktop::Searching) {
+        return Some(Labels {
+            names: Vec::new(),
+            answered: false,
+        });
+    }
+    let own = super::display::own_surfaces(&monitor);
+    let point = (x as i32, y as i32);
     let mut names = Vec::new();
-    let Some((bus, start)) = target(point) else {
-        return Labels::from(None);
+    let read = async {
+        let shell = desktop.shell();
+        let stack = match shell {
+            Some(shell) => shell.windows(&bus, &monitor, &own).await,
+            None => None,
+        };
+        let scene = Scene {
+            bus: &bus,
+            shell: shell.map(|shell| &shell.stage),
+            owner,
+            point,
+        };
+        scene.read(stack, &mut names).await
     };
     let answered = crate::runtime()
-        .block_on(async {
-            tokio::time::timeout(ANSWER, read_names(&bus, start, point, &mut names)).await
-        })
-        .is_ok();
-    Labels { names, answered }
+        .block_on(async { tokio::time::timeout(ANSWER, read).await })
+        .unwrap_or(false);
+    Some(Labels { names, answered })
 }
 
-async fn read_names(
-    bus: &Connection,
-    mut target: ObjectRef,
-    point: Option<(u32, u32)>,
-    names: &mut Vec<String>,
-) {
-    // Several toolkits report an inner label instead of the button.
-    for _ in 0..10 {
-        if let Some(point) = point {
-            let Some(hit) = child_at(bus, &target, point).await else {
-                return;
-            };
-            target = hit;
-        }
-        if let Some(label) = name(bus, &target).await {
-            names.push(label);
-        }
-        if point.is_none()
-            || names
-                .last()
-                .is_some_and(|s| crate::confirmation::Observed::from_label(s).is_some())
-        {
-            return;
-        }
-    }
+fn focused_name() -> Option<Labels> {
+    let (bus, field) = {
+        let state = ACTIVE.lock().ok()?;
+        let window = state.window.as_ref()?;
+        let field = state.field.as_ref().filter(|f| f.name == window.name)?;
+        (state.connection.clone()?, field.clone())
+    };
+    let answer = crate::runtime()
+        .block_on(async { tokio::time::timeout(ANSWER, accessible::name(&bus, &field)).await });
+    Some(Labels {
+        answered: answer.is_ok(),
+        names: answer.ok().flatten().into_iter().collect(),
+    })
 }

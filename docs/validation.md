@@ -18,7 +18,7 @@ OSKV_TEST_PCM=/absolute/path/to/phrase.pcm cargo test --locked --bin oskv -- \
 
 ## Linux desktop control
 
-Run `./scripts/test-linux-desktop.sh` on Ubuntu with GNOME Shell 50, XWayland, PipeWire, WirePlumber, xdg-desktop-portal-gnome, dbus-run-session, Python PyGObject, AT-SPI and GTK 3. The script runs a private headless compositor, session bus, portal and test app. It handles one consent dialog, restores the grant, checks that returning focus twice keeps the bar on top without a GNOME attention banner, validates live capture, clicks a GTK button, types accented text, uses Control+A and closes the portal. It also edits a field after a gesture was planned and checks that the review refuses it, stops the application from answering accessibility requests, and gives the keyboard to the bar as the approval prompt does. No account or audio hardware is required.
+Run `./scripts/test-linux-desktop.sh` on Ubuntu with GNOME Shell 50, XWayland, PipeWire, WirePlumber, xdg-desktop-portal-gnome, dbus-run-session, Python PyGObject, AT-SPI and GTK 3. The script runs a private headless compositor, session bus, portal and test app. It handles one consent dialog, restores the grant, checks that returning focus twice keeps the bar on top without a GNOME attention banner, validates live capture, clicks a GTK button, types accented text, uses Control+A and closes the portal. It also edits a field after a gesture was planned and checks that the review refuses it, stops the application from answering accessibility requests, checks the names read in a floating dialog and in its open menu, and gives the keyboard to the bar as the approval prompt does. No account or audio hardware is required.
 
 With Ubuntu Dock installed, the test also changes a maximized window while targeting a launcher. It checks that a different button identity cancels dispatch and the original button launches the test application. Run `./scripts/test-linux-desktop.sh --chrome` with Google Chrome installed to use a disposable browser profile. The test reads the scroll position from the background color of a focused local page. Only scrolling inside the lower-right pane updates the position. It checks two downward scrolls followed by one upward scroll.
 
@@ -30,6 +30,7 @@ For a manual test, use an isolated desktop. Open `./oskv settings` with a test a
 
 Check the approval prompt on GNOME with a mock form that has a recipient, a draft and a send button. Ask OSKV to send it.
 
+- Turn off **Review every gesture**, make the window float and ask OSKV to click the send button without saying that it sends. Expect the prompt. Repeat with a button that has another name and expect no prompt.
 - Press and release Tab without clicking the prompt first. Expect one click on the button. Repeat with Esc and expect none.
 - Hold Tab while the prompt opens, then release it. Nothing should be sent.
 - Change the recipient from a script while the prompt is visible, then press Tab. Expect a cancellation that mentions the shared screen.

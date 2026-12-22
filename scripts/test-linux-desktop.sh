@@ -134,6 +134,24 @@ def freeze():
         time.sleep(1)
     return True
 
+dialog = Gtk.Window(title="Old notes", transient_for=window)
+dialog.set_default_size(400, 300)
+content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+bar, menu = Gtk.MenuBar(), Gtk.MenuItem(label="Edit the selected notes")
+menu.set_submenu(Gtk.Menu())
+for label in ["Rename", "Delete"]:
+    menu.get_submenu().append(Gtk.MenuItem(label=label))
+bar.append(menu)
+content.pack_start(bar, False, False, 0)
+content.pack_start(Gtk.Button(label="Delete"), True, True, 0)
+dialog.add(content)
+content.show_all()
+menu.get_submenu().show_all()
+
+def show_dialog():
+    dialog.set_visible((Path.home() / "dialog").exists())
+    return True
+
 def refresh():
     if not (Path.home() / "refresh").exists():
         return True
@@ -144,6 +162,7 @@ def refresh():
 
 GLib.timeout_add(50, refresh)
 GLib.timeout_add(20, freeze)
+GLib.timeout_add(20, show_dialog)
 button.connect("clicked", lambda _: record("clicked"))
 entry.connect("activate", lambda field: record(field.get_text()))
 for widget in [button, entry]:
