@@ -19,11 +19,13 @@ use tokio::sync::oneshot;
 const TOOL: &str = "control_desktop";
 const DESCRIPTION: &str = "Do something on the user's computer through its screen, mouse and keyboard. \
     Describe the result you want in plain words. OSKV looks at the screen, acts step by step and \
-    replies with what it observed. Each command stands alone: name the application and give the exact \
+    replies with what it observed, then lists the gestures it sent. After an error, read that list \
+    before you try again. Each command stands alone: name the application and give the exact \
     names and text every time. Send one command at a time. The user may have to approve gestures on \
     screen, so a command can take several minutes. If OSKV is already open, ask the user to quit it \
     first. OSKV does not use a terminal, handle secrets or make purchases.";
 const BAD_COMMAND: &str = "Give `command` a text within the length set by the schema.";
+const CANCELLED: &str = "Command cancelled.";
 const CLOSED: &str = "OSKV is closed.";
 const STOPPED: &str = "Stopped at the computer before the end. Ask the user before trying again.";
 
@@ -32,12 +34,30 @@ const STOPPED: &str = "Stopped at the computer before the end. Ask the user befo
 pub struct Call {
     pub command: String,
     reply: oneshot::Sender<Result<String>>,
+    journal: Sender<String>,
+}
+
+/// What the agent waits for.
+pub struct Pending {
+    pub outcome: oneshot::Receiver<Result<String>>,
+    pub journal: Receiver<String>,
 }
 
 impl Call {
-    fn new(command: String) -> (Self, oneshot::Receiver<Result<String>>) {
+    fn new(command: String) -> (Self, Pending) {
         let (reply, outcome) = oneshot::channel();
-        (Self { command, reply }, outcome)
+        let (lines, journal) = channel();
+        let call = Self {
+            command,
+            reply,
+            journal: lines,
+        };
+        (call, Pending { outcome, journal })
+    }
+
+    /// Add a line to the journal, which reaches the agent whatever the outcome.
+    pub fn report(&self, line: String) {
+        let _ = self.journal.send(line);
     }
 
     pub fn finish(self, outcome: Result<String>) {
@@ -88,11 +108,11 @@ impl Inbox {
     }
 
     #[cfg(test)]
-    pub fn test(command: &str) -> (Sender<Call>, Self, oneshot::Receiver<Result<String>>) {
+    pub fn test(command: &str) -> (Sender<Call>, Self, Pending) {
         let (tx, inbox) = Self::new();
-        let (call, outcome) = Call::new(command.into());
+        let (call, pending) = Call::new(command.into());
         tx.send(call).unwrap();
-        (tx, inbox, outcome)
+        (tx, inbox, pending)
     }
 }
 
@@ -115,10 +135,13 @@ pub fn serve() -> Inbox {
 struct Server(Sender<Call>);
 
 impl Server {
-    async fn run(&self, command: String) -> Result<String> {
-        let (call, outcome) = Call::new(command);
-        self.0.send(call).map_err(|_| CLOSED)?;
-        outcome.await.unwrap_or(Err(STOPPED))
+    async fn run(&self, command: String) -> (Result<String>, Vec<String>) {
+        let (call, pending) = Call::new(command);
+        if self.0.send(call).is_err() {
+            return (Err(CLOSED), vec![]);
+        }
+        let outcome = pending.outcome.await.unwrap_or(Err(STOPPED));
+        (outcome, pending.journal.try_iter().collect())
     }
 }
 
@@ -144,20 +167,34 @@ impl ServerHandler for Server {
         if request.name != TOOL {
             return Err(ErrorData::invalid_params("Unknown tool.", None));
         }
-        let outcome = match command(request.arguments.as_ref()) {
-            // A cancellation drops `run`, and the window then stops the task.
-            Some(command) => tokio::select! {
-                outcome = self.run(command) => outcome,
-                () = context.ct.cancelled() => Err("Command cancelled."),
-            },
-            None => Err(BAD_COMMAND),
+        let Some(command) = command(request.arguments.as_ref()) else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(BAD_COMMAND)]).into());
         };
+        // A cancellation drops `run`, and the window then stops the task.
+        let (outcome, journal) = tokio::select! {
+            ended = self.run(command) => ended,
+            () = context.ct.cancelled() => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(CANCELLED)]).into());
+            }
+        };
+        let journal = ContentBlock::text(summary(&journal));
         let result = match outcome {
-            Ok(reply) => CallToolResult::success(vec![ContentBlock::text(reply)]),
-            Err(reason) => CallToolResult::error(vec![ContentBlock::text(reason)]),
+            Ok(reply) => CallToolResult::success(vec![ContentBlock::text(reply), journal]),
+            Err(reason) => CallToolResult::error(vec![ContentBlock::text(reason), journal]),
         };
         Ok(result.into())
     }
+}
+
+fn summary(journal: &[String]) -> String {
+    if journal.is_empty() {
+        return "No gesture was sent.".into();
+    }
+    let mut text = String::from("Journal:");
+    for (index, line) in journal.iter().enumerate() {
+        text.push_str(&format!("\n{}. {line}", index + 1));
+    }
+    text
 }
 
 fn tool() -> Tool {
@@ -218,6 +255,10 @@ mod tests {
         &result.content[0].as_text().unwrap().text
     }
 
+    fn journal(result: &CallToolResult) -> &str {
+        &result.content[1].as_text().unwrap().text
+    }
+
     async fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -253,6 +294,7 @@ mod tests {
             let result = result.unwrap();
             assert_eq!(result.is_error == Some(true), outcome.is_err());
             assert_eq!(text(&result), outcome.unwrap_or_else(|reason| reason));
+            assert_eq!(journal(&result), "No gesture was sent.");
         }
     }
 
@@ -282,9 +324,19 @@ mod tests {
     async fn stopping_at_the_computer_answers_the_agent_and_its_cancellation_stops_the_task() {
         let (agent, mut inbox) = connect().await;
         let call = agent.call_tool(request(json!({"command": "Wait"})));
-        let stop = async { drop(until(|| inbox.poll().ok()).await) };
+        let stop = async {
+            let call = until(|| inbox.poll().ok()).await;
+            call.report("pressed cmd+n".into());
+            call.report("typed 9 characters".into());
+        };
         let (result, ()) = tokio::join!(call, stop);
-        assert_eq!(text(&result.unwrap()), STOPPED);
+        let result = result.unwrap();
+        assert_eq!(text(&result), STOPPED);
+        // What was done before the stop still reaches the agent.
+        assert_eq!(
+            journal(&result),
+            "Journal:\n1. pressed cmd+n\n2. typed 9 characters"
+        );
 
         let mut call = Box::pin(agent.call_tool(request(json!({"command": "Wait"}))));
         let running = tokio::select! {
@@ -318,8 +370,8 @@ mod tests {
             }
         });
         assert_eq!(started, Some(1));
-        assert_eq!(refused.try_recv(), Ok(Err("OSKV is already open.")));
-        assert!(waiting.try_recv().is_err());
+        assert_eq!(refused.outcome.try_recv(), Ok(Err("OSKV is already open.")));
+        assert!(waiting.outcome.try_recv().is_err());
         assert_eq!(inbox.poll().unwrap().command, "second");
     }
 }

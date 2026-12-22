@@ -216,6 +216,9 @@ impl App {
             self.turn.queued.is_some(),
             self.speaking()
         );
+        if let Some(delivery) = self.turn.pending.take() {
+            self.tell_agent_stopped(&delivery);
+        }
         if let Some(caller) = self.turn.caller.take() {
             caller.finish(outcome.clone());
         }
@@ -402,8 +405,10 @@ impl App {
             job.trace.mark("job.closed");
         }
         self.turn.job = None;
+        if let Some(delivery) = self.turn.pending.take() {
+            self.tell_agent_stopped(&delivery);
+        }
         self.turn.caller = None;
-        self.turn.pending = None;
         self.turn.avoid = None;
         self.turn.aimed = None;
         self.turn.approval = None;

@@ -68,6 +68,7 @@ pub struct Delivery {
     pub request: Request,
     travel: Option<Travel>,
     ongoing: Option<Ongoing>,
+    begun: bool,
 }
 
 impl Delivery {
@@ -76,7 +77,20 @@ impl Delivery {
             request,
             travel: None,
             ongoing: None,
+            begun: false,
         }
+    }
+
+    /// The input was handed to the system. If the gesture then stops, a part of
+    /// it can have reached the application.
+    pub fn begun(&self) -> bool {
+        self.begun
+    }
+
+    #[cfg(test)]
+    pub fn test_begun(mut self) -> Self {
+        self.begun = true;
+        self
     }
 
     /// Do the next part of the gesture.
@@ -114,6 +128,7 @@ impl Delivery {
         // Only the writer can acknowledge a Quit. If the menu disappears
         // during travel, do not click the application underneath it.
         let quit = self.request.action.requests_quit(self.request.pid);
+        self.begun = true;
         self.ongoing = self.request.start(quit)?;
         if self.ongoing.is_some() {
             return self.proceed();

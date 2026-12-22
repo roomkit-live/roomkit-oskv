@@ -301,6 +301,7 @@ impl App {
         if request.reply.send(()).is_err() {
             self.finish(Err("Gesture cancelled."));
         } else {
+            self.tell_agent("the user approved the next gesture".into());
             self.navigate(Page::Bar);
         }
     }

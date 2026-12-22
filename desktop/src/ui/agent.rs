@@ -43,6 +43,21 @@ impl App {
         self.turn.caller = Some(call);
     }
 
+    /// Add a line to the journal that the agent receives with the outcome.
+    pub(super) fn tell_agent(&self, line: String) {
+        if let Some(caller) = &self.turn.caller {
+            caller.report(line);
+        }
+    }
+
+    /// The same for a gesture that stopped before its end.
+    pub(super) fn tell_agent_stopped(&self, delivery: &Delivery) {
+        if delivery.begun() {
+            let gesture = describe(&delivery.request.action);
+            self.tell_agent(format!("{gesture} (stopped, may be partly done)"));
+        }
+    }
+
     // The person at the computer comes first: never replace a command, a call,
     // a draft or an open page.
     fn agent_refusal(&mut self) -> Option<&'static str> {
@@ -69,6 +84,28 @@ impl App {
     }
 }
 
+/// What a gesture did, in English like the rest of the protocol. The text typed
+/// stays out: OSKV can have read it on the screen.
+pub(super) fn describe(action: &Action) -> String {
+    match action {
+        Action::Click { x, y } => format!("clicked at ({x}, {y})"),
+        Action::DoubleClick { x, y } => format!("double-clicked at ({x}, {y})"),
+        Action::RightClick { x, y } => format!("right-clicked at ({x}, {y})"),
+        Action::LongPress { x, y } => format!("long-pressed at ({x}, {y})"),
+        Action::Move { x, y } => format!("moved the pointer to ({x}, {y})"),
+        Action::Scroll { x, y, lines } => {
+            let way = if *lines > 0 { "down" } else { "up" };
+            format!(
+                "scrolled {way} {} lines at ({x}, {y})",
+                lines.unsigned_abs()
+            )
+        }
+        Action::Press { key } => format!("pressed {key}"),
+        Action::Type { text } => format!("typed {} characters", text.chars().count()),
+        Action::Observe => "looked at the screen again".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,14 +127,14 @@ mod tests {
 
     #[test]
     fn a_command_waits_for_the_person_and_returns_the_reply_shown() {
-        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        let (_calls, inbox, mut agent) = Inbox::test("Open the note");
         let mut app = app(inbox);
         let ctx = Context::default();
         app.poll_agent(&ctx);
         let request = approval(&app);
         assert_eq!(request.label, "Open the note");
         app.poll_agent(&ctx);
-        assert_eq!(outcome.try_recv(), Err(Unanswered::Empty));
+        assert_eq!(agent.outcome.try_recv(), Err(Unanswered::Empty));
         request.reply.send(()).unwrap();
         let Ok(Event::Finished(Ok(Outcome::Reply(reply)))) =
             app.turn.job.as_ref().unwrap().events.recv()
@@ -105,32 +142,93 @@ mod tests {
             panic!()
         };
         app.finish(Ok(reply.clone()));
-        assert_eq!(outcome.try_recv(), Ok(Ok(reply)));
+        assert_eq!(agent.outcome.try_recv(), Ok(Ok(reply)));
         assert!(app.turn.caller.is_none());
     }
 
     #[test]
     fn a_failed_or_stopped_command_never_leaves_the_agent_waiting() {
-        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        let (_calls, inbox, mut agent) = Inbox::test("Open the note");
         let mut app = app(inbox);
         app.poll_agent(&Context::default());
         app.decline();
-        assert_eq!(outcome.try_recv(), Ok(Err("Gesture cancelled.")));
+        assert_eq!(agent.outcome.try_recv(), Ok(Err("Gesture cancelled.")));
 
-        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        let (_calls, inbox, mut agent) = Inbox::test("Open the note");
         app.agent = Some(inbox);
         app.poll_agent(&Context::default());
         app.cancel();
-        assert_eq!(outcome.try_recv(), Err(Unanswered::Closed));
+        assert_eq!(agent.outcome.try_recv(), Err(Unanswered::Closed));
+    }
+
+    fn delivery(action: Action) -> (Delivery, std::sync::mpsc::Receiver<Result<InputReceipt>>) {
+        let (reply, sent) = std::sync::mpsc::channel();
+        let request = Request {
+            first_in_call: true,
+            action,
+            pid: 5,
+            control: None,
+            observed: None,
+            created: Instant::now(),
+            trace: Default::default(),
+            origin: Origin::Task(reply),
+        };
+        (Delivery::new(request), sent)
+    }
+
+    #[test]
+    fn the_journal_keeps_what_was_sent_and_approved_without_the_text_typed() {
+        let (_calls, inbox, agent) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        let ctx = Context::default();
+        setup(&ctx);
+        app.poll_agent(&ctx);
+        let mut request = Some(approval(&app));
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            if let Some(request) = request.take() {
+                app.show_approval(ctx, request);
+            }
+        });
+        app.accept();
+        for action in [
+            Action::Click { x: 12, y: 34 },
+            Action::Type {
+                text: "Été secret".into(),
+            },
+        ] {
+            let (delivery, _sent) = delivery(action);
+            app.sent(delivery.request, InputReceipt::Sent);
+        }
+        // Refused before any input: nothing to report.
+        app.page = Page::Settings;
+        app.deliver(&ctx, delivery(Action::Click { x: 1, y: 1 }).0);
+        // Stopped on its way: a part can have reached the application.
+        app.turn.pending = Some(
+            delivery(Action::Press {
+                key: "cmd+s".into(),
+            })
+            .0
+            .test_begun(),
+        );
+        app.cancel();
+        assert_eq!(
+            agent.journal.try_iter().collect::<Vec<_>>(),
+            [
+                "the user approved the next gesture",
+                "clicked at (12, 34)",
+                "typed 10 characters",
+                "pressed cmd+s (stopped, may be partly done)",
+            ]
+        );
     }
 
     #[test]
     fn a_cancellation_by_the_agent_revokes_the_approval() {
-        let (_calls, inbox, outcome) = Inbox::test("Open the note");
+        let (_calls, inbox, agent) = Inbox::test("Open the note");
         let mut app = app(inbox);
         app.poll_agent(&Context::default());
         let request = approval(&app);
-        drop(outcome);
+        drop(agent);
         app.poll_agent(&Context::default());
         assert!(app.turn.job.is_none() && app.turn.caller.is_none());
         // The worker has gone, or ends without a gesture.
@@ -148,13 +246,13 @@ mod tests {
             |app| app.navigate(Page::Settings),
         ];
         for activity in activities {
-            let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+            let (_calls, inbox, mut agent) = Inbox::test("Open the note");
             let mut app = app(inbox);
             activity(&mut app);
             let before = (app.page, app.text.clone(), app.in_call());
             let job = app.turn.job.is_some();
             app.poll_agent(&Context::default());
-            assert!(matches!(outcome.try_recv(), Ok(Err(_))));
+            assert!(matches!(agent.outcome.try_recv(), Ok(Err(_))));
             assert!(app.turn.caller.is_none());
             assert_eq!(app.turn.job.is_some(), job);
             assert_eq!((app.page, app.text.clone(), app.in_call()), before);
@@ -163,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_missing_setup_is_shown_to_the_person_and_explained_to_the_agent() {
-        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        let (_calls, inbox, mut agent) = Inbox::test("Open the note");
         let mut app = app(inbox);
         app.damaged = Some(Damaged {
             files: vec!["preferences.json"],
@@ -175,12 +273,19 @@ mod tests {
         assert!(window.commands.contains(&ViewportCommand::Focus));
         assert_eq!(app.page, Page::Repair);
         assert!(app.turn.job.is_none());
-        assert!(outcome.try_recv().unwrap().unwrap_err().contains("repair"));
+        assert!(
+            agent
+                .outcome
+                .try_recv()
+                .unwrap()
+                .unwrap_err()
+                .contains("repair")
+        );
     }
 
     #[test]
     fn the_window_closes_with_the_agent() {
-        let (calls, inbox, _outcome) = Inbox::test("Open the note");
+        let (calls, inbox, _agent) = Inbox::test("Open the note");
         let mut app = app(inbox);
         let ctx = Context::default();
         app.poll_agent(&ctx);
