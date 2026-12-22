@@ -6,7 +6,8 @@ use global_hotkey::{
 use std::rc::Rc;
 
 pub fn shortcut_matches(key: &str, shortcut: HotKey) -> bool {
-    #[cfg(target_os = "linux")]
+    // RoomKit's primary shortcut modifier is Control on Linux and Windows.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let key = key.to_ascii_lowercase().replace("cmd+", "control+");
     key.parse::<HotKey>().ok() == Some(shortcut)
 }
@@ -66,7 +67,12 @@ impl Binding {
             const TAB: u32 = 0xff09;
             code == Code::Tab && super::key_held(TAB) == Some(true)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "windows")]
+        {
+            const TAB: u16 = 0x09;
+            code == Code::Tab && super::key_held(TAB)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         {
             let _ = code;
             false

@@ -15,7 +15,8 @@ pub(crate) struct PostInput {
 impl PostInput {
     pub fn new(after: Instant, pid: i32, click: bool, control: Option<Control>) -> Self {
         // On macOS SystemItem identifies a menu item, not an app launcher.
-        let launcher = cfg!(target_os = "linux")
+        // A GNOME dock or Windows taskbar button can launch an app.
+        let launcher = cfg!(any(target_os = "linux", target_os = "windows"))
             && click
             && matches!(control, Some(Control::SystemItem { .. }));
         Self {
@@ -48,7 +49,7 @@ impl PostInput {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod tests {
     use super::*;
     use crate::action::{Screen, Surfaces};

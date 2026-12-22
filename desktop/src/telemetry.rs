@@ -26,12 +26,21 @@ use std::{
 
 pub const ERROR: &str = "Cannot write local telemetry.";
 pub fn directory() -> Result<PathBuf> {
-    let dirs = directories::BaseDirs::new().ok_or(ERROR)?;
-    folder(cfg!(target_os = "linux"), dirs.home_dir(), dirs.state_dir()).ok_or(ERROR)
+    // %LOCALAPPDATA%\RoomKit\OSKV\data\telemetry, beside other local state.
+    #[cfg(target_os = "windows")]
+    return directories::ProjectDirs::from("live", "RoomKit", "OSKV")
+        .map(|dirs| dirs.data_local_dir().join("telemetry"))
+        .ok_or(ERROR);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let dirs = directories::BaseDirs::new().ok_or(ERROR)?;
+        folder(cfg!(target_os = "linux"), dirs.home_dir(), dirs.state_dir()).ok_or(ERROR)
+    }
 }
 
 // macOS keeps logs in the user's Library. Linux follows XDG, beside the
 // debug launcher's logs in `$XDG_STATE_HOME/oskv/logs`.
+#[cfg(any(test, not(target_os = "windows")))]
 fn folder(linux: bool, home: &Path, state: Option<&Path>) -> Option<PathBuf> {
     if linux {
         state.map(|dir| dir.join("oskv/telemetry"))
@@ -529,6 +538,8 @@ mod tests {
             assert_eq!(header["config"], json!({ "review": review }));
             let expected = if cfg!(target_os = "macos") {
                 &["macos"][..]
+            } else if cfg!(target_os = "windows") {
+                &["windows"][..]
             } else {
                 &["linux", "linux-gnome"][..]
             };

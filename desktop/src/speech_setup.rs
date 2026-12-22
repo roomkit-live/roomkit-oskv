@@ -1,11 +1,11 @@
 //! Explicit, optional provisioning. Recognition itself always runs in RoomKit.
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux as backend;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(target_os = "macos"))]
+mod transcribe;
+#[cfg(not(target_os = "macos"))]
+use transcribe as backend;
+#[cfg(target_os = "macos")]
 mod mlx;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use mlx as backend;
 
 use crate::{

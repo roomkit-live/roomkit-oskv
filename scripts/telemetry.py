@@ -38,12 +38,17 @@ def load(path):
 
 
 def default_folder(platform=sys.platform, environ=os.environ, home=None):
-    """Where OSKV writes traces: the user's Library on macOS, XDG state on Linux."""
+    """Where OSKV writes traces: the user's Library on macOS, XDG state on Linux,
+    local application data on Windows."""
     home = Path.home() if home is None else home
     if platform.startswith("linux"):
         state = environ.get("XDG_STATE_HOME", "")
         base = Path(state) if os.path.isabs(state) else home / ".local/state"
         return base / "oskv/telemetry"
+    if platform == "win32":
+        local = environ.get("LOCALAPPDATA")
+        base = Path(local) if local else home / "AppData/Local"
+        return base / "RoomKit/OSKV/data/telemetry"
     return home / "Library/Logs/OSKV/telemetry"
 
 

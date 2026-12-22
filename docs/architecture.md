@@ -51,6 +51,16 @@ An application has 55 ms to name the control under a gesture, and OSKV asks agai
 
 After a verified GNOME launcher click, voice and typed commands wait up to 2.5 seconds for a foreground change. The new foreground must stay stable for 200 ms before a fresh plan. If the focus ID stays the same, OSKV inspects the current image for an existing window or chooser. No gesture planned for the previous foreground is replayed.
 
+## Windows desktop access
+
+Windows uses the same planner, gesture catalogue, approval policy and writer as Linux and macOS. The native backend in `platform/windows` calls Win32 directly. No Cua driver, service or extra process is involved, and Windows needs no permission grant. The writer refuses an elevated window, because Windows drops input to it without reporting an error.
+
+Each request captures the primary monitor with GDI at its logical size. The writer maps a screenshot pixel to the center of the matching physical pixel and moves the real pointer there before it sends the click with `SendInput`. Text is sent as Unicode characters, independent of the keyboard layout. The primary shortcut modifier maps to Control. The frame lists visible top-level windows front to back, and topmost windows count as panels. While a request reads frames, OSKV marks its own windows `WDA_EXCLUDEFROMCAPTURE` so the pixels match the macOS model without its windows. If Windows refuses, the frame falls back to the composited checks used on Linux.
+
+The target identity is a top-level window and the dialogs it owns, not a process: UWP apps share one host process. OSKV restores the keyboard to that window with `SetForegroundWindow` after a click on the bar. UI Automation names the control under a gesture on a dedicated worker thread, with the same 55 ms answer time as Linux. UI Automation first asks the windows at that point, including the halo, so the thread that owns them keeps answering messages from other threads while it waits. A taskbar button is verified like a GNOME dock button.
+
+The pointer and reply are transparent egui viewports that let clicks through. Windows ignores the alpha of an OpenGL frame in such a window, so black is its color key and translucent pixels render darker. After winit shows them, OSKV hides them from Alt+Tab and keeps them from taking focus. The approval prompt registers Tab and Esc as global shortcuts, as on macOS.
+
 ## From speech to a desktop decision
 
 1. The UI warms the local recognizer before opening the microphone. Each utterance has a separate stream. OSKV uses Earshot to time the start, pauses and endpoint. A new hypothesis replaces the previous one.

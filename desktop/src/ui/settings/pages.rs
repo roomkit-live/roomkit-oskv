@@ -11,6 +11,8 @@ fn version() -> String {
 fn system() -> String {
     let os = if cfg!(target_os = "macos") {
         "macOS"
+    } else if cfg!(target_os = "windows") {
+        "Windows"
     } else {
         std::env::consts::OS
     };
@@ -20,6 +22,24 @@ fn system() -> String {
         std::env::consts::ARCH
     };
     format!("{os}  ·  {cpu}")
+}
+fn open_folder(dir: &std::path::Path) -> bool {
+    if cfg!(target_os = "windows") {
+        // Explorer exits with an error status even after opening the folder.
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        return std::process::Command::new(std::path::Path::new(&root).join("explorer.exe"))
+            .arg(dir)
+            .spawn()
+            .is_ok();
+    }
+    std::process::Command::new(if cfg!(target_os = "linux") {
+        "/usr/bin/xdg-open"
+    } else {
+        "/usr/bin/open"
+    })
+    .arg(dir)
+    .status()
+    .is_ok_and(|s| s.success())
 }
 fn meta() -> String {
     format!("OSKV {}\n{}", version(), system())
@@ -40,13 +60,7 @@ fn switch(ui: &mut Ui, toggle: Rect, name: &str, on: bool) -> bool {
 fn open_telemetry_folder() -> Result<()> {
     let dir = crate::telemetry::directory()?;
     std::fs::create_dir_all(&dir).map_err(|_| crate::telemetry::ERROR)?;
-    let opener = if cfg!(target_os = "linux") {
-        "/usr/bin/xdg-open"
-    } else {
-        "/usr/bin/open"
-    };
-    let opened = std::process::Command::new(opener).arg(dir).status();
-    if opened.is_ok_and(|status| status.success()) {
+    if open_folder(&dir) {
         Ok(())
     } else {
         Err("Cannot open telemetry folder.")
@@ -158,6 +172,8 @@ impl App {
             ui,
             if cfg!(target_os = "linux") {
                 tr("Linux permissions")
+            } else if cfg!(target_os = "windows") {
+                tr("Windows permissions")
             } else {
                 tr("macOS permissions")
             },

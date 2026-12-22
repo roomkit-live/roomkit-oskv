@@ -61,12 +61,12 @@ fn configured_model() -> String {
 }
 
 fn demo_mode(command: Option<&str>) -> bool {
-    command == Some("demo") || !cfg!(any(target_os = "macos", target_os = "linux"))
+    command == Some("demo") || !platform::DESKTOP_CONTROL
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[test]
-fn linux_uses_the_real_profile_unless_demo_is_explicit() {
+fn linux_and_windows_use_the_real_profile_unless_demo_is_explicit() {
     assert!(!demo_mode(None));
     assert!(!demo_mode(Some("settings")));
     assert!(demo_mode(Some("demo")));

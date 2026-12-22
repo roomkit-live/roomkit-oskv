@@ -64,6 +64,10 @@ Run `./oskv setup-voice` or use **Settings → Voice input**. The embedded RoomK
 
 The default file is `~/.cache/roomkit/models/cohere-transcribe-2.0-nano-gguf/cohere-transcribe-2.0-nano-Q8_0.gguf`. OSKV respects `XDG_CACHE_HOME` and `ROOMKIT_MODELS_DIR`. To reuse a copy elsewhere, set `OSKV_STT_MODEL_DIR` to the absolute directory containing the same file. OSKV never replaces custom files. Set `OSKV_STT_LANGUAGE=fr` or `en` to override the interface language for recognition.
 
+## Speech on Windows
+
+Windows uses the same transcribe.cpp provider, model, verification and commands as [Linux](#speech-on-linux). The build compiles transcribe.cpp with MSVC and CMake. The default file is `%LOCALAPPDATA%\roomkit\models\cohere-transcribe-2.0-nano-gguf\cohere-transcribe-2.0-nano-Q8_0.gguf`. `ROOMKIT_MODELS_DIR`, `OSKV_STT_MODEL_DIR` and `OSKV_STT_LANGUAGE` work as on Linux.
+
 ## Speech on this Mac
 
 Open **Providers and keys → Cohere** or **Settings → Voice input** and choose **Download model**. The microphone button on the bar also opens setup when voice files are missing. You can use text while setup runs, cancel the operation and start it again. A retry reuses complete files. Allow about 2.1 GB for the model plus the runtime and caches.

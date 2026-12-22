@@ -12,6 +12,8 @@ fn expected_instructions() -> String {
     assert!(hint.contains("Linux") && hint.contains("Control modifier"));
     #[cfg(target_os = "macos")]
     assert!(hint.contains("macOS") && hint.contains("cmd for Command"));
+    #[cfg(target_os = "windows")]
+    assert!(hint.contains("Windows") && hint.contains("Control modifier"));
     format!(
         "{}\nResponse language code is {}.{hint}",
         include_str!("../prompt.txt"),

@@ -1,12 +1,17 @@
 #!/bin/bash
-# Use the normal Linux launcher or the signed macOS bundle with its permissions.
+# Use the normal Linux or Windows launcher, or the signed macOS bundle with
+# its permissions.
 set -eu
 umask 077
 bin=$1
 shift
 system=$(uname -s)
+# Git Bash and MSYS2 report MINGW64_NT-10.0 or MSYS_NT-10.0.
+[[ $system == MINGW* || $system == MSYS* ]] && system=Windows
 if [[ $system == Linux ]]; then
     logs="${XDG_STATE_HOME:-$HOME/.local/state}/oskv/logs"
+elif [[ $system == Windows ]]; then
+    logs="$(cygpath -u "$LOCALAPPDATA")/RoomKit/OSKV/logs"
 else
     logs="$HOME/Library/Logs/OSKV"
 fi
@@ -16,7 +21,7 @@ file="$logs/oskv-$(date +%Y%m%d-%H%M%S)-$$.log"
 exec > >(trap '' INT; exec tee "$file") 2>&1
 echo "OSKV · $file"
 export OSKV_TIMINGS=1
-if [[ $system == Linux ]]; then
+if [[ $system == Linux || $system == Windows ]]; then
     trap 'echo "OSKV desktop · exit=$? · $(date -Is)"' EXIT
     "$bin" "$@"
     exit

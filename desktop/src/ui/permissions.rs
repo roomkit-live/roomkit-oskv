@@ -1,6 +1,13 @@
 use super::*;
 
 pub(super) fn permission_name(screen: bool) -> &'static str {
+    if cfg!(target_os = "windows") {
+        return tr(if screen {
+            "Screen access"
+        } else {
+            "Keyboard and pointer"
+        });
+    }
     match (cfg!(target_os = "linux"), screen) {
         (true, true) => tr("Screen sharing"),
         (true, false) => tr("Keyboard and pointer"),
@@ -15,7 +22,7 @@ impl App {
         label(
             ui,
             pos2(73., 46.),
-            if cfg!(target_os = "linux") {
+            if cfg!(any(target_os = "linux", target_os = "windows")) {
                 tr("Desktop access")
             } else {
                 tr("Access to your Mac")

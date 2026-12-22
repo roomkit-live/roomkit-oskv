@@ -10,7 +10,7 @@ pub(super) fn shortcut_name(key: HotKey) -> String {
         (Mods::CONTROL, "Ctrl"),
         (
             Mods::ALT,
-            if cfg!(target_os = "linux") {
+            if cfg!(any(target_os = "linux", target_os = "windows")) {
                 "Alt"
             } else {
                 "Option"

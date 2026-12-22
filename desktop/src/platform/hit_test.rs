@@ -1,8 +1,10 @@
 //! Map native control labels to product approval policy.
 #[cfg(target_os = "linux")]
 use super::linux as inspect;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 use super::preview as inspect;
+#[cfg(target_os = "windows")]
+use super::windows as inspect;
 use crate::confirmation::Observed;
 #[cfg(target_os = "macos")]
 pub use inspect::{

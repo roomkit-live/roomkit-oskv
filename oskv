@@ -5,9 +5,9 @@ app="$PWD/dist/local/OSKV.app/Contents/MacOS/OSKV"
 case "${1-}" in
   debug|terra)
     shift
-    if [ "$(uname -s)" = Linux ]; then
-      exec ./scripts/oskv-debug ./oskv "$@"
-    fi
+    case "$(uname -s)" in
+      Linux|MINGW*|MSYS*) exec ./scripts/oskv-debug ./oskv "$@" ;;
+    esac
     if [ ! -x "$app" ]; then
       echo "Build the local app with ./scripts/bundle.sh --local" >&2
       exit 1

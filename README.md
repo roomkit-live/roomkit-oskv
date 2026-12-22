@@ -13,9 +13,9 @@
 
 By default, you review each gesture. Press **Tab** to approve it or **Esc** to cancel. Say **“stop”** to interrupt a voice task.
 
-**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · **[Linux setup](#linux-desktop-control)** · **[Windows updates](https://github.com/roomkit-live/roomkit-oskv/releases)**
+**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · **[Linux setup](#linux-desktop-control)** · **[Windows preview](#windows-desktop-control)**
 
-The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0)). You can build the Linux version from source. We’re preparing Windows support for 0.3.0.
+The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0)). You can build the Linux version and a Windows preview from source. We’re preparing Windows support for 0.3.0.
 
 Speech recognition runs locally. For live control, your chosen model provider receives screen images, text and context. Source builds support OpenAI, Claude, Gemini, OpenRouter and compatible servers.
 
@@ -42,6 +42,20 @@ With a local X11 or XWayland display, the bar opens at the top center and stays 
 XWayland can lose track of the mouse over native Wayland windows. On GNOME Shell 50, the optional [OSKV Pointer extension](desktop/gnome/README.md) supplies coordinates over those windows. While the position is unavailable, the halo disappears and new replies open in the middle of the screen. Tracking resumes when the mouse returns to an X11 window. On native Wayland or without a compositor, the bubble appears below the bar. Wayland controls window placement and stacking. OSKV reads the GNOME animation preference at startup when available.
 
 Use `./oskv demo` for an offline simulation without a microphone or account.
+
+## Windows desktop control
+
+Windows support is a preview built from source. Typed and spoken requests were tried on one Windows 11 PC over Remote Desktop. Windows 10, several monitors and most of the [validation checklist](docs/validation.md#windows-desktop-control) have not been tested yet. It requires Windows 10 version 2004 or later.
+
+Install [Rust via rustup](https://rustup.rs/), [Git for Windows](https://gitforwindows.org/) and the Visual Studio Build Tools with **Desktop development with C++**, which provide MSVC and CMake for local speech. The TLS library needs [NASM](https://www.nasm.us/), or set `AWS_LC_SYS_PREBUILT_NASM=1` to use its prebuilt assembly. In Git Bash, `./oskv` works as on Linux. In PowerShell or cmd, `.\oskv.cmd` takes the same commands, for example `.\oskv.cmd settings`, and uses the prebuilt assembly unless you set the variable yourself.
+
+1. Run `./oskv settings`. In **Providers and keys**, select OpenAI, Anthropic, Google or OpenRouter. Use **Advanced** for [other compatible servers](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support. Keys are saved in Windows Credential Manager.
+2. Windows grants no separate permission to read the screen or send input, so **General → Windows permissions** shows both rows as **Allowed**. Windows blocks input to windows that run as administrator, so OSKV refuses those windows with an explanation. It cannot reach UAC prompts or the lock screen.
+3. Return to the bar. Type a request and press **Enter**, or click the waveform and speak after **Listening** appears. If prompted, download the [local speech model](docs/models.md#speech-on-windows). **Review every gesture** and the on-screen approval work for both ways of asking.
+
+**Privacy.** During a request, the selected provider receives screen images of the primary monitor, requests, recent context and custom instructions. Move sensitive information off that screen. Audio stays local. With early planning, partial transcripts can go to that provider. While a request reads the screen, OSKV's own windows are left out of every screen capture, including your recordings and meetings. They reappear in captures when the request ends.
+
+OSKV controls the primary monitor only. The bar, halo and replies stay above ordinary windows. The halo and replies let clicks pass through, and their soft edges and shadows look darker than on macOS and Linux. Over Remote Desktop, the pointer you see may not follow the gesture. In debug mode, minimize the terminal: OSKV acts on the window in front, and a scrolling log there cancels every gesture. A shortcut that uses `[` or `]` is refused when the keyboard layout needs Shift or AltGr for that character.
 
 ## Install or update on macOS
 
@@ -96,7 +110,7 @@ From a source checkout, run `python3 scripts/telemetry.py` for the latest sessio
 
 ## Build from source
 
-Install [Rust via rustup](https://rustup.rs/) and, on macOS, Xcode Command Line Tools. Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
+Install [Rust via rustup](https://rustup.rs/) and, on macOS, Xcode Command Line Tools. For Windows, see [the prerequisites](#windows-desktop-control). Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
 
 On macOS, RoomKit Tools runs [Cua Driver 0.82.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.82.0) inside OSKV for mouse and keyboard input. There is no separate driver installation or service to start. The optional local speech runtime has its own setup.
 
@@ -126,6 +140,8 @@ make all
 ```
 
 On Linux, `./oskv debug` runs the normal Cargo launcher and saves a private log in `$XDG_STATE_HOME/oskv/logs` (by default `~/.local/state/oskv/logs`). It prints the file path at startup and records the exit status when the command returns. Timing logs omit transcripts and replies by default. Running `./oskv` alone creates no debug log.
+
+On Windows, `./oskv debug` in Git Bash or `.\oskv.cmd debug` in PowerShell does the same and saves the log in `%LOCALAPPDATA%\RoomKit\OSKV\logs`.
 
 On macOS, the debug launcher uses the local app and writes timing logs under `~/Library/Logs/OSKV/`. The legacy `./oskv terra` command is an alias for `./oskv debug`. On macOS, `./oskv`, `./oskv settings` and `./oskv about` also use that bundle when present, without debug logging. Rebuild it with `./scripts/bundle.sh --local` after source changes. Without the local bundle these commands use Cargo, whose executable can have a different Keychain identity.
 

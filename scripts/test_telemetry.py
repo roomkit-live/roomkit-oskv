@@ -126,3 +126,7 @@ class HeaderTests(unittest.TestCase):
                          home / ".local/state/oskv/telemetry")
         self.assertEqual(default_folder("darwin", {"XDG_STATE_HOME": "/srv/state"}, Path("/Users/ada")),
                          Path("/Users/ada/Library/Logs/OSKV/telemetry"))
+        self.assertEqual(default_folder("win32", {"LOCALAPPDATA": "C:/Users/ada/AppData/Local"}, home),
+                         Path("C:/Users/ada/AppData/Local/RoomKit/OSKV/data/telemetry"))
+        self.assertEqual(default_folder("win32", {}, home),
+                         home / "AppData/Local/RoomKit/OSKV/data/telemetry")

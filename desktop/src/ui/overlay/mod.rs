@@ -4,6 +4,8 @@
 mod appkit;
 mod paint;
 mod scene;
+#[cfg(target_os = "windows")]
+mod win32;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -101,9 +103,11 @@ impl Cursor {
         let host = appkit::Window::new()?;
         #[cfg(target_os = "linux")]
         let host = x11::Window::new(_cc)?;
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "windows")]
+        let host = win32::Window::new(_cc)?;
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         return None;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         Some(Self {
             host: Box::new(host),
             pointer: Pointer::default(),

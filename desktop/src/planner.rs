@@ -53,6 +53,8 @@ pub(crate) const DESKTOP_HINT: &str = if cfg!(target_os = "linux") {
     " The desktop is Linux. Ignore the OSKV bar and pointer labels. Use cmd in the press tool for the Control modifier, for example cmd+l for Ctrl+L. Use the visible app launcher or Activities to open applications."
 } else if cfg!(target_os = "macos") {
     " The desktop is macOS. Use cmd for Command and the Dock to open applications."
+} else if cfg!(target_os = "windows") {
+    " The desktop is Windows. Ignore the OSKV bar and pointer labels. Use cmd in the press tool for the Control modifier, for example cmd+l for Ctrl+L. Use the taskbar or the Start button to open applications."
 } else {
     ""
 };

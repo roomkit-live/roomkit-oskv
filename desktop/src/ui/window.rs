@@ -132,9 +132,18 @@ mod tests {
             .unwrap()
             .monitor_size = Some(screen);
 
-        let initial = ctx.run(input.clone(), |ctx| app.layout(ctx, 0.));
+        let mut area = None;
+        let initial = ctx.run(input.clone(), |ctx| {
+            app.layout(ctx, 0.);
+            area = Some(Display::controlled(ctx).area);
+        });
         let commands = &initial.viewport_output[&ViewportId::ROOT].commands;
-        let expected = pos2((screen.x - size(Page::Bar).x) / 2., 32.);
+        // Windows reports the real primary monitor even without a session.
+        let area = area.unwrap();
+        if !cfg!(target_os = "windows") {
+            assert_eq!(area, Rect::from_min_size(Pos2::ZERO, screen));
+        }
+        let expected = pos2(area.center().x - size(Page::Bar).x / 2., area.top() + 32.);
         assert!(
             commands
                 .iter()

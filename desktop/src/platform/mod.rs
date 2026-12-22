@@ -1,4 +1,8 @@
-pub const DESKTOP_CONTROL: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+pub const DESKTOP_CONTROL: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows"
+));
 
 pub const INTERRUPTED: &str = "Gesture interrupted by desktop activity.";
 
@@ -11,6 +15,12 @@ pub use linux::*;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+
+#[cfg(target_os = "windows")]
+mod windows;
+// `self::` keeps the module distinct from the `windows` crate.
+#[cfg(target_os = "windows")]
+pub use self::windows::*;
 
 /// The platform named in local telemetry: no version, host or user detail.
 #[cfg(target_os = "linux")]
@@ -42,7 +52,7 @@ pub fn configure_window_backend(builder: &mut eframe::EventLoopBuilder<eframe::U
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod preview {
     use crate::config::Result;
 
@@ -88,7 +98,7 @@ mod preview {
         None
     }
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub use preview::*;
 
 #[cfg(target_os = "macos")]
@@ -109,7 +119,7 @@ pub fn reduce_motion() -> bool {
     *REDUCED
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn reduce_motion() -> bool {
     true
 }
@@ -126,11 +136,11 @@ pub use hit_test::{
     application_exited, close_owner, focused_pid, has_modal_dialog, menu_bar_item as system_item,
     quit_menu_item, sheet_button,
 };
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn system_item(_: (u32, u32)) -> Option<u64> {
     None
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn focused_pid() -> Option<i32> {
     None
 }
@@ -146,7 +156,7 @@ pub fn has_keyboard() -> Option<bool> {
 }
 /// Bounds of the controlled monitor on the desktop that holds OSKV's windows,
 /// and the size of one screenshot pixel there. None for the main monitor.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn shared_display() -> Option<(eframe::egui::Rect, f32)> {
     None
 }
@@ -161,7 +171,7 @@ pub fn sheet_button(
 pub fn quit_menu_item(_: i32, _: (u32, u32)) -> bool {
     false
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn application_exited(_: i32) -> bool {
     false
 }
@@ -190,14 +200,20 @@ pub fn panel_hit(_: (u32, u32)) -> Option<(i32, Option<u64>)> {
 }
 
 /// Construct the reader on the frame thread. PipeWire callbacks and their
-/// event loop must stay on that thread for the duration of the request.
+/// event loop must stay on that thread for the duration of the request. On
+/// Windows the reader hides OSKV from captures until the request ends.
 pub fn capture_source() -> impl FnMut(i32) -> crate::config::Result<crate::action::Screen> {
     #[cfg(target_os = "linux")]
     {
         let mut reader = linux::Capture::default();
         move |pid| reader.capture(pid)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        let mut reader = self::windows::Capture::default();
+        move |pid| reader.capture(pid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         capture
     }

@@ -158,7 +158,7 @@ impl Cause for pipewire::Error {
 }
 
 // The text includes the address.
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 impl Cause for reqwest::Error {
     fn cause(&self) -> String {
         if let Some(status) = self.status() {

@@ -41,6 +41,21 @@ Check the approval prompt on GNOME with a mock form that has a recipient, a draf
 
 To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` that holds an invalid `oskv/preferences.json`. The panel must show its path and the bar must refuse to send. Correct the file and choose **Read again**. Damage `providers.json` and choose **Reset**. Verify that a copy remains, the other file is unchanged and **Providers and keys** opens.
 
+## Windows desktop control
+
+One automated test needs a live desktop with a taskbar. It checks that OSKV can read a control under its own halo: `cargo test --locked -- --ignored under_the_halo`. Use an isolated Windows 10 2004 or Windows 11 account and run `.\oskv.cmd debug` in PowerShell or `./oskv debug` in Git Bash so the timing log records each step. Minimize that terminal before a request.
+
+- Open `./oskv settings` with a test account. **General → Windows permissions** should show both rows as **Allowed**. The offline demo must still send no input.
+- Ask OSKV to click a button and type accented text in Notepad. Repeat by voice with the [Windows model](models.md#speech-on-windows). Check the pointer lands on the target at 100%, 150% and 200% display scale.
+- Ask for Control+A in Notepad with **Review every gesture**. Approve with Tab without clicking the prompt, then repeat with Esc and expect no input. Hold Tab while the prompt opens and release it. Nothing should be sent.
+- Click the bar during a task. The keyboard should return to Notepad before the next gesture.
+- Ask OSKV to open an application from the taskbar. Expect a click on that button and a fresh plan once the window appears.
+- Start a screen recording or a meeting share during a request. OSKV's windows should be missing from the recording during the request and visible again after it.
+- Open an elevated PowerShell and ask OSKV to type in it. Expect the administrator message and no input.
+- Move the mouse during a gesture and expect the gesture to stop. Hold Shift and expect the same.
+- With two monitors, check that the bar and the prompt stay on the primary monitor and that the halo follows the mouse on both.
+- In Settings, open the telemetry folder. Explorer should show `%LOCALAPPDATA%\RoomKit\OSKV\data\telemetry`.
+
 ## Pointer and reply checks
 
 - In `./oskv demo`, type a short request, press Enter and approve with Tab. With the mouse over the input, expect a centered reply and the bar back at its original position. Dismiss it with Esc. Repeat with the mouse well away from the bar. Check that the reply stays at that position when you move the mouse. In both cases the system pointer should stay where you left it.

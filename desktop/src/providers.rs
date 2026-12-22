@@ -16,10 +16,10 @@ use roomkit_auth::Model;
 use roomkit_providers_anthropic::{Anthropic, AnthropicConfig};
 use roomkit_providers_gemini::{Gemini, GeminiConfig};
 use roomkit_providers_local_audio::LocalMicSource;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use roomkit_providers_mlx_audio::{MlxAudioSttOptions, MlxAudioSttProvider};
 use roomkit_providers_openai::{OpenAi, OpenAiApi, OpenAiConfig, TokenSource, set_strict_tools};
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 use roomkit_providers_transcribe_cpp::{TranscribeCppSttOptions, TranscribeCppSttProvider};
 
 use std::{
@@ -306,7 +306,7 @@ pub async fn speech_for_capture(
 ) -> Result<impl SttProvider> {
     // Other RoomKit applications share the Linux cache. Verify the GGUF before
     // the native loader maps it, off the UI thread.
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     install
         .prepare(crate::speech_setup::Operation::Check, &|_| {})
         .await?;
@@ -316,7 +316,7 @@ pub async fn speech_for_capture(
 pub fn speech(install: &crate::speech_setup::Installation) -> Result<impl SttProvider + use<>> {
     let language =
         std::env::var("OSKV_STT_LANGUAGE").unwrap_or_else(|_| crate::i18n::language().into());
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     let local = TranscribeCppSttProvider::new(
         install.weights.clone(),
         &TranscribeCppSttOptions {
@@ -325,7 +325,7 @@ pub fn speech(install: &crate::speech_setup::Installation) -> Result<impl SttPro
         },
     )
     .map_err(|error| report("speech · configuration", error, SPEECH_ERROR))?;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let local = MlxAudioSttProvider::new(
         install.weights.clone(),
         install.python.clone(),

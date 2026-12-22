@@ -42,13 +42,26 @@ tempfile = "3"
 directories = "6"
 keyring = { version = "3.6", features = ["apple-native","windows-native","linux-native-sync-persistent","crypto-rust"] }
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-roomkit-providers-mlx-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07" }
+[target.'cfg(target_os = "macos")'.dependencies.roomkit-providers-mlx-audio]
+version = "=0.1.0-alpha.1"
+git = "https://github.com/roomkit-live/roomkit-providers"
+rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+# Linux and Windows run the embedded transcribe.cpp recognizer on the CPU.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 roomkit-providers-transcribe-cpp = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07" }
 roomkit-providers-http = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation","Win32_Graphics_Dwm","Win32_Graphics_Gdi","Win32_Security",
+    "Win32_System_Com","Win32_System_Ole","Win32_System_Threading","Win32_System_Variant",
+    "Win32_UI_Accessibility","Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # Use eframe's existing window backend to select XWayland for the floating bar.
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 x11rb = { version = "0.13", features = ["randr", "shape"] }

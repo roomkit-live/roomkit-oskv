@@ -199,7 +199,7 @@ impl Preferences {
         if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
             || mods == Modifiers::SUPER
         {
-            return Err(if cfg!(target_os = "linux") {
+            return Err(if cfg!(any(target_os = "linux", target_os = "windows")) {
                 "Add Ctrl or Alt."
             } else {
                 "Add Ctrl or Option, or combine Cmd and Shift."
