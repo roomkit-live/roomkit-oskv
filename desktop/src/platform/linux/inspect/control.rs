@@ -11,10 +11,8 @@ use zbus::Connection;
 use super::accessible::{
     Bounds, Point, Space, bounds, child_at, contains, controls, name, path_at, role, text, windows,
 };
+use super::geometry::{is_row, offset, only_place};
 use crate::confirmation::Observed;
-
-// Largest invisible shadow that an application draws around a window or a menu.
-const SHADOW: i32 = 32;
 
 const CONTROLS: [Role; 7] = [
     Role::MenuItem,
@@ -59,16 +57,30 @@ pub(super) struct Scene<'a> {
     pub point: Point,
 }
 
+/// The visible windows of the desktop, relative to the shared monitor.
+pub(super) enum Windows {
+    /// From top to bottom.
+    Listed(Vec<Bounds>),
+    /// The desktop can list them but did not.
+    Silent,
+    /// GNOME before version 47 and other desktops.
+    Unsupported,
+}
+
+/// Where to look inside an application window.
+#[derive(Clone, Copy)]
+struct Place {
+    point: Point,
+    space: Space,
+}
+
 impl Scene<'_> {
     /// Collect the names of the control. False if it could not be read.
-    /// `stack` holds the visible windows from top to bottom, if known.
-    pub(super) async fn read(&self, stack: Option<Vec<Bounds>>, names: &mut Vec<String>) -> bool {
-        let Some(stack) = stack else {
-            if let Owner::Active(window) = &self.owner {
-                let path = path_at(self.bus, window, self.point, Space::Screen).await;
-                self.name(window, &path, names).await;
-            }
-            return true;
+    pub(super) async fn read(&self, windows: Windows, names: &mut Vec<String>) -> bool {
+        let stack = match windows {
+            Windows::Listed(stack) => stack,
+            Windows::Silent => return false,
+            Windows::Unsupported => return self.read_as_reported(names).await,
         };
         let Some(top) = stack.iter().position(|&area| contains(area, self.point)) else {
             return true;
@@ -78,21 +90,41 @@ impl Scene<'_> {
             None => None,
         };
         if let Owner::Active(window) = &self.owner
-            && let Some(offset) = frame.and_then(|frame| offset(stack[top], frame))
+            && let Some(offset) = frame.and_then(|frame| only_place(&stack, top, frame))
         {
-            self.name(window, &self.path(window, offset).await, names)
-                .await;
-            return true;
+            return self.read_at(window, offset, names).await;
         }
-        let (found, complete) = self.windows_drawn_as(stack[top]).await;
+        let (found, mut complete) = self.windows_drawn_as(stack[top]).await;
         for (window, offset) in &found {
-            self.name(window, &self.path(window, *offset).await, names)
-                .await;
+            complete &= self.read_at(window, *offset, names).await;
         }
         if !found.is_empty() {
-            return true;
+            return complete;
         }
         complete && self.read_menu(&stack, top, frame, names).await
+    }
+
+    // Without the list of windows, only the application can tell where its
+    // window is. A Wayland application cannot.
+    async fn read_as_reported(&self, names: &mut Vec<String>) -> bool {
+        let Owner::Active(window) = &self.owner else {
+            return true;
+        };
+        let (screen, frame) = join(
+            bounds(self.bus, window, Space::Screen),
+            bounds(self.bus, window, Space::Window),
+        )
+        .await;
+        if screen.is_some() && screen == frame {
+            let items = self.read_items(window, &CONTROLS, None, names).await;
+            return items.unwrap_or(false);
+        }
+        let place = Place {
+            point: self.point,
+            space: Space::Screen,
+        };
+        let path = path_at(self.bus, window, place.point, place.space).await;
+        self.name(window, &path, place, names).await
     }
 
     // Two maximized windows have the same size. Reading both can only ask for
@@ -125,10 +157,10 @@ impl Scene<'_> {
         let mut places = stack.iter().enumerate();
         let opener = places.find_map(|(i, &area)| Some((i, offset(area, frame)?)));
         if let Some((_, offset)) = opener {
-            let path = self.path(window, offset).await;
+            let place = self.place(offset);
+            let path = path_at(self.bus, window, place.point, place.space).await;
             if self.draws(&path, stack[top], offset).await {
-                self.name(window, &path, names).await;
-                return true;
+                return self.name(window, &path, place, names).await;
             }
         }
         // An X11 application that ignores the scale of the monitor reports
@@ -172,12 +204,19 @@ impl Scene<'_> {
         Some(complete)
     }
 
-    async fn path(&self, window: &ObjectRef, offset: Point) -> Vec<ObjectRef> {
-        let point = (
-            self.point.0.saturating_add(offset.0),
-            self.point.1.saturating_add(offset.1),
-        );
-        path_at(self.bus, window, point, Space::Window).await
+    fn place(&self, offset: Point) -> Place {
+        let x = self.point.0.saturating_add(offset.0);
+        let y = self.point.1.saturating_add(offset.1);
+        Place {
+            point: (x, y),
+            space: Space::Window,
+        }
+    }
+
+    async fn read_at(&self, window: &ObjectRef, offset: Point, names: &mut Vec<String>) -> bool {
+        let place = self.place(offset);
+        let path = path_at(self.bus, window, place.point, place.space).await;
+        self.name(window, &path, place, names).await
     }
 
     // Whether one of the objects is the content of the window shown there.
@@ -194,30 +233,53 @@ impl Scene<'_> {
 
     // Several toolkits report an inner label or image instead of the button,
     // so go up to the control. Its containers say nothing about its effect.
-    async fn name(&self, window: &ObjectRef, path: &[ObjectRef], names: &mut Vec<String>) {
+    // False if an object disappeared before it gave its name.
+    async fn name(
+        &self,
+        window: &ObjectRef,
+        path: &[ObjectRef],
+        place: Place,
+        names: &mut Vec<String>,
+    ) -> bool {
         let known = path
             .iter()
             .map(|node| join(name(self.bus, node), role(self.bus, node)));
         let known = join_all(known).await;
-        // GTK 3 places the items of an open menu relative to that menu, so a
-        // point on its title can fall on one of them.
-        let title = known.windows(2).rposition(|pair| {
-            pair[0].1 == Some(Role::Menu) && matches!(pair[1].1, Some(Role::Menu | Role::MenuBar))
-        });
+        let title = self.menu_title(path, &known, place).await;
         for (node, (label, role)) in path.iter().zip(known).skip(title.unwrap_or(0)) {
-            let label = match (label, role) {
-                (Some(label), _) if !label.is_empty() => Some(label),
-                (Some(_), Some(Role::Invalid)) => text(self.bus, node).await,
-                (Some(_), Some(Role::MenuItem)) => self.text_in_row(window, node).await,
-                _ => None,
+            let Some(mut label) = label else {
+                return false;
             };
-            names.extend(label);
-            if role.is_some_and(|role| CONTROLS.contains(&role))
-                || names.last().is_some_and(|label| consequential(label))
-            {
-                return;
+            if label.is_empty() {
+                let shown = match role {
+                    Some(Role::Invalid) => text(self.bus, node).await,
+                    Some(Role::MenuItem) => self.text_in_row(window, node).await,
+                    _ => None,
+                };
+                label = shown.unwrap_or_default();
+            }
+            let found = consequential(&label) || role.is_some_and(|r| CONTROLS.contains(&r));
+            names.extend((!label.is_empty()).then_some(label));
+            if found {
+                break;
             }
         }
+        true
+    }
+
+    // GTK 3 places the items of an open menu relative to that menu, so a point
+    // on its title can also fall on one of them. The title is then the target.
+    async fn menu_title(
+        &self,
+        path: &[ObjectRef],
+        known: &[(Option<String>, Option<Role>)],
+        place: Place,
+    ) -> Option<usize> {
+        let title = known.windows(2).rposition(|pair| {
+            pair[0].1 == Some(Role::Menu) && matches!(pair[1].1, Some(Role::Menu | Role::MenuBar))
+        })?;
+        let area = bounds(self.bus, &path[title], place.space).await?;
+        contains(area, place.point).then_some(title)
     }
 
     // GTK 4 gives no name to a menu item and does not list its label either.
@@ -238,83 +300,4 @@ impl Scene<'_> {
 
 fn consequential(label: &str) -> bool {
     Observed::from_label(label).is_some()
-}
-
-// A menu item is about as wide as its menu.
-fn is_row((x, y, w, h): Bounds, menu: Bounds) -> bool {
-    x >= 0
-        && y >= 0
-        && x.saturating_add(w) <= menu.2
-        && y.saturating_add(h) <= menu.3
-        && menu.2.saturating_sub(w) <= 2 * SHADOW
-}
-
-/// What to add to a point of the monitor to get a point of a window drawn as
-/// `shown`. None if a window with this frame cannot be the one shown there.
-fn offset(shown: Bounds, frame: Bounds) -> Option<Point> {
-    // GTK 4 leaves the shadow out of the frame, and it is almost symmetrical.
-    let shadow = |shown: i32, frame: i32| {
-        let both = shown.checked_sub(frame)?;
-        (frame > 0 && (0..=2 * SHADOW).contains(&both)).then_some(both / 2)
-    };
-    let (left, top) = (shadow(shown.2, frame.2)?, shadow(shown.3, frame.3)?);
-    Some((
-        frame.0.saturating_sub(shown.0).saturating_sub(left),
-        frame.1.saturating_sub(shown.1).saturating_sub(top),
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Bounds measured on GNOME 50 for the shell and for the application.
-    #[test]
-    fn a_point_of_the_monitor_becomes_a_point_of_the_window() {
-        let at = |(x, y): Point, shown, frame| {
-            offset(shown, frame).map(|(left, top)| (x + left, y + top))
-        };
-        // GTK 3 counts its shadow in the frame.
-        let gtk3 = ((344, 175, 752, 589), (0, 0, 752, 589));
-        assert_eq!(at((720, 715), gtk3.0, gtk3.1), Some((376, 540)));
-        // GTK 4 does not.
-        let gtk4 = ((345, 191, 750, 550), (0, 0, 700, 500));
-        assert_eq!(at((370, 216), gtk4.0, gtk4.1), Some((0, 0)));
-        // An X11 application does not count its title bar.
-        let x11 = ((345, 173, 750, 587), (0, -37, 700, 537));
-        assert_eq!(at((370, 235), x11.0, x11.1), Some((0, 0)));
-        // A maximized window starts below the panel.
-        let maximized = ((0, 32, 1440, 868), (0, 0, 1440, 868));
-        assert_eq!(at((720, 851), maximized.0, maximized.1), Some((720, 819)));
-    }
-
-    #[test]
-    fn a_menu_item_is_placed_only_inside_its_own_menu() {
-        let menu = (34, 93, 302, 685);
-        assert!(is_row((6, 151, 290, 29), menu));
-        // A menu bar entry, an item of a wider menu and one that is gone.
-        for area in [
-            (40, 37, 42, 29),
-            (6, 5, 320, 29),
-            (6, 700, 290, 29),
-            (6, 151, i32::MIN, 29),
-            (i32::MIN, i32::MIN, i32::MIN, i32::MIN),
-        ] {
-            assert!(!is_row(area, menu), "{area:?}");
-        }
-    }
-
-    #[test]
-    fn a_window_of_another_size_is_another_window() {
-        let menu = (695, 416, 130, 107);
-        for frame in [
-            (0, 0, 752, 589),
-            (0, 0, 131, 107),
-            (0, 0, 60, 40),
-            (0, 0, 0, 0),
-            (i32::MIN, i32::MIN, i32::MIN, i32::MIN),
-        ] {
-            assert_eq!(offset(menu, frame), None, "{frame:?}");
-        }
-    }
 }

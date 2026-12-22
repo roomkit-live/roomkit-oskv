@@ -8,6 +8,7 @@ use super::accessible::{
     self, ACCESSIBLE, Bounds, Point, Space, applications, bounds, child_at, children, contains,
     controls, name, proxy, role,
 };
+use super::control::Windows;
 use crate::{action::Window, platform::linux::portal::Monitor};
 
 pub(super) struct Item {
@@ -25,7 +26,7 @@ pub(super) struct Shell {
 impl Shell {
     pub(super) async fn find(bus: &Connection, process: u32) -> Option<Self> {
         let stage = stage(bus, process).await?;
-        let layers = layers(bus, &stage).await;
+        let layers = layers(bus, &stage).await?;
         Some(Self { stage, layers })
     }
 
@@ -35,18 +36,39 @@ impl Shell {
 
     /// The application windows, from top to bottom and without OSKV's own.
     /// The bounds are relative to the shared monitor and include the invisible
-    /// shadow that some applications draw. None if the shell does not tell.
+    /// shadow that some applications draw.
     pub(super) async fn windows(
         &self,
         bus: &Connection,
         monitor: &Monitor,
         own: &[Window],
+    ) -> Windows {
+        match &self.layers {
+            Some(layers) => self
+                .list(bus, layers, monitor, own)
+                .await
+                .map_or(Windows::Silent, Windows::Listed),
+            None => Windows::Unsupported,
+        }
+    }
+
+    // One window without an answer could be the one under the gesture.
+    async fn list(
+        &self,
+        bus: &Connection,
+        layers: &[ObjectRef],
+        monitor: &Monitor,
+        own: &[Window],
     ) -> Option<Vec<Bounds>> {
-        let (left, top) = monitor.position.unwrap_or_default();
+        let (left, top) = match monitor.position {
+            Some(position) => position,
+            None => self.only_monitor(bus, monitor).await?,
+        };
         let mut found = Vec::new();
-        for layer in self.layers.as_ref()?.iter().rev() {
+        for layer in layers.iter().rev() {
             let windows = children(bus, layer).await?;
             let shown = join_all(windows.iter().rev().map(|w| visible_window(bus, w))).await;
+            let shown: Vec<Option<Bounds>> = shown.into_iter().collect::<Option<_>>()?;
             found.extend(
                 shown
                     .into_iter()
@@ -56,6 +78,13 @@ impl Shell {
             );
         }
         Some(found)
+    }
+
+    // The position is only unnecessary when there is a single monitor.
+    async fn only_monitor(&self, bus: &Connection, monitor: &Monitor) -> Option<Point> {
+        let desktop = bounds(bus, &self.stage, Space::Screen).await?;
+        let (w, h) = (monitor.size.0 as i32, monitor.size.1 as i32);
+        (desktop == (0, 0, w, h)).then_some((0, 0))
     }
 
     pub(super) async fn item(
@@ -106,32 +135,37 @@ async fn stage(bus: &Connection, process: u32) -> Option<ObjectRef> {
 }
 
 // Mutter names its two window containers. The second one holds X11 menus and
-// tooltips. The names are not translated.
-async fn layers(bus: &Connection, stage: &ObjectRef) -> Option<[ObjectRef; 2]> {
+// tooltips. The names are not translated. The outer None is a missing answer,
+// the inner one a version of GNOME without these names.
+async fn layers(bus: &Connection, stage: &ObjectRef) -> Option<Option<[ObjectRef; 2]>> {
     let parts = children(bus, stage).await?;
     let nodes = join_all(parts.iter().map(|part| children(bus, part))).await;
     let nodes: Vec<ObjectRef> = nodes.into_iter().flatten().flatten().collect();
     let names = join_all(nodes.iter().map(|node| name(bus, node))).await;
+    let names: Vec<String> = names.into_iter().collect::<Option<_>>()?;
     let find = |label: &str| {
-        let place = names
-            .iter()
-            .position(|name| name.as_deref() == Some(label))?;
+        let place = names.iter().position(|name| name == label)?;
         Some(nodes[place].clone())
     };
-    Some([find("Window group")?, find("Top window group")?])
+    Some(
+        find("Window group")
+            .zip(find("Top window group"))
+            .map(Into::into),
+    )
 }
 
-// The wallpaper has no name. A minimized window is not showing.
-async fn visible_window(bus: &Connection, node: &ObjectRef) -> Option<Bounds> {
+// The outer None is a missing answer, the inner one an object that is not a
+// visible window: the wallpaper has no name, a minimized window is not showing.
+async fn visible_window(bus: &Connection, node: &ObjectRef) -> Option<Option<Bounds>> {
     let states: StateSet = proxy(bus, node, ACCESSIBLE)
         .await?
         .call("GetState", &())
         .await
         .ok()?;
     if !states.contains(State::Showing) || name(bus, node).await?.is_empty() {
-        return None;
+        return Some(None);
     }
-    bounds(bus, node, Space::Screen).await
+    bounds(bus, node, Space::Screen).await.map(Some)
 }
 
 // OSKV knows its windows from X11, rounded outwards.

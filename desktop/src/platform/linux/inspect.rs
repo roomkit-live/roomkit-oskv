@@ -3,6 +3,7 @@
 //! reader. Read only the bounds of the windows and the proposed control.
 mod accessible;
 mod control;
+mod geometry;
 mod shell;
 
 use crate::platform::hit_test::Labels;
@@ -17,7 +18,7 @@ use atspi_connection::{
         },
     },
 };
-use control::{Owner, Scene};
+use control::{Owner, Scene, Windows};
 use futures_util::StreamExt;
 use shell::Shell;
 use std::{
@@ -134,15 +135,20 @@ async fn find_desktop(bus: &Connection) -> Option<()> {
         active.desktop = process.map_or(Desktop::Other, |_| Desktop::Searching);
     }
     let process = process?;
-    let search = tokio::time::timeout(Duration::from_secs(5), Shell::find(bus, process));
-    let found = search.await.ok().flatten();
-    timing!(
-        "OSKV accessibility · gnome_shell={} windows={}",
-        found.is_some(),
-        found.as_ref().is_some_and(Shell::knows_windows)
-    );
-    ACTIVE.lock().ok()?.desktop = found.map_or(Desktop::Other, Desktop::Gnome);
-    Some(())
+    loop {
+        let search = tokio::time::timeout(Duration::from_secs(5), Shell::find(bus, process));
+        let found = search.await.ok().flatten();
+        timing!(
+            "OSKV accessibility · gnome_shell={} windows={}",
+            found.is_some(),
+            found.as_ref().is_some_and(Shell::knows_windows)
+        );
+        if let Some(shell) = found {
+            ACTIVE.lock().ok()?.desktop = Desktop::Gnome(shell);
+            return Some(());
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
 }
 
 pub(super) fn reset() {
@@ -213,9 +219,9 @@ fn control_labels((x, y): (u32, u32)) -> Option<Labels> {
     let mut names = Vec::new();
     let read = async {
         let shell = desktop.shell();
-        let stack = match shell {
+        let windows = match shell {
             Some(shell) => shell.windows(&bus, &monitor, &own).await,
-            None => None,
+            None => Windows::Unsupported,
         };
         let scene = Scene {
             bus: &bus,
@@ -223,7 +229,7 @@ fn control_labels((x, y): (u32, u32)) -> Option<Labels> {
             owner,
             point,
         };
-        scene.read(stack, &mut names).await
+        scene.read(windows, &mut names).await
     };
     let answered = crate::runtime()
         .block_on(async { tokio::time::timeout(ANSWER, read).await })

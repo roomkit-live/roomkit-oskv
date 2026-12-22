@@ -149,7 +149,9 @@ pub(super) async fn applications(bus: &Connection) -> Option<Vec<ObjectRef>> {
 pub(super) async fn windows(bus: &Connection) -> (Vec<(ObjectRef, Bounds)>, bool) {
     // One frozen application must not hide the others.
     const PATIENCE: Duration = Duration::from_millis(20);
-    let applications = applications(bus).await.unwrap_or_default();
+    let Some(applications) = applications(bus).await else {
+        return (Vec::new(), false);
+    };
     let answers = join_all(applications.iter().map(|application| {
         tokio::time::timeout(PATIENCE, async {
             let windows = children(bus, application).await.unwrap_or_default();
