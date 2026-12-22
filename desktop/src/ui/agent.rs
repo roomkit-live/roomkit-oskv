@@ -19,7 +19,7 @@ impl App {
             Ok(call) if call.abandoned() => {}
             // Linux restores the access of an earlier run just after the start.
             Ok(call) if controls && platform::access_pending() => inbox.put_back(call),
-            Ok(call) => self.run_for_agent(call),
+            Ok(call) => self.run_for_agent(ctx, call),
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 self.agent = None;
@@ -29,8 +29,12 @@ impl App {
         }
     }
 
-    fn run_for_agent(&mut self, call: Call) {
+    fn run_for_agent(&mut self, ctx: &Context, call: Call) {
         if let Some(reason) = self.agent_refusal() {
+            if self.readiness() != Readiness::Ready {
+                // The window opened in the background, and the person has to use it.
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
             call.finish(Err(reason));
             return;
         }
@@ -165,7 +169,10 @@ mod tests {
             files: vec!["preferences.json"],
             connections: false,
         });
-        app.poll_agent(&Context::default());
+        let ctx = Context::default();
+        let mut output = ctx.run(RawInput::default(), |ctx| app.poll_agent(ctx));
+        let window = output.viewport_output.remove(&ViewportId::ROOT).unwrap();
+        assert!(window.commands.contains(&ViewportCommand::Focus));
         assert_eq!(app.page, Page::Repair);
         assert!(app.turn.job.is_none());
         assert!(outcome.try_recv().unwrap().unwrap_err().contains("repair"));

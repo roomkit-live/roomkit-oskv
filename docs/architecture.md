@@ -88,7 +88,7 @@ An approval still goes through the single-use reply of its prompt. For a caller,
 
 ## Commands from an agent
 
-`oskv mcp` answers the MCP handshake and the tool list without a window or the profile lock, because agents start their servers long before they need them. The first `control_desktop` call opens the profile, then the window on the main thread. If another OSKV holds the profile, the call fails and the server waits for the next one.
+`oskv mcp` answers the MCP handshake and the tool list without a window or the profile lock, because agents start their servers long before they need them. The first `control_desktop` call opens the profile, then the window on the main thread. On macOS the window opens in the background, so the application in front keeps the keyboard and the first command can look at it. If another OSKV holds the profile, the call fails and the server waits for the next one.
 
 The server and the window share a channel. `mcp.rs` sends each command with a single-use reply. `ui/agent.rs` starts it with the same `submit` as the bar and keeps the reply in the turn, so every way to end a turn answers the agent: `finish` sends the outcome, and dropping the turn reports a stop. In the other direction, a cancelled request closes the reply and the next tick stops the task. A closed stdin closes the window, up to five seconds later if a command is running. The channel carries no approval. A second command is refused rather than queued.
 

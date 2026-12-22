@@ -183,6 +183,10 @@ fn main() -> ExitCode {
         centered: true,
         #[cfg(target_os = "linux")]
         event_loop_builder: Some(Box::new(platform::configure_window_backend)),
+        #[cfg(target_os = "macos")]
+        event_loop_builder: agent
+            .is_some()
+            .then(|| Box::new(platform::open_in_background) as _),
         ..Default::default()
     };
     if let Err(error) = eframe::run_native(

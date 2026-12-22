@@ -71,6 +71,8 @@ x11rb = { version = "0.13", features = ["randr", "shape"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 roomkit-providers-mlx-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "b7938a517953d06d00dd43a3c1e2a493ccda5e07" }
 security-framework = "3.7"
+# Use eframe's existing window backend to open the bar of an agent in the background.
+winit = { version = "0.30", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std","NSBezierPath","NSGraphics","NSAttributedString","NSStringDrawing",

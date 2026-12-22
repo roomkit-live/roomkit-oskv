@@ -291,6 +291,16 @@ pub fn configure_window_backend(builder: &mut eframe::EventLoopBuilder<eframe::U
     }
 }
 
+/// Leave the keyboard to the application in front when an agent opens the bar.
+/// macOS would activate OSKV after its first command has started, and that
+/// command would then find no application to look at.
+#[cfg(target_os = "macos")]
+pub fn open_in_background(builder: &mut eframe::EventLoopBuilder<eframe::UserEvent>) {
+    use winit::platform::macos::EventLoopBuilderExtMacOS;
+
+    builder.with_activate_ignoring_other_apps(false);
+}
+
 pub fn shortcuts_require_focus() -> bool {
     cfg!(target_os = "linux")
         && (std::env::var_os("WAYLAND_DISPLAY").is_some()
