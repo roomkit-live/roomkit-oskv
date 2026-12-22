@@ -1,12 +1,29 @@
-# RoomKit OSKV
+# OSKV — Talk to your computer.
+
+**See the next click before it happens.** OSKV is an open-source alternative to OpenAI Skydive. Speak or type in English or French. OSKV reads your screen and uses your mouse and keyboard.
+
+> “Save this page as a PDF.”
+
+<p>
+  <a href="https://www.youtube.com/watch?v=Q_CG8JzaxTs"><img src="https://www.roomkit.live/oskv/request.png?v=62ae563931c0" width="337" alt="OSKV demo showing the Save as PDF request"></a>
+  <a href="https://www.youtube.com/watch?v=Q_CG8JzaxTs"><img src="https://www.roomkit.live/oskv/approval.png?v=8ccae61179d2" width="215" alt="OSKV asks you to approve the gesture with Tab"></a>
+</p>
+
+*OSKV on macOS in demo mode. The demo simulates the approval and sends no input to other apps.*
+
+By default, you review each gesture. Press **Tab** to approve it or **Esc** to cancel. Say **“stop”** to interrupt a voice task.
+
+**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · **[Linux setup](#linux-desktop-control)** · **[Windows updates](https://github.com/roomkit-live/roomkit-oskv/releases)**
+
+The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0)). You can build the Linux version from source. We’re preparing Windows support for 0.3.0.
+
+Speech recognition runs locally. For live control, your chosen model provider receives screen images, text and context. Source builds support OpenAI, Claude, Gemini, OpenRouter and compatible servers.
+
+[Explore OSKV](https://www.roomkit.live/oskv/) · [Looking for a full AI assistant? Try RoomKit Assistant](https://www.roomkit.live/assistant/)
 
 [![CI](https://github.com/roomkit-live/roomkit-oskv/actions/workflows/ci.yml/badge.svg)](https://github.com/roomkit-live/roomkit-oskv/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV: 1.95](https://img.shields.io/badge/MSRV-1.95-orange.svg)](desktop/Cargo.toml)
-
-OSKV is a desktop assistant for English and French on Apple silicon Macs and [Linux](#linux-desktop-control). Type or speak a request, watch the pointer and approve actions next to their targets.
-
-**[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · [Release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0) · [Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs) · [Website](https://www.roomkit.live/oskv/)
 
 ## Linux desktop control
 
