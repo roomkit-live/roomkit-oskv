@@ -20,7 +20,7 @@ impl Logo {
     }
 
     pub(super) fn paint(self, ui: &Ui, at: Pos2) {
-        let (bytes, background, width): (&[u8], _, _) = match self {
+        let (bytes, background, width): (&'static [u8], _, _) = match self {
             Self::OpenAI => (
                 include_bytes!("../../../assets/providers/openai.png"),
                 Color32::from_gray(16),
@@ -47,31 +47,9 @@ impl Logo {
                 23.,
             ),
         };
-        let id = Id::new(("provider logo", self));
-        let texture = ui
-            .ctx()
-            .data(|d| d.get_temp::<TextureHandle>(id))
-            .unwrap_or_else(|| {
-                let img = image::load_from_memory(bytes)
-                    .expect("bundled provider icon")
-                    .into_rgba8();
-                let pixels =
-                    ColorImage::from_rgba_unmultiplied([img.width() as _, img.height() as _], &img);
-                let handle = ui
-                    .ctx()
-                    .load_texture("provider", pixels, TextureOptions::LINEAR);
-                ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
-                handle
-            });
         ui.painter()
             .rect_filled(Rect::from_center_size(at, Vec2::splat(34.)), 9, background);
-        let size = texture.size_vec2();
-        ui.painter().image(
-            texture.id(),
-            Rect::from_center_size(at, size * (width / size.x)),
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
-        );
+        artwork(ui, at, bytes, width);
     }
 }
 

@@ -25,6 +25,7 @@ If OSKV does not answer your first call, look at the same page. WhatsApp can hid
 
 - The picture is the screen that OSKV controls, about ten times per second. Hold the phone sideways to read it. Black bars then keep the sides of the screen visible, because WhatsApp fills the display of the phone and cuts what goes past it.
 - Leave your camera on. OSKV reads the shape of its picture to know how you hold the phone, and never decodes or keeps the picture. With the camera off, OSKV keeps the last position that it knew.
+- The bar of OSKV shows **Controlled by** and the WhatsApp logo until the call ends.
 - The text over the picture is the state, the reply or the gesture under review. A ring marks the target of that gesture.
 - Say “stop” to interrupt a task or “hang up” to end the call. Hanging up on either side stops the spoken task. A task that was typed on the computer continues.
 - Mute the microphone in WhatsApp to be ignored. A mute on the bar of OSKV can only be lifted on the computer.

@@ -17,3 +17,6 @@ https://openrouter.ai/brand/logos/transparent/glyph/svg/glyph-cloud.svg
 
 Cohere — official website icon
 https://cohere.com/apple-touch-icon.png
+
+WhatsApp — official website icon, rasterized
+https://static.whatsapp.net/rsrc.php/y1/r/FJbTMJqMap7.svg

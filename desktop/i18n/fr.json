@@ -425,6 +425,7 @@
   "Link an account": "Associer un compte",
   "Use a second WhatsApp account. An account cannot call itself, so you call this one from your usual phone.": "Utilisez un second compte WhatsApp. Un compte ne peut pas s’appeler lui-même : vous appelez celui-ci depuis votre téléphone habituel.",
   "OSKV connects as an unofficial linked device. WhatsApp can suspend accounts that use one.": "OSKV se connecte comme appareil associé non officiel. WhatsApp peut suspendre les comptes qui en utilisent un.",
+  "Controlled by": "Contrôlé par",
   "1. Open WhatsApp on the phone of that account.": "1. Ouvrez WhatsApp sur le téléphone de ce compte.",
   "2. Open Linked devices, then Link a device.": "2. Appareils connectés, puis Connecter un appareil.",
   "3. Scan this code. It changes every few seconds.": "3. Scannez ce code. Il change régulièrement.",

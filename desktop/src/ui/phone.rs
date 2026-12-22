@@ -410,6 +410,44 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_names_whatsapp_during_its_calls_only() {
+        let ctx = painted();
+        let (mut app, _peer) = call(Phase::Live);
+        // Where the label ends and where the logo of WhatsApp is.
+        let bar = |app: &mut App| {
+            let frame = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| app.bar(ui, None));
+            });
+            let shapes = || frame.shapes.iter().map(|shape| &shape.shape);
+            let label = shapes().find_map(|shape| match shape {
+                Shape::Text(text) if text.galley.text() == tr("Controlled by") => {
+                    Some(shape.visual_bounding_rect())
+                }
+                _ => None,
+            });
+            let logo = shapes()
+                .find(|shape| {
+                    !matches!(shape, Shape::Text(_)) && shape.texture_id() != TextureId::default()
+                })
+                .map(Shape::visual_bounding_rect);
+            label.zip(logo)
+        };
+        let (label, logo) = bar(&mut app).unwrap();
+        assert!(label.right() < logo.left());
+        // The animation starts here.
+        assert!(logo.right() + 4. < App::tool_bounds().left() - 65. - 48.);
+        app.turn.job = Some(Job::demo("Send".into()));
+        assert_eq!(bar(&mut app), Some((label, logo)));
+        app.cancel();
+        assert_eq!(bar(&mut app), None);
+        app.voice();
+        assert!(app.in_call());
+        assert_eq!(bar(&mut app), None);
+    }
+
+    #[test]
     fn a_removed_phone_is_hung_up_at_once() {
         let (mut app, peer) = call(Phase::Live);
         let mut settings = crate::config::WhatsApp::default();

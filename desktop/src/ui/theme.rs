@@ -126,6 +126,32 @@ pub fn brand_mark(ui: &Ui, c: Pos2, size: f32, border: Color32, tiles: [Color32;
         );
     }
 }
+/// The mark of a service, from a bundled PNG that is read once.
+pub fn artwork(ui: &Ui, at: Pos2, png: &'static [u8], width: f32) {
+    let id = Id::new(("artwork", png.as_ptr()));
+    let texture = ui
+        .ctx()
+        .data(|d| d.get_temp::<TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let img = image::load_from_memory(png)
+                .expect("bundled artwork")
+                .into_rgba8();
+            let pixels =
+                ColorImage::from_rgba_unmultiplied([img.width() as _, img.height() as _], &img);
+            let handle = ui
+                .ctx()
+                .load_texture("artwork", pixels, TextureOptions::LINEAR);
+            ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
+            handle
+        });
+    let size = texture.size_vec2();
+    ui.painter().image(
+        texture.id(),
+        Rect::from_center_size(at, size * (width / size.x)),
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        Color32::WHITE,
+    );
+}
 pub fn hit(ui: &mut Ui, r: Rect, id: &str, name: &str) -> Response {
     let response = ui
         .interact(r, ui.id().with(id), Sense::click())

@@ -1,7 +1,7 @@
 use super::*;
 
 impl App {
-    fn tool_bounds() -> Rect {
+    pub(super) fn tool_bounds() -> Rect {
         let size = size(Page::Bar);
         rect(size.x - PAD - 74., size.y * 0.5 - 15., 30., 30.)
     }
@@ -15,10 +15,28 @@ impl App {
     }
 
     // The text on the left, and the middle of the animation.
-    fn status_points() -> (Pos2, Pos2) {
+    fn status_points(&self) -> (Pos2, Pos2) {
         let tool = Self::tool_bounds();
         let y = tool.center().y;
-        (pos2(56., y), pos2(tool.left() - 65., y))
+        let text = if self.call.phone.is_some() { y - 7. } else { y };
+        (pos2(56., text), pos2(tool.left() - 65., y))
+    }
+
+    // Under the state, who gives the orders when it is not the microphone.
+    fn controller(&self, ui: &Ui) {
+        if self.call.phone.is_none() {
+            return;
+        }
+        let at = pos2(56., Self::tool_bounds().center().y + 9.);
+        let text = ui.painter().text(
+            at,
+            Align2::LEFT_CENTER,
+            tr("Controlled by"),
+            body(9.5),
+            MUTED,
+        );
+        let logo = include_bytes!("../../assets/providers/whatsapp.png");
+        artwork(ui, pos2(text.right() + 9., at.y), logo, 12.);
     }
 
     /// Whether a click on the bar has to leave the keyboard to the application.
@@ -104,6 +122,7 @@ impl App {
         } else {
             self.task_status(ui, time);
         }
+        self.controller(ui);
         let [tool, stop] = [Self::tool_bounds(), Self::stop_bounds()];
         if self.in_call() {
             self.voice_controls(ui, tool, stop);
@@ -114,7 +133,7 @@ impl App {
 
     fn call_status(&self, ui: &mut Ui, t: f32) {
         let busy = self.turn.job.is_some();
-        let (status, meter) = Self::status_points();
+        let (status, meter) = self.status_points();
         let calling = self.call.phone.as_ref().is_some_and(phone::Remote::ringing);
         let warming = calling || (self.call.dictation.is_some() && self.call.mic.is_none());
         let level = self.call.mic.as_ref().map_or(0.45, |m| m.level);
@@ -153,7 +172,7 @@ impl App {
     }
 
     fn task_status(&self, ui: &mut Ui, time: Option<f32>) {
-        let (status, meter) = Self::status_points();
+        let (status, meter) = self.status_points();
         label(
             ui,
             status,
