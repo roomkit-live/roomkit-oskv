@@ -77,7 +77,9 @@ fn linux_and_windows_use_the_real_profile_unless_demo_is_explicit() {
 fn main() -> ExitCode {
     std::sync::LazyLock::force(&timings::START);
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() > 1 {
+    // Only the person who sets up the agent can let it see the screen.
+    let screenshots = args == ["mcp", "--screenshots"];
+    if args.len() > 1 && !screenshots {
         eprintln!("{}", i18n::tr("Expected one command. Use --help."));
         return ExitCode::FAILURE;
     }
@@ -120,7 +122,7 @@ fn main() -> ExitCode {
         }
         arg => {
             println!(
-                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv mcp         Let an agent send commands in plain words (MCP on stdio)\n  oskv demo        Try the bar without network, microphone or real input"
+                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv mcp         Let an agent send commands in plain words (MCP on stdio)\n                   Add --screenshots to let it see the window in front\n  oskv demo        Try the bar without network, microphone or real input"
             );
             return if matches!(arg, Some("--help" | "-h")) {
                 ExitCode::SUCCESS
@@ -139,7 +141,7 @@ fn main() -> ExitCode {
         }
         // Agents start their servers long before they need them, if at all.
         // The first command opens the window and takes the profile.
-        let mut inbox = mcp::serve();
+        let mut inbox = mcp::serve(screenshots);
         let Some(profile) = inbox.wait(config::Profile::open) else {
             return ExitCode::SUCCESS;
         };

@@ -302,7 +302,13 @@ pub fn open_in_background(builder: &mut eframe::EventLoopBuilder<eframe::UserEve
 }
 
 pub fn shortcuts_require_focus() -> bool {
+    wayland()
+        || cfg!(target_os = "linux")
+            && std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+}
+
+/// Wayland lets no application capture a window of another.
+pub fn wayland() -> bool {
     cfg!(target_os = "linux")
-        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"))
+        && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
 }

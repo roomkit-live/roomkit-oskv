@@ -1,7 +1,7 @@
 //! OSKV as an MCP server on stdio. An agent sends a command in plain words and
 //! OSKV handles it like one typed in the bar. Only the person at the computer
 //! can approve a gesture: nothing here can.
-use crate::{cause::note, config::Result, planner::COMMAND_LIMIT};
+use crate::{cause::note, config::Result, planner::COMMAND_LIMIT, platform};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -12,9 +12,16 @@ use rmcp::{
     service::{RequestContext, ServerInitializeError},
     transport::stdio,
 };
+use roomkit_tools_desktop::{
+    LocalDesktop, ScreenCaptureInput, ScreenCaptureTarget, ScreenCaptureTool,
+};
 use serde_json::{Value, json};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{
+    Arc,
+    mpsc::{Receiver, Sender, TryRecvError, channel},
+};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 const TOOL: &str = "control_desktop";
 const DESCRIPTION: &str = "Do something on the user's computer through its screen, mouse and keyboard. \
@@ -24,6 +31,11 @@ const DESCRIPTION: &str = "Do something on the user's computer through its scree
     names and text every time. Send one command at a time. The user may have to approve gestures on \
     screen, so a command can take several minutes. If OSKV is already open, ask the user to quit it \
     first. OSKV does not use a terminal, handle secrets or make purchases.";
+const LOOK: &str = "screen_capture";
+const LOOK_DESCRIPTION: &str = "Take a picture of the window in front on the user's computer, or of \
+    the main display if the system does not separate windows. OSKV's own windows are left out of a \
+    window picture. It changes nothing. Use it to check the result of `control_desktop` or to see why \
+    it stopped. The picture can show private information, so take one only when you need it.";
 const BAD_COMMAND: &str = "Give `command` a text within the length set by the schema.";
 const CANCELLED: &str = "Command cancelled.";
 const CLOSED: &str = "OSKV is closed.";
@@ -117,10 +129,14 @@ impl Inbox {
 }
 
 /// Answer the agent that started this process, until it closes stdin.
-pub fn serve() -> Inbox {
+/// `screenshots` lets it see the screen.
+pub fn serve(screenshots: bool) -> Inbox {
     let (calls, inbox) = Inbox::new();
+    let screen = screenshots
+        .then(|| ScreenCaptureTool::new(Arc::new(LocalDesktop::new())))
+        .filter(ScreenCaptureTool::is_available);
     crate::runtime().spawn(async {
-        match Server(calls).serve(stdio()).await {
+        match (Server { calls, screen }).serve(stdio()).await {
             Ok(session) => {
                 let _ = session.waiting().await;
             }
@@ -132,12 +148,15 @@ pub fn serve() -> Inbox {
     inbox
 }
 
-struct Server(Sender<Call>);
+struct Server {
+    calls: Sender<Call>,
+    screen: Option<ScreenCaptureTool>,
+}
 
 impl Server {
     async fn run(&self, command: String) -> (Result<String>, Vec<String>) {
         let (call, pending) = Call::new(command);
-        if self.0.send(call).is_err() {
+        if self.calls.send(call).is_err() {
             return (Err(CLOSED), vec![]);
         }
         let outcome = pending.outcome.await.unwrap_or(Err(STOPPED));
@@ -156,7 +175,9 @@ impl ServerHandler for Server {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(vec![tool()]))
+        let look = self.screen.as_ref().map(|_| look_tool());
+        let tools = std::iter::once(tool()).chain(look).collect();
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn call_tool(
@@ -164,18 +185,18 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
-        if request.name != TOOL {
-            return Err(ErrorData::invalid_params("Unknown tool.", None));
+        match (&self.screen, &*request.name) {
+            (Some(screen), LOOK) => return Ok(look(screen, &context.ct).await.into()),
+            (_, TOOL) => {}
+            _ => return Err(ErrorData::invalid_params("Unknown tool.", None)),
         }
         let Some(command) = command(request.arguments.as_ref()) else {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(BAD_COMMAND)]).into());
+            return Ok(failure(BAD_COMMAND).into());
         };
         // A cancellation drops `run`, and the window then stops the task.
         let (outcome, journal) = tokio::select! {
             ended = self.run(command) => ended,
-            () = context.ct.cancelled() => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(CANCELLED)]).into());
-            }
+            () = context.ct.cancelled() => return Ok(failure(CANCELLED).into()),
         };
         let journal = ContentBlock::text(summary(&journal));
         let result = match outcome {
@@ -183,6 +204,27 @@ impl ServerHandler for Server {
             Err(reason) => CallToolResult::error(vec![ContentBlock::text(reason), journal]),
         };
         Ok(result.into())
+    }
+}
+
+fn failure(reason: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(reason)])
+}
+
+// RoomKit Tools takes the picture. It works before the bar opens and while a
+// command runs, and nothing of it is kept.
+async fn look(screen: &ScreenCaptureTool, cancel: &CancellationToken) -> CallToolResult {
+    let target = if platform::wayland() {
+        ScreenCaptureTarget::Screen
+    } else {
+        ScreenCaptureTarget::Window
+    };
+    match screen.call(ScreenCaptureInput { target }, cancel).await {
+        Ok(shot) => CallToolResult::success(vec![
+            ContentBlock::text(shot.text),
+            ContentBlock::image(shot.data.image.base64, "image/png"),
+        ]),
+        Err(error) => failure(error.to_string()),
     }
 }
 
@@ -221,6 +263,18 @@ fn tool() -> Tool {
     )
 }
 
+fn look_tool() -> Tool {
+    let schema = json!({"type": "object", "additionalProperties": false});
+    let Value::Object(schema) = schema else {
+        unreachable!()
+    };
+    Tool::new(LOOK, LOOK_DESCRIPTION, schema).with_annotations(
+        ToolAnnotations::with_title("Look at the window in front")
+            .read_only(true)
+            .open_world(false),
+    )
+}
+
 fn command(arguments: Option<&JsonObject>) -> Option<String> {
     let text = arguments?.get("command")?.as_str()?.trim();
     (!text.is_empty() && text.chars().count() <= COMMAND_LIMIT).then(|| text.to_owned())
@@ -230,15 +284,20 @@ fn command(arguments: Option<&JsonObject>) -> Option<String> {
 mod tests {
     use super::*;
     use rmcp::{RoleClient, service::RunningService};
+    use roomkit_tools_desktop::{DesktopBackend, DesktopFuture, ScreenCaptureResult};
     use std::time::Duration;
 
     type Agent = RunningService<RoleClient, ()>;
 
     async fn connect() -> (Agent, Inbox) {
+        connect_with(None).await
+    }
+
+    async fn connect_with(screen: Option<ScreenCaptureTool>) -> (Agent, Inbox) {
         let (calls, inbox) = Inbox::new();
         let (near, far) = tokio::io::duplex(4096);
         tokio::spawn(async {
-            let session = Server(calls).serve(far).await.unwrap();
+            let session = Server { calls, screen }.serve(far).await.unwrap();
             let _ = session.waiting().await;
         });
         (().serve(near).await.unwrap(), inbox)
@@ -311,13 +370,71 @@ mod tests {
             assert_eq!(result.is_error, Some(true));
             assert_eq!(text(&result), BAD_COMMAND);
         }
-        assert!(
-            agent
-                .call_tool(CallToolRequestParams::new("other"))
-                .await
-                .is_err()
-        );
+        // The screen stays closed to an agent that was not given it.
+        for unknown in ["other", LOOK] {
+            let call = agent.call_tool(CallToolRequestParams::new(unknown));
+            assert!(call.await.is_err());
+        }
         assert!(matches!(inbox.poll(), Err(TryRecvError::Empty)));
+    }
+
+    #[derive(Debug)]
+    struct Blind;
+
+    impl DesktopBackend for Blind {}
+
+    #[derive(Debug)]
+    struct Screen;
+
+    impl DesktopBackend for Screen {
+        fn capture_screen<'a>(
+            &'a self,
+            _: ScreenCaptureInput,
+            _: &'a CancellationToken,
+        ) -> DesktopFuture<'a, ScreenCaptureResult> {
+            let shot = json!({
+                "text": "Captured the frontmost window of Notes, 2x1 pixels.",
+                "data": {
+                    "target": "window", "application": "Notes", "title": null,
+                    "original_width": 2, "original_height": 1, "width": 2, "height": 1,
+                    "resized": false, "image": {"mime_type": "image/png", "base64": "UE5H"},
+                },
+            });
+            Box::pin(async { Ok(serde_json::from_value(shot).unwrap()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_may_look_receives_the_picture_or_the_reason_without_a_command() {
+        let (agent, mut inbox) = connect_with(Some(ScreenCaptureTool::new(Arc::new(Screen)))).await;
+        let tools = agent.list_all_tools().await.unwrap();
+        let names: Vec<_> = tools.iter().map(|tool| &*tool.name).collect();
+        assert_eq!(names, [TOOL, LOOK]);
+        let hints = tools[1].annotations.as_ref().unwrap();
+        assert_eq!(hints.read_only_hint, Some(true));
+        let look = || agent.call_tool(CallToolRequestParams::new(LOOK));
+        let shot = look().await.unwrap();
+        assert_ne!(shot.is_error, Some(true));
+        assert!(text(&shot).contains("Notes"));
+        let picture = shot.content[1].as_image().unwrap();
+        assert_eq!((&*picture.data, &*picture.mime_type), ("UE5H", "image/png"));
+
+        // It answers while a command runs.
+        let command = agent.call_tool(request(json!({"command": "Wait"})));
+        let during = async {
+            let call = until(|| inbox.poll().ok()).await;
+            assert!(look().await.is_ok());
+            call.finish(Ok("Done.".into()));
+        };
+        let (result, ()) = tokio::join!(command, during);
+        assert_eq!(text(&result.unwrap()), "Done.");
+
+        let (agent, inbox) = connect_with(Some(ScreenCaptureTool::new(Arc::new(Blind)))).await;
+        let refused = agent.call_tool(CallToolRequestParams::new(LOOK)).await;
+        let refused = refused.unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert!(text(&refused).contains("does not support"));
+        drop(inbox);
     }
 
     #[tokio::test]

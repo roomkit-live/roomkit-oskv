@@ -22,6 +22,7 @@ The desktop application owns the user experience, the current task and consent. 
 | Which labels need approval, messages for the user and global shortcuts | OSKV `platform/` |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session/` and `confirmation.rs` |
 | Commands from an agent, as an MCP server on stdio | OSKV `mcp.rs` with the `rmcp` SDK, and `ui/agent.rs` |
+| Picture of the window in front for an agent | RoomKit Tools `ScreenCaptureTool` with `LocalDesktop` |
 | [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
 | Technical cause of a failure, without private content | OSKV `cause.rs` |
 | Bar, captions, pointer overlay and permission pages | OSKV `ui/` and `caption.rs` |
@@ -91,6 +92,8 @@ An approval still goes through the single-use reply of its prompt. For a caller,
 `oskv mcp` answers the MCP handshake and the tool list without a window or the profile lock, because agents start their servers long before they need them. The first `control_desktop` call opens the profile, then the window on the main thread. On macOS the window opens in the background, so the application in front keeps the keyboard and the first command can look at it. If another OSKV holds the profile, the call fails and the server waits for the next one.
 
 The server and the window share a channel. `mcp.rs` sends each command with a single-use reply. `ui/agent.rs` starts it with the same `submit` as the bar and keeps the reply in the turn, so every way to end a turn answers the agent: `finish` sends the outcome, and dropping the turn reports a stop. In the other direction, a cancelled request closes the reply and the next tick stops the task. A closed stdin closes the window, up to five seconds later if a command is running. A second channel carries the journal: `ui/agent.rs` adds a line for each gesture sent, each approval given and each gesture stopped on its way. The server returns it with every outcome, so an agent knows what was already done before it tries again. Typed text is reported by its length. Neither channel carries an approval back. A second command is refused rather than queued.
+
+`oskv mcp --screenshots` adds the `screen_capture` tool. The server calls RoomKit Tools directly, without the window, the profile or the live screen of a task, so an agent can also look before the first command or while one runs. OSKV only decides whether the tool exists and which target it takes: the window in front, or the main display on Wayland.
 
 ## Desktop input
 
