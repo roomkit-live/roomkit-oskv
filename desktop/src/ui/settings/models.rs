@@ -11,6 +11,113 @@ fn model_label() -> &'static str {
     }
 }
 
+fn model_name(ui: &Ui, r: Rect, m: &roomkit_auth::Model, selected: bool) {
+    let left = r.left_center() + vec2(10., 0.);
+    let width = r.width() - 52.;
+    let split = m.name != m.id;
+    ellipsis(
+        ui,
+        left,
+        &m.name,
+        strong(13.),
+        if selected { ACCENT } else { TEXT },
+        if split { width * 0.47 } else { width },
+    );
+    if split {
+        ellipsis(
+            ui,
+            left + vec2(width * 0.5, 0.),
+            &m.id,
+            body(12.),
+            SECONDARY,
+            width * 0.5,
+        );
+    }
+    if selected {
+        icon(
+            ui,
+            r.right_center() - vec2(24., 0.),
+            Icon::Check,
+            ACCENT,
+            16.,
+        );
+    }
+}
+
+fn model_count(ui: &Ui, field: Rect, shown: usize, total: usize, filter: &str) {
+    let count = if filter.trim().is_empty() {
+        let unit = if shown == 1 {
+            tr("model")
+        } else {
+            tr("models")
+        };
+        format!("{shown} {unit}")
+    } else {
+        format!("{shown} / {total}")
+    };
+    let inset = if filter.is_empty() { 14. } else { 36. };
+    ui.painter().text(
+        field.right_center() - vec2(inset, 0.),
+        Align2::RIGHT_CENTER,
+        count,
+        body(12.),
+        SECONDARY,
+    );
+}
+
+// True once the user picks a model.
+fn model_list(
+    ui: &mut Ui,
+    matches: &[&roomkit_auth::Model],
+    model: &mut String,
+    visible: usize,
+    reveal: bool,
+) -> bool {
+    // Show complete rows on first open. Reposition a saved selection once,
+    // then leave scrolling to the user until the search changes.
+    const ROW: f32 = 36.;
+    let panel = block(ui, ROW * visible.min(matches.len()) as f32 + 8.);
+    card(ui, panel, 8, CLEAR, BORDER);
+    let inner = panel.shrink(4.);
+    let mut list = ui.new_child(UiBuilder::new().id_salt("models").max_rect(inner));
+    list.set_clip_rect(inner.intersect(ui.clip_rect()));
+    list.spacing_mut().scroll = style::ScrollStyle::thin();
+    let mut scroll = ScrollArea::vertical()
+        .scroll_source(
+            scroll_area::ScrollSource::MOUSE_WHEEL | scroll_area::ScrollSource::SCROLL_BAR,
+        )
+        .auto_shrink([false, false]);
+    if reveal {
+        let index = matches
+            .iter()
+            .position(|m| m.id == *model)
+            .unwrap_or_default();
+        let first = index
+            .saturating_sub(1)
+            .min(matches.len().saturating_sub(visible));
+        scroll = scroll.vertical_scroll_offset(first as f32 * ROW);
+    }
+    let mut chosen = false;
+    scroll.show_rows(&mut list, ROW, matches.len(), |ui, range| {
+        for i in range {
+            let m = matches[i];
+            let r = block(ui, ROW);
+            let selected = *model == m.id;
+            let response = hit(ui, r, &m.id, &m.name).on_hover_text(&m.id);
+            if selected || response.hovered() {
+                ui.painter()
+                    .rect_filled(r, 6, if selected { SELECTED } else { SOFT });
+            }
+            model_name(ui, r, m, selected);
+            if response.clicked() {
+                model.clone_from(&m.id);
+                chosen = true;
+            }
+        }
+    });
+    chosen
+}
+
 impl App {
     pub(super) fn openai_model(&self) -> String {
         if self.demo() {
@@ -32,7 +139,7 @@ impl App {
         if model.len() > preview.len() {
             preview.push('…');
         }
-        let key_hint = if matches!(self.account, Ok(Some(_))) {
+        let key_hint = if matches!(self.credentials.account, Ok(Some(_))) {
             tr("Sign out of ChatGPT to use this key.")
         } else {
             tr("API key")
@@ -46,25 +153,25 @@ impl App {
             ],
         );
         self.account_row(ui, account);
-        let (status, color) = if self.openai_key == Ok(true) {
+        let (status, color) = if self.credentials.openai_key == Ok(true) {
             (tr("Saved"), SUCCESS)
-        } else if self.openai_key.is_err() {
+        } else if self.credentials.openai_key.is_err() {
             (tr("Unavailable"), WARNING)
         } else {
             (tr("Add key"), ACCENT)
         };
-        let icon = if self.openai_key == Ok(true) {
+        let icon = if self.credentials.openai_key == Ok(true) {
             Icon::Lock
         } else {
             Icon::Chevron
         };
-        if self.account_task.is_some() {
+        if self.credentials.account_task.is_some() {
             value(ui, key, status, SECONDARY);
         } else if link_row(ui, key, "OpenAI", status, color, icon) {
             self.navigate(Page::Edit(Provider::OpenAI));
             return;
         }
-        if self.account_task.is_some() {
+        if self.credentials.account_task.is_some() {
             value(ui, selection, tr("Working"), SECONDARY);
         } else if link_row(
             ui,
@@ -104,25 +211,7 @@ impl App {
             return;
         }
         section(ui, tr("OpenAI model ID"));
-        let r = block(ui, 46.);
-        card(ui, r, 7, SOFT, OUTLINE);
-        let response = ui.place(
-            r.shrink2(vec2(13., 4.)),
-            TextEdit::singleline(&mut self.draft.model)
-                .id_salt("model-id")
-                .desired_width(f32::INFINITY)
-                .vertical_align(Align::Center)
-                .font(body(14.))
-                .char_limit(128)
-                .frame(false),
-        );
-        if response.has_focus() {
-            focus_ring(ui, r);
-        }
-        if response.changed() {
-            self.notice = None;
-        }
-        if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        if self.model_id_field(ui) {
             self.save_model();
             return;
         }
@@ -152,19 +241,47 @@ impl App {
         {
             if !self.configured() {
                 self.notice = self
+                    .credentials
                     .openai_key
                     .err()
                     .or(Some("Sign in with ChatGPT or add an OpenAI API key."));
                 return;
             }
-            let (tx, rx) = mpsc::channel();
-            self.clear_catalogue();
-            self.settings.listing = Some(rx);
-            std::thread::spawn(move || {
-                let _ = tx.send(providers::list_models());
-            });
+            self.load_account_models();
         }
         self.model_options(ui);
+    }
+
+    // True once Enter was pressed.
+    fn model_id_field(&mut self, ui: &mut Ui) -> bool {
+        let r = block(ui, 46.);
+        card(ui, r, 7, SOFT, OUTLINE);
+        let response = ui.place(
+            r.shrink2(vec2(13., 4.)),
+            TextEdit::singleline(&mut self.draft.model)
+                .id_salt("model-id")
+                .desired_width(f32::INFINITY)
+                .vertical_align(Align::Center)
+                .font(body(14.))
+                .char_limit(128)
+                .frame(false),
+        );
+        if response.has_focus() {
+            focus_ring(ui, r);
+        }
+        if response.changed() {
+            self.notice = None;
+        }
+        response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+    }
+
+    fn load_account_models(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.clear_catalogue();
+        self.settings.listing = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(providers::list_models());
+        });
     }
 
     pub(super) fn clear_catalogue(&mut self) {
@@ -230,28 +347,8 @@ impl App {
                     || m.name.to_lowercase().contains(&query)
             })
             .collect();
-        let count = if query.is_empty() {
-            let unit = if matches.len() == 1 {
-                tr("model")
-            } else {
-                tr("models")
-            };
-            format!("{} {unit}", matches.len())
-        } else {
-            format!("{} / {}", matches.len(), self.settings.models.len())
-        };
-        let inset = if self.settings.filter.is_empty() {
-            14.
-        } else {
-            36.
-        };
-        ui.painter().text(
-            field.right_center() - vec2(inset, 0.),
-            Align2::RIGHT_CENTER,
-            count,
-            body(12.),
-            SECONDARY,
-        );
+        let total = self.settings.models.len();
+        model_count(ui, field, matches.len(), total, &self.settings.filter);
         ui.add_space(6.);
         if matches.is_empty() {
             let empty = block(ui, 42.);
@@ -270,82 +367,15 @@ impl App {
         } else {
             &mut self.settings.connection.model
         };
-        // Show complete rows on first open. Reposition a saved selection once,
-        // then leave scrolling to the user until the search changes.
-        const ROW: f32 = 36.;
         let visible = if self.settings.connection.id.is_nil() {
             4
         } else {
             3
         };
-        let panel = block(ui, ROW * visible.min(matches.len()) as f32 + 8.);
-        card(ui, panel, 8, CLEAR, BORDER);
-        let inner = panel.shrink(4.);
-        let mut list = ui.new_child(UiBuilder::new().id_salt("models").max_rect(inner));
-        list.set_clip_rect(inner.intersect(ui.clip_rect()));
-        list.spacing_mut().scroll = style::ScrollStyle::thin();
-        let mut scroll = ScrollArea::vertical()
-            .scroll_source(
-                scroll_area::ScrollSource::MOUSE_WHEEL | scroll_area::ScrollSource::SCROLL_BAR,
-            )
-            .auto_shrink([false, false]);
-        if search.changed() || self.settings.reveal_model {
-            self.settings.reveal_model = false;
-            let index = matches
-                .iter()
-                .position(|m| m.id == *model)
-                .unwrap_or_default();
-            let first = index
-                .saturating_sub(1)
-                .min(matches.len().saturating_sub(visible));
-            scroll = scroll.vertical_scroll_offset(first as f32 * ROW);
+        let reveal = std::mem::take(&mut self.settings.reveal_model) || search.changed();
+        if model_list(ui, &matches, model, visible, reveal) {
+            self.notice = None;
         }
-        scroll.show_rows(&mut list, ROW, matches.len(), |ui, range| {
-            for i in range {
-                let m = matches[i];
-                let r = block(ui, ROW);
-                let selected = *model == m.id;
-                let response = hit(ui, r, &m.id, &m.name).on_hover_text(&m.id);
-                if selected || response.hovered() {
-                    ui.painter()
-                        .rect_filled(r, 6, if selected { SELECTED } else { SOFT });
-                }
-                let left = r.left_center() + vec2(10., 0.);
-                let width = r.width() - 52.;
-                let split = m.name != m.id;
-                ellipsis(
-                    ui,
-                    left,
-                    &m.name,
-                    strong(13.),
-                    if selected { ACCENT } else { TEXT },
-                    if split { width * 0.47 } else { width },
-                );
-                if split {
-                    ellipsis(
-                        ui,
-                        left + vec2(width * 0.5, 0.),
-                        &m.id,
-                        body(12.),
-                        SECONDARY,
-                        width * 0.5,
-                    );
-                }
-                if selected {
-                    icon(
-                        ui,
-                        r.right_center() - vec2(24., 0.),
-                        Icon::Check,
-                        ACCENT,
-                        16.,
-                    );
-                }
-                if response.clicked() {
-                    model.clone_from(&m.id);
-                    self.notice = None;
-                }
-            }
-        });
     }
 
     pub(super) fn save_model(&mut self) {

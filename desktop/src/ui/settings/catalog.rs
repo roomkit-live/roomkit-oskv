@@ -152,6 +152,8 @@ fn provider_row(
     .then(|| profile.map_or(Choice::OpenAI, |p| Choice::Edit(p.clone())))
 }
 
+const HEIGHT: f32 = 58.;
+
 impl App {
     pub(super) fn providers(&mut self, ui: &mut Ui) {
         heading(
@@ -164,7 +166,9 @@ impl App {
             },
         );
         let choice = ui
-            .add_enabled_ui(self.account_task.is_none(), |ui| self.directory(ui))
+            .add_enabled_ui(self.credentials.account_task.is_none(), |ui| {
+                self.directory(ui)
+            })
             .inner;
         match choice {
             Some(Choice::OpenAI) => self.navigate(Page::OpenAI),
@@ -187,17 +191,6 @@ impl App {
     }
 
     fn directory(&mut self, ui: &mut Ui) -> Option<Choice> {
-        let conns = &self.preferences.connections;
-        let active = conns.active;
-        let configured = self.demo() || self.configured();
-        let model = self.openai_model();
-        let sub = if !configured {
-            tr("ChatGPT or API key").to_owned()
-        } else if matches!(self.account, Ok(Some(_))) {
-            format!("ChatGPT · {model}")
-        } else {
-            model
-        };
         let section_label = if platform::DESKTOP_CONTROL {
             tr("Desktop control")
         } else {
@@ -205,7 +198,6 @@ impl App {
         };
         let group = block(ui, 32.);
         label(ui, group.left_center(), section_label, strong(14.), TEXT);
-        const HEIGHT: f32 = 58.;
         let panel = block(ui, HEIGHT * (Preset::ALL.len() + 2) as f32);
         card(ui, panel, 10, CLEAR, BORDER);
         let row = |ui: &Ui, i: usize| {
@@ -220,100 +212,116 @@ impl App {
             }
             r
         };
-        if let Some(choice) = provider_row(
-            ui,
-            row(ui, 0),
-            None,
-            &sub,
-            configured,
-            active.is_none() && configured,
-        ) {
+        let r = row(ui, 0);
+        if let Some(choice) = self.openai_row(ui, r) {
             return Some(choice);
         }
         for (i, preset) in Preset::ALL.into_iter().enumerate() {
             let r = row(ui, i + 1);
-            let empty = preset.connection();
-            let profile = conns
-                .profiles
-                .iter()
-                .find(|p| p.preset == Some(preset))
-                .unwrap_or(&empty);
-            let sub = if profile.id.is_nil() {
-                tr(match preset {
-                    Preset::Anthropic => "Claude · API key",
-                    Preset::Google => "Gemini · API key",
-                    Preset::OpenRouter => "Multiple models · API key",
-                })
-            } else {
-                &profile.model
-            };
-            if let Some(choice) = ui
-                .push_id(preset, |ui| {
-                    provider_row(
-                        ui,
-                        r,
-                        Some(profile),
-                        sub,
-                        !profile.id.is_nil(),
-                        active == Some(profile.id),
-                    )
-                })
-                .inner
-            {
-                return Some(choice);
+            let choice = ui.push_id(preset, |ui| self.service_row(ui, r, preset));
+            if choice.inner.is_some() {
+                return choice.inner;
             }
         }
-        let mut expanded = self.settings.advanced.unwrap_or_else(|| {
+        let more = row(ui, Preset::ALL.len() + 1);
+        if self.advanced_row(ui, more)
+            && let Some(choice) = self.manual_rows(ui)
+        {
+            return Some(choice);
+        }
+        self.voice_row(ui)
+    }
+
+    fn openai_row(&self, ui: &mut Ui, r: Rect) -> Option<Choice> {
+        let configured = self.demo() || self.configured();
+        let model = self.openai_model();
+        let sub = if !configured {
+            tr("ChatGPT or API key").to_owned()
+        } else if matches!(self.credentials.account, Ok(Some(_))) {
+            format!("ChatGPT · {model}")
+        } else {
+            model
+        };
+        let active = configured && self.preferences.connections.active.is_none();
+        provider_row(ui, r, None, &sub, configured, active)
+    }
+
+    fn service_row(&self, ui: &mut Ui, r: Rect, preset: Preset) -> Option<Choice> {
+        let conns = &self.preferences.connections;
+        let empty = preset.connection();
+        let profile = conns
+            .profiles
+            .iter()
+            .find(|p| p.preset == Some(preset))
+            .unwrap_or(&empty);
+        let saved = !profile.id.is_nil();
+        let sub = if saved {
+            &profile.model
+        } else {
+            tr(match preset {
+                Preset::Anthropic => "Claude · API key",
+                Preset::Google => "Gemini · API key",
+                Preset::OpenRouter => "Multiple models · API key",
+            })
+        };
+        let active = conns.active == Some(profile.id);
+        provider_row(ui, r, Some(profile), sub, saved, active)
+    }
+
+    // Whether the list of the other servers is open.
+    fn advanced_row(&mut self, ui: &mut Ui, r: Rect) -> bool {
+        let expanded = self.settings.advanced.unwrap_or_else(|| {
             self.preferences
                 .selected()
                 .ok()
                 .flatten()
                 .is_some_and(|p| p.preset.is_none())
         });
-        let manual = conns.profiles.iter().filter(|p| p.preset.is_none());
+        let profiles = &self.preferences.connections.profiles;
+        let count = profiles.iter().filter(|p| p.preset.is_none()).count();
         let mut subtitle = tr("OpenAI-compatible providers").to_owned();
-        let count = manual.clone().count();
         if count > 0 {
             subtitle.push_str(&format!(" · {count}"));
         }
-        let more = row(ui, Preset::ALL.len() + 1);
-        details(ui, more, None, tr("Advanced"), &subtitle, false);
-        if link_row(
+        details(ui, r, None, tr("Advanced"), &subtitle, false);
+        let glyph = if expanded { Icon::Down } else { Icon::Chevron };
+        if link_row(ui, r, tr("Advanced"), "", SECONDARY, glyph) {
+            self.settings.advanced = Some(!expanded);
+            return !expanded;
+        }
+        expanded
+    }
+
+    // The servers that the user added by hand.
+    fn manual_rows(&self, ui: &mut Ui) -> Option<Choice> {
+        let conns = &self.preferences.connections;
+        for p in conns.profiles.iter().filter(|p| p.preset.is_none()) {
+            ui.add_space(6.);
+            let r = block(ui, HEIGHT);
+            card(ui, r, 9, SOFT, BORDER);
+            if let Some(choice) = ui
+                .push_id(p.id, |ui| {
+                    provider_row(ui, r, Some(p), &p.model, true, conns.active == Some(p.id))
+                })
+                .inner
+            {
+                return Some(choice);
+            }
+        }
+        ui.add_space(8.);
+        let add = block(ui, 34.);
+        if button(
             ui,
-            more,
-            tr("Advanced"),
-            "",
-            SECONDARY,
-            if expanded { Icon::Down } else { Icon::Chevron },
+            add.with_min_x(add.right() - 206.),
+            tr("Add provider"),
+            Kind::Normal,
         ) {
-            expanded = !expanded;
-            self.settings.advanced = Some(expanded);
+            return Some(Choice::Edit(Connection::default()));
         }
-        if expanded {
-            for p in manual {
-                ui.add_space(6.);
-                let r = block(ui, HEIGHT);
-                card(ui, r, 9, SOFT, BORDER);
-                if let Some(choice) = ui
-                    .push_id(p.id, |ui| {
-                        provider_row(ui, r, Some(p), &p.model, true, active == Some(p.id))
-                    })
-                    .inner
-                {
-                    return Some(choice);
-                }
-            }
-            ui.add_space(8.);
-            let add = block(ui, 34.);
-            if button(
-                ui,
-                add.with_min_x(add.right() - 206.),
-                tr("Add provider"),
-                Kind::Normal,
-            ) {
-                return Some(Choice::Edit(Connection::default()));
-            }
-        }
+        None
+    }
+
+    fn voice_row(&self, ui: &mut Ui) -> Option<Choice> {
         section(ui, tr("Voice input"));
         let voice = block(ui, HEIGHT);
         card(ui, voice, 10, CLEAR, BORDER);

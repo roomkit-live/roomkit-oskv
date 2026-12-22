@@ -37,6 +37,51 @@ fn switch(ui: &mut Ui, toggle: Rect, name: &str, on: bool) -> bool {
     res.clicked()
 }
 
+fn open_telemetry_folder() -> Result<()> {
+    let dir = crate::telemetry::directory()?;
+    std::fs::create_dir_all(&dir).map_err(|_| crate::telemetry::ERROR)?;
+    let opener = if cfg!(target_os = "linux") {
+        "/usr/bin/xdg-open"
+    } else {
+        "/usr/bin/open"
+    };
+    let opened = std::process::Command::new(opener).arg(dir).status();
+    if opened.is_ok_and(|status| status.success()) {
+        Ok(())
+    } else {
+        Err("Cannot open telemetry folder.")
+    }
+}
+
+fn site_link(ui: &mut Ui) {
+    let link = block(ui, 38.);
+    label(
+        ui,
+        link.left_center(),
+        tr("Visit roomkit.live"),
+        strong(13.),
+        ACCENT,
+    );
+    icon(
+        ui,
+        link.left_center() + vec2(133., 0.),
+        Icon::Arrow,
+        ACCENT,
+        16.,
+    );
+    if hit(
+        ui,
+        link.with_max_x(link.left() + 146.),
+        "site",
+        tr("Visit roomkit.live"),
+    )
+    .clicked()
+    {
+        ui.ctx()
+            .open_url(OpenUrl::new_tab("https://www.roomkit.live/oskv/"));
+    }
+}
+
 impl App {
     fn set_telemetry(&mut self, enabled: bool) -> crate::config::Result<()> {
         let Some(profile) = &self.profile else {
@@ -61,6 +106,14 @@ impl App {
             tr("General"),
             tr("Choose how OSKV interacts with your computer."),
         );
+        self.control_rows(ui);
+        self.access_rows(ui);
+        if !self.demo() {
+            self.diagnostics(ui);
+        }
+    }
+
+    fn control_rows(&mut self, ui: &mut Ui) {
         section(ui, tr("Desktop control"));
         let [toggle, shortcut] = rows(
             ui,
@@ -99,6 +152,8 @@ impl App {
         ) {
             self.navigate(Page::Personalize);
         }
+    }
+    fn access_rows(&mut self, ui: &mut Ui) {
         section(
             ui,
             if cfg!(target_os = "linux") {
@@ -126,50 +181,35 @@ impl App {
                 self.refresh_access();
             }
         }
-        if !self.demo() {
-            section(ui, tr("Diagnostics"));
-            let [row] = rows(
-                ui,
-                [(
-                    tr("Local telemetry"),
-                    if self.preferences.telemetry && !self.recording.active() {
-                        tr(crate::telemetry::ERROR)
-                    } else {
-                        tr("Save timings, gestures, model usage and costs locally.")
-                    },
-                )],
-            );
-            if switch(ui, row, tr("Local telemetry"), self.preferences.telemetry) {
-                self.notice = self.set_telemetry(!self.preferences.telemetry).err();
-            }
-            let r = block(ui, 36.);
-            if button(
-                ui,
-                r.with_max_x(r.left() + 220.),
-                tr("Open telemetry folder"),
-                Kind::Normal,
-            ) {
-                self.notice = crate::telemetry::directory()
-                    .and_then(|dir| {
-                        std::fs::create_dir_all(&dir).map_err(|_| crate::telemetry::ERROR)?;
-                        if std::process::Command::new(if cfg!(target_os = "linux") {
-                            "/usr/bin/xdg-open"
-                        } else {
-                            "/usr/bin/open"
-                        })
-                        .arg(dir)
-                        .status()
-                        .is_ok_and(|s| s.success())
-                        {
-                            Ok(())
-                        } else {
-                            Err("Cannot open telemetry folder.")
-                        }
-                    })
-                    .err();
-            }
+    }
+
+    fn diagnostics(&mut self, ui: &mut Ui) {
+        section(ui, tr("Diagnostics"));
+        let [row] = rows(
+            ui,
+            [(
+                tr("Local telemetry"),
+                if self.preferences.telemetry && !self.recording.active() {
+                    tr(crate::telemetry::ERROR)
+                } else {
+                    tr("Save timings, gestures, model usage and costs locally.")
+                },
+            )],
+        );
+        if switch(ui, row, tr("Local telemetry"), self.preferences.telemetry) {
+            self.notice = self.set_telemetry(!self.preferences.telemetry).err();
+        }
+        let r = block(ui, 36.);
+        if button(
+            ui,
+            r.with_max_x(r.left() + 220.),
+            tr("Open telemetry folder"),
+            Kind::Normal,
+        ) {
+            self.notice = open_telemetry_folder().err();
         }
     }
+
     fn permission_details(&self) -> [(&'static str, &'static str); 2] {
         let screen = permissions::permission_name(true);
         let input = permissions::permission_name(false);
@@ -223,7 +263,7 @@ impl App {
     }
 
     pub(super) fn key_editor(&mut self, ui: &mut Ui, p: Provider) {
-        let saved = self.openai_key == Ok(true);
+        let saved = self.credentials.openai_key == Ok(true);
         let verb = if self.remove {
             tr("Delete")
         } else if saved {
@@ -303,7 +343,7 @@ impl App {
         };
         match result {
             Ok(()) => {
-                self.openai_key = Ok(!self.remove);
+                self.credentials.openai_key = Ok(!self.remove);
                 self.navigate(Page::Keys);
             }
             Err(e) => self.notice = Some(e),
@@ -432,6 +472,14 @@ impl App {
         value(ui, v, &version(), TEXT);
         value(ui, sys, &system(), SECONDARY);
         ui.add_space(16.);
+        self.version_actions(ui);
+        ui.add_space(14.);
+        site_link(ui);
+        ui.add_space(18.);
+        self.license(ui);
+    }
+
+    fn version_actions(&mut self, ui: &mut Ui) {
         let copy = block(ui, 36.);
         if button(
             ui,
@@ -457,34 +505,9 @@ impl App {
                 "https://github.com/roomkit-live/roomkit-oskv/releases",
             ));
         }
-        ui.add_space(14.);
-        let link = block(ui, 38.);
-        label(
-            ui,
-            link.left_center(),
-            tr("Visit roomkit.live"),
-            strong(13.),
-            ACCENT,
-        );
-        icon(
-            ui,
-            link.left_center() + vec2(133., 0.),
-            Icon::Arrow,
-            ACCENT,
-            16.,
-        );
-        if hit(
-            ui,
-            link.with_max_x(link.left() + 146.),
-            "site",
-            tr("Visit roomkit.live"),
-        )
-        .clicked()
-        {
-            ui.ctx()
-                .open_url(OpenUrl::new_tab("https://www.roomkit.live/oskv/"));
-        }
-        ui.add_space(18.);
+    }
+
+    fn license(&mut self, ui: &mut Ui) {
         let r = block(ui, 46.);
         card(ui, r, 8, SOFT, BORDER);
         let title = tr("MIT License  ·  © 2026 Sylvain Boily");

@@ -6,6 +6,21 @@ impl App {
         rect(size.x - PAD - 74., size.y * 0.5 - 15., 30., 30.)
     }
 
+    fn stop_bounds() -> Rect {
+        Self::tool_bounds().translate(vec2(36., 0.))
+    }
+
+    fn logo_bounds() -> Rect {
+        rect(19., Self::tool_bounds().center().y - 16., 32., 32.)
+    }
+
+    // The text on the left, and the middle of the animation.
+    fn status_points() -> (Pos2, Pos2) {
+        let tool = Self::tool_bounds();
+        let y = tool.center().y;
+        (pos2(56., y), pos2(tool.left() - 65., y))
+    }
+
     #[cfg(target_os = "linux")]
     pub(super) fn voice_panel(&self, ctx: &Context) -> bool {
         if self.in_call() {
@@ -13,7 +28,7 @@ impl App {
         }
         // Focus is decided on button down, before egui reports a click.
         self.page == Page::Bar
-            && self.job.is_none()
+            && self.turn.job.is_none()
             && self.text.is_empty()
             && ctx
                 .pointer_hover_pos()
@@ -21,10 +36,10 @@ impl App {
     }
 
     pub(super) fn bar_surface(&self, ui: &mut Ui, bounds: Rect, time: Option<f32>) {
-        let working = self.job.is_some();
+        let working = self.turn.job.is_some();
         let edge = if working {
             INDIGO.lerp_to_gamma(LIGHT, 0.22)
-        } else if self.muted {
+        } else if self.call.muted {
             AMBER
         } else if self.in_call() {
             CYAN
@@ -40,7 +55,7 @@ impl App {
     }
 
     pub(super) fn voice_controls(&mut self, ui: &mut Ui, mic: Rect, phone: Rect) -> bool {
-        let (tip, glyph, fill, color) = if self.muted {
+        let (tip, glyph, fill, color) = if self.call.muted {
             (tr("Unmute microphone"), Icon::MicOff, AMBER, NAVY)
         } else {
             (tr("Mute microphone"), Icon::Mic, CLEAR, CYAN)
@@ -69,87 +84,101 @@ impl App {
     }
 
     pub(super) fn bar(&mut self, ui: &mut Ui, time: Option<f32>) {
-        let busy = self.job.is_some();
+        let busy = self.turn.job.is_some();
         let voice = self.speaking() || (!busy && self.in_call());
-        let tool = Self::tool_bounds();
-        let stop = tool.translate(vec2(36., 0.));
-        let y = tool.center().y;
-        let logo = rect(19., y - 16., 32., 32.);
         if voice || busy {
-            let t = time.unwrap_or_default();
-            mark(ui, logo.center(), 21.);
-            let status = pos2(56., y);
-            let meter = pos2(tool.left() - 65., y);
-            if voice {
-                let warming = self.dictation.is_some() && self.mic.is_none();
-                let level = self.mic.as_ref().map_or(0.45, |m| m.level);
-                let text = ui.painter().text(
-                    status,
-                    Align2::LEFT_CENTER,
-                    if self.muted {
-                        tr("Muted")
-                    } else if warming {
-                        tr("Loading…")
-                    } else if busy {
-                        tr("Next")
-                    } else {
-                        tr("Listening")
-                    },
-                    strong(12.),
-                    if self.muted { AMBER } else { CYAN },
-                );
-                if self.muted || warming {
-                    let start = (meter.x - 48.).max(text.right() + 10.);
-                    line(ui, pos2(start, y), meter + vec2(48., 0.), LINE);
-                } else {
-                    for i in 0..21 {
-                        let wave = (0.5 + 0.5 * (i as f32 * 0.62 - t * 6.).sin()) * (0.15 + level);
-                        let amp = (i as f32 * std::f32::consts::PI / 20.).sin();
-                        let h = 3. + 22. * wave * amp;
-                        ui.painter().rect_filled(
-                            Rect::from_center_size(
-                                meter + vec2((i as f32 - 10.) * 4.8, 0.),
-                                vec2(2.6, h),
-                            ),
-                            2.,
-                            if i < 10 { LIGHT } else { CYAN },
-                        );
-                    }
-                }
-            } else {
-                label(
-                    ui,
-                    status,
-                    if self.queued.is_some() {
-                        tr("Next +1")
-                    } else {
-                        tr("Working")
-                    },
-                    strong(12.),
-                    INK,
-                );
-                for side in [-1., 1.] {
-                    line(
-                        ui,
-                        meter + vec2(16. * side, 0.),
-                        meter + vec2(48. * side, 0.),
-                        LINE,
-                    );
-                }
-                for i in 0..3 {
-                    let h = time.map_or(1.75, |t| 1.75 + 0.7 * (6. * t - i as f32 * 0.85).sin());
-                    ui.painter()
-                        .circle_filled(meter + vec2((i as f32 - 1.) * 7., 0.), h, CYAN);
-                }
-            }
-            if self.in_call() {
-                self.voice_controls(ui, tool, stop);
-            } else if icon_btn(ui, stop, tr("Cancel all"), Icon::Stop, INK, NAVY) {
-                self.cancel()
-            }
+            self.activity(ui, voice, time);
             return;
         }
         let state = self.readiness();
+        self.settings_button(ui, state);
+        if let Some(left) = self.badge(ui, state) {
+            self.command_field(ui, state, left);
+        }
+    }
+
+    fn activity(&mut self, ui: &mut Ui, voice: bool, time: Option<f32>) {
+        mark(ui, Self::logo_bounds().center(), 21.);
+        if voice {
+            self.call_status(ui, time.unwrap_or_default());
+        } else {
+            self.task_status(ui, time);
+        }
+        let [tool, stop] = [Self::tool_bounds(), Self::stop_bounds()];
+        if self.in_call() {
+            self.voice_controls(ui, tool, stop);
+        } else if icon_btn(ui, stop, tr("Cancel all"), Icon::Stop, INK, NAVY) {
+            self.cancel()
+        }
+    }
+
+    fn call_status(&self, ui: &mut Ui, t: f32) {
+        let busy = self.turn.job.is_some();
+        let (status, meter) = Self::status_points();
+        let warming = self.call.dictation.is_some() && self.call.mic.is_none();
+        let level = self.call.mic.as_ref().map_or(0.45, |m| m.level);
+        let text = ui.painter().text(
+            status,
+            Align2::LEFT_CENTER,
+            if self.call.muted {
+                tr("Muted")
+            } else if warming {
+                tr("Loading…")
+            } else if busy {
+                tr("Next")
+            } else {
+                tr("Listening")
+            },
+            strong(12.),
+            if self.call.muted { AMBER } else { CYAN },
+        );
+        if self.call.muted || warming {
+            let start = (meter.x - 48.).max(text.right() + 10.);
+            line(ui, pos2(start, meter.y), meter + vec2(48., 0.), LINE);
+            return;
+        }
+        for i in 0..21 {
+            let wave = (0.5 + 0.5 * (i as f32 * 0.62 - t * 6.).sin()) * (0.15 + level);
+            let amp = (i as f32 * std::f32::consts::PI / 20.).sin();
+            let h = 3. + 22. * wave * amp;
+            ui.painter().rect_filled(
+                Rect::from_center_size(meter + vec2((i as f32 - 10.) * 4.8, 0.), vec2(2.6, h)),
+                2.,
+                if i < 10 { LIGHT } else { CYAN },
+            );
+        }
+    }
+
+    fn task_status(&self, ui: &mut Ui, time: Option<f32>) {
+        let (status, meter) = Self::status_points();
+        label(
+            ui,
+            status,
+            if self.turn.queued.is_some() {
+                tr("Next +1")
+            } else {
+                tr("Working")
+            },
+            strong(12.),
+            INK,
+        );
+        for side in [-1., 1.] {
+            line(
+                ui,
+                meter + vec2(16. * side, 0.),
+                meter + vec2(48. * side, 0.),
+                LINE,
+            );
+        }
+        for i in 0..3 {
+            let h = time.map_or(1.75, |t| 1.75 + 0.7 * (6. * t - i as f32 * 0.85).sin());
+            ui.painter()
+                .circle_filled(meter + vec2((i as f32 - 1.) * 7., 0.), h, CYAN);
+        }
+    }
+
+    fn settings_button(&mut self, ui: &mut Ui, state: Readiness) {
+        let logo = Self::logo_bounds();
         let settings = if state == Readiness::Ready && !self.demo() {
             tr("OSKV ready · Settings and About")
         } else {
@@ -163,56 +192,52 @@ impl App {
             self.navigate(Page::Settings)
         }
         mark(ui, logo.center(), 21.);
-        let left = match state {
+    }
+
+    // Return where the command starts, unless a click opened another page.
+    fn badge(&mut self, ui: &mut Ui, state: Readiness) -> Option<f32> {
+        let y = Self::tool_bounds().center().y;
+        match state {
             Readiness::Ready if self.demo() => {
                 label(ui, pos2(56., y), tr("Demo"), strong(12.), LIGHT);
                 line(ui, pos2(101., y - 9.), pos2(101., y + 9.), LINE);
-                112.
+                Some(112.)
             }
-            Readiness::Ready if let Ok(Some(profile)) = self.preferences.selected() => {
-                let short: String = profile.name.chars().take(12).collect();
-                let badge = if short.len() < profile.name.len() {
-                    format!("{short}…")
-                } else {
-                    short
-                };
-                let bounds =
-                    ui.painter()
-                        .text(pos2(56., y), Align2::LEFT_CENTER, badge, strong(12.), LIGHT);
-                ui.interact(bounds, ui.id().with("active-provider"), Sense::hover())
-                    .on_hover_text(format!(
-                        "{} · {}\n{}",
-                        profile.name, profile.model, profile.url
-                    ));
-                let end = bounds.right() + 10.;
-                line(ui, pos2(end, y - 9.), pos2(end, y + 9.), LINE);
-                end + 11.
-            }
-            Readiness::Ready => 60.,
+            Readiness::Ready => Some(match self.preferences.selected() {
+                Ok(Some(profile)) => provider_badge(ui, y, profile),
+                _ => 60.,
+            }),
             Readiness::DamagedSettings
             | Readiness::MissingAccess
-            | Readiness::MissingCredentials => {
-                let (status, width) = match state {
-                    Readiness::DamagedSettings => (tr("Preferences unreadable"), 160.),
-                    Readiness::MissingAccess => (tr("Access required"), 106.),
-                    _ => (tr("Connect"), 106.),
-                };
-                let area = rect(51., y - 15., width, 30.);
-                let button = hit(ui, area, "setup", status);
-                if button.hovered() {
-                    card(ui, area, 10, SLATE, CLEAR)
-                }
-                label(ui, pos2(57., y), status, strong(12.), AMBER);
-                icon(ui, pos2(area.right() - 11., y), Icon::Chevron, AMBER, 14.);
-                if button.clicked() {
-                    self.available();
-                    return;
-                }
-                let end = area.right() + 4.;
-                line(ui, pos2(end, y - 9.), pos2(end, y + 9.), LINE);
-                end + 11.
-            }
+            | Readiness::MissingCredentials => self.setup_badge(ui, y, state),
+        }
+    }
+
+    fn setup_badge(&mut self, ui: &mut Ui, y: f32, state: Readiness) -> Option<f32> {
+        let (status, width) = match state {
+            Readiness::DamagedSettings => (tr("Preferences unreadable"), 160.),
+            Readiness::MissingAccess => (tr("Access required"), 106.),
+            _ => (tr("Connect"), 106.),
         };
+        let area = rect(51., y - 15., width, 30.);
+        let button = hit(ui, area, "setup", status);
+        if button.hovered() {
+            card(ui, area, 10, SLATE, CLEAR)
+        }
+        label(ui, pos2(57., y), status, strong(12.), AMBER);
+        icon(ui, pos2(area.right() - 11., y), Icon::Chevron, AMBER, 14.);
+        if button.clicked() {
+            self.available();
+            return None;
+        }
+        let end = area.right() + 4.;
+        line(ui, pos2(end, y - 9.), pos2(end, y + 9.), LINE);
+        Some(end + 11.)
+    }
+
+    fn command_field(&mut self, ui: &mut Ui, state: Readiness, left: f32) {
+        let [tool, stop] = [Self::tool_bounds(), Self::stop_bounds()];
+        let y = tool.center().y;
         let input = rect(left, y - 16., tool.left() - left - 6., 32.);
         let placeholder = if state == Readiness::DamagedSettings {
             ""
@@ -274,6 +299,26 @@ impl App {
             }
         }
     }
+}
+
+fn provider_badge(ui: &mut Ui, y: f32, profile: &crate::config::Connection) -> f32 {
+    let short: String = profile.name.chars().take(12).collect();
+    let badge = if short.len() < profile.name.len() {
+        format!("{short}…")
+    } else {
+        short
+    };
+    let bounds = ui
+        .painter()
+        .text(pos2(56., y), Align2::LEFT_CENTER, badge, strong(12.), LIGHT);
+    ui.interact(bounds, ui.id().with("active-provider"), Sense::hover())
+        .on_hover_text(format!(
+            "{} · {}\n{}",
+            profile.name, profile.model, profile.url
+        ));
+    let end = bounds.right() + 10.;
+    line(ui, pos2(end, y - 9.), pos2(end, y + 9.), LINE);
+    end + 11.
 }
 
 #[cfg(test)]
@@ -348,12 +393,12 @@ mod tests {
         };
         app.voice();
         let listening = render(&mut app).unwrap();
-        app.job = Some(Job::demo("voice".into()));
+        app.turn.job = Some(Job::demo("voice".into()));
         assert_eq!(render(&mut app), Some(listening));
         app.clear_turn();
         assert_eq!(render(&mut app), Some(listening));
         app.cancel();
-        app.job = Some(Job::demo("typed".into()));
+        app.turn.job = Some(Job::demo("typed".into()));
         assert_eq!(render(&mut app), None);
     }
 

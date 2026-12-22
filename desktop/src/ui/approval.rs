@@ -234,7 +234,7 @@ impl App {
             .label
             .replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ↵ ");
         let text = ctx.fonts_mut(|fonts| fonts.layout(label, strong(13.), INK, 300.));
-        self.approval = Some(Prompt {
+        self.turn.approval = Some(Prompt {
             request,
             tip,
             text,
@@ -248,7 +248,7 @@ impl App {
     }
 
     pub(super) fn poll_approval(&mut self, ctx: &Context, front: Option<i32>) {
-        let Some(prompt) = self.approval.as_mut() else {
+        let Some(prompt) = self.turn.approval.as_mut() else {
             return;
         };
         if Instant::now() >= prompt.request.expires {
@@ -283,7 +283,7 @@ impl App {
 
     fn accept(&mut self) {
         // Release the shortcuts before the worker can dispatch a key itself.
-        let Some(prompt) = self.approval.take() else {
+        let Some(prompt) = self.turn.approval.take() else {
             return;
         };
         let request = prompt.request;
@@ -295,7 +295,7 @@ impl App {
         if let Some(pid) = request.pid {
             platform::restore(Some(pid));
         }
-        if let Some(job) = &self.job {
+        if let Some(job) = &self.turn.job {
             job.trace.mark("approval.accepted");
         }
         if request.reply.send(()).is_err() {
@@ -319,7 +319,7 @@ impl App {
                 return;
             }
         }
-        let Some(prompt) = self.approval.as_mut() else {
+        let Some(prompt) = self.turn.approval.as_mut() else {
             return;
         };
         let left = prompt

@@ -16,7 +16,7 @@ The desktop application owns the user experience, the current task and consent. 
 | macOS foreground checks, pointer travel and hold cancellation | RoomKit Tools `ForegroundInput::check_ready`, `PointerTravel` and `PointerHold` |
 | Linux permissions, monitor stream, focus and input | OSKV `platform/linux/` with the XDG desktop portal, PipeWire, XWayland and AT-SPI |
 | macOS mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
-| Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session.rs`, `session/progress.rs` and `confirmation.rs` |
+| Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session/` and `confirmation.rs` |
 | [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
 | Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
 

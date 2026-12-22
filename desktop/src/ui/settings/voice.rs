@@ -117,6 +117,10 @@ impl App {
             self.navigate(Page::Personalize);
         }
 
+        self.data_handling(ui);
+    }
+
+    fn data_handling(&self, ui: &mut Ui) {
         section(ui, tr("Data handling"));
         let data = block(ui, 84.);
         card(ui, data, 10, CLEAR, BORDER);
@@ -157,6 +161,24 @@ impl App {
     }
 }
 
+fn progress_bar(ui: &mut Ui, track: Rect, percent: Option<u8>) {
+    ui.painter().rect_filled(track, 3, BORDER);
+    if let Some(n) = percent {
+        let end = track.left() + track.width() * n as f32 / 100.;
+        ui.painter().rect_filled(track.with_max_x(end), 3, ACCENT);
+    } else {
+        let x = if platform::reduce_motion() {
+            0.5
+        } else {
+            ui.input(|i| i.time.sin() as f32) * 0.5 + 0.5
+        };
+        let w = track.width() * 0.25;
+        let start = track.left() + (track.width() - w) * x;
+        ui.painter()
+            .rect_filled(rect(start, track.top(), w, 5.), 3, ACCENT);
+    }
+}
+
 impl VoiceSetup {
     fn show(&mut self, ui: &mut Ui, demo: bool) {
         let card_rect = block(ui, if self.busy() { 102. } else { 80. });
@@ -191,25 +213,33 @@ impl VoiceSetup {
                 job.task.abort();
             }
             let track = rect(origin.x, origin.y + 38., card_rect.width() - 40., 5.);
-            ui.painter().rect_filled(track, 3, BORDER);
-            if let Some(n) = progress.percent() {
-                let end = track.left() + track.width() * n as f32 / 100.;
-                ui.painter().rect_filled(track.with_max_x(end), 3, ACCENT);
-            } else {
-                let x = if platform::reduce_motion() {
-                    0.5
-                } else {
-                    ui.input(|i| i.time.sin() as f32) * 0.5 + 0.5
-                };
-                let w = track.width() * 0.25;
-                let start = track.left() + (track.width() - w) * x;
-                ui.painter()
-                    .rect_filled(rect(start, track.top(), w, 5.), 3, ACCENT);
-            }
+            progress_bar(ui, track, progress.percent());
             return;
         }
+        let (hint, color, action, op) = self.offer();
+        detail(tr(hint), color);
+        if button(
+            ui,
+            button_rect,
+            tr(action),
+            if op == Operation::Check {
+                Kind::Normal
+            } else {
+                Kind::Primary
+            },
+        ) {
+            self.start(op);
+        }
+        if let Some(Err(error)) = self.result {
+            ui.add_space(8.);
+            ui.add(Label::new(RichText::new(tr(error)).font(body(13.)).color(WARNING)).wrap());
+        }
+    }
+
+    // What to say about the installed files, and the next step.
+    fn offer(&self) -> (&'static str, Color32, &'static str, Operation) {
         let installed = self.files == Files::Installed;
-        let (hint, color, action, op) = match self.result {
+        match self.result {
             Some(Err(speech_setup::CHECKSUM)) => (
                 "Model verification failed",
                 WARNING,
@@ -241,23 +271,6 @@ impl VoiceSetup {
                 "Download model",
                 Operation::Install,
             ),
-        };
-        detail(tr(hint), color);
-        if button(
-            ui,
-            button_rect,
-            tr(action),
-            if op == Operation::Check {
-                Kind::Normal
-            } else {
-                Kind::Primary
-            },
-        ) {
-            self.start(op);
-        }
-        if let Some(Err(error)) = self.result {
-            ui.add_space(8.);
-            ui.add(Label::new(RichText::new(tr(error)).font(body(13.)).color(WARNING)).wrap());
         }
     }
 }

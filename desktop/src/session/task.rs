@@ -1,0 +1,366 @@
+//! One command, from its first plan to its reply: look at the desktop, ask the
+//! model, send its gestures and look again.
+use super::{
+    Event, FOCUS, Outcome, PostInput, Progress, STOP, Step, Worker, foreground,
+    pending::PendingInput, progress, require_front,
+};
+use crate::{
+    action::Action,
+    config::Result,
+    confirmation::{Confirmation, SheetWatch},
+    dictation::Prepared,
+    frames::{Frame, Reader},
+    intent::GestureTurn,
+    planner::{Decision, Planner},
+    platform,
+    telemetry::Trace,
+};
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc::Receiver,
+    },
+    time::Instant,
+};
+
+pub(super) struct Task<'a> {
+    pub worker: &'a Worker,
+    pub model: &'a mut Planner,
+    pub video: &'a Reader,
+    pub telemetry: &'a Trace,
+    // Every gesture needs an approval.
+    pub review: bool,
+    pub log: Log,
+    pub guard: GestureTurn,
+    pub sent: u64,
+    pub progress: Progress,
+    // Recorded with the first gesture that is sent.
+    pub step: Option<Step>,
+    pub pending: PendingInput,
+    // The application, and the window that the last gesture should close.
+    pub closing: Option<(i32, Option<u32>)>,
+    pub sheet_watch: Option<SheetWatch>,
+    // The next plan needs this application, on an image from after the fence.
+    pub expected: Option<i32>,
+    pub fence: Option<Instant>,
+    pub dispatched: Option<PostInput>,
+    pub after_quit: bool,
+}
+
+pub(super) struct Log {
+    pub job: u64,
+    pub start: Instant,
+    pub round: u64,
+}
+
+impl Log {
+    fn new() -> Self {
+        static JOB: AtomicU64 = AtomicU64::new(1);
+        Self {
+            job: JOB.fetch_add(1, Ordering::Relaxed),
+            start: Instant::now(),
+            round: 0,
+        }
+    }
+
+    pub fn trace(&self, stage: fmt::Arguments) {
+        timing!(
+            "OSKV +{} ms · {stage} · job={} round={} front={:?}",
+            self.start.elapsed().as_millis(),
+            self.job,
+            self.round,
+            platform::front()
+        );
+    }
+}
+
+/// The gestures that the model proposes in one answer.
+pub(super) struct Proposal {
+    pub id: String,
+    pub actions: Vec<Action>,
+    pub request: Option<Confirmation>,
+}
+
+impl<'a> Task<'a> {
+    pub fn new(
+        worker: &'a Worker,
+        model: &'a mut Planner,
+        video: &'a Reader,
+        telemetry: &'a Trace,
+        review: bool,
+    ) -> Self {
+        Self {
+            worker,
+            model,
+            video,
+            telemetry,
+            review,
+            log: Log::new(),
+            guard: GestureTurn::new(1),
+            sent: 0,
+            progress: Progress::default(),
+            step: None,
+            pending: PendingInput::default(),
+            closing: None,
+            sheet_watch: None,
+            expected: None,
+            fence: None,
+            dispatched: None,
+            after_quit: false,
+        }
+    }
+
+    pub fn run(mut self, ready: &Receiver<()>, mut prepared: Option<Prepared>) -> Result<Outcome> {
+        loop {
+            self.log.round += 1;
+            self.worker.check()?;
+            let wait = self.telemetry.stage("frame.wait");
+            let shown = self.after_last_input()?;
+            let pid = match foreground() {
+                Ok(pid) => pid,
+                Err(error) if self.log.round == 1 => return self.without_target(ready, error),
+                Err(error) => return Err(error),
+            };
+            let frame = self.current_frame(pid, shown)?;
+            drop(wait);
+            self.check_closed(&frame)?;
+            self.worker.check()?;
+            require_front(pid)?;
+            self.accept_follow_up(pid)?;
+            let (frame, decision, streamed) = self.decide(frame, prepared.take())?;
+            if self.log.round == 1 {
+                let _commit = self.telemetry.stage("commit.wait");
+                ready.recv().map_err(|_| STOP)?;
+            }
+            self.worker.check()?;
+            let (id, actions, request) = match decision {
+                Decision::Done(text) => return Ok(Outcome::Reply(text)),
+                Decision::HangUp => return Ok(Outcome::HangUp),
+                Decision::Act(id, actions) => (id, actions, None),
+                Decision::Confirm(id, action, request) => (id, vec![action], Some(request)),
+            };
+            if streamed {
+                let cleared = self.worker.tx.send(Event::ClearText);
+                cleared.map_err(|_| STOP)?;
+            }
+            require_front(pid)?;
+            let proposal = Proposal {
+                id,
+                actions,
+                request,
+            };
+            self.act(&frame, proposal)?;
+        }
+    }
+
+    // A Dock click or window close may switch apps asynchronously.
+    // Resolve the next foreground from the post-input frame itself.
+    fn after_last_input(&mut self) -> Result<Option<Arc<Frame>>> {
+        let wait = self.dispatched.take();
+        let Some(wait) = wait.filter(|_| self.expected.is_none()) else {
+            return Ok(None);
+        };
+        let Some(watch) = self.sheet_watch.take() else {
+            return self.worker.post_input(self.video, wait).map(Some);
+        };
+        let (frame, result) = self.worker.verify_sheet(self.video, watch, wait.after)?;
+        self.model.record_sheet_result(result);
+        self.log.trace(format_args!(
+            "approval_result state={result:?} frame={}",
+            frame.number
+        ));
+        Ok(Some(frame))
+    }
+
+    // The target may have closed during the utterance. Only a committed request
+    // can end listening without a target.
+    fn without_target(&self, ready: &Receiver<()>, error: &'static str) -> Result<Outcome> {
+        ready.recv().map_err(|_| STOP)?;
+        self.worker.check()?;
+        if self.model.asks_to_hang_up() {
+            Ok(Outcome::HangUp)
+        } else {
+            Err(error)
+        }
+    }
+
+    fn current_frame(&mut self, pid: i32, shown: Option<Arc<Frame>>) -> Result<Arc<Frame>> {
+        if self.expected.take().is_some_and(|required| required != pid) {
+            return Err(FOCUS);
+        }
+        let frame = match shown {
+            Some(frame) if frame.pid == pid => frame,
+            _ => self.video.latest(pid, self.fence.take())?,
+        };
+        let changed_app =
+            std::mem::take(&mut self.after_quit) || self.closing.is_some_and(|(old, _)| old != pid);
+        if !changed_app {
+            return Ok(frame);
+        }
+        let first = frame.number;
+        let stable = self.worker.settle(self.video, frame, changed_app)?;
+        self.log.trace(format_args!(
+            "settle frame={} advanced={}",
+            stable.number,
+            stable.number.saturating_sub(first)
+        ));
+        Ok(stable)
+    }
+
+    fn check_closed(&mut self, frame: &Frame) -> Result<()> {
+        let Some((previous, window)) = self.closing.take() else {
+            return Ok(());
+        };
+        if window.map_or(previous != frame.pid, |id| !frame.screen.contains(id)) {
+            self.model.record_close();
+            self.log.trace(format_args!("close_observed"));
+        } else if self.log.round == 1 {
+            // Do not retry a provisional close against a document or
+            // a save sheet that is still visible.
+            return Err("Could not confirm closure. Check the open window.");
+        }
+        Ok(())
+    }
+
+    fn accept_follow_up(&mut self, pid: i32) -> Result<()> {
+        let first = self.log.round == 1;
+        // Keep the original goal, observed effects and progress guard.
+        // A speculative first decision still belongs to its own turn.
+        if !first && self.worker.incorporate(self.model)? {
+            self.progress.new_instruction();
+        }
+        // A follow-up can plan against this desktop while we check the
+        // result. Any further input invalidates that plan in the UI.
+        if (!first && self.sent > 0 && self.pending.refreshes == 0) || (first && !self.review) {
+            let planning = self.worker.tx.send(Event::Planning(pid));
+            planning.map_err(|_| STOP)?;
+        }
+        Ok(())
+    }
+
+    // The frame that was planned on, the decision, and whether it came with text.
+    fn decide(
+        &self,
+        frame: Arc<Frame>,
+        prepared: Option<Prepared>,
+    ) -> Result<(Arc<Frame>, Decision, bool)> {
+        let Self { worker, log, .. } = self;
+        let mut streaming = false;
+        let on_text = |text: &str| {
+            worker.check()?;
+            if !streaming {
+                log.trace(format_args!("first_text"));
+                streaming = true;
+            }
+            // A prepared job's receiver is only polled after commit.
+            let shown = worker.tx.send(Event::Text(text.to_owned()));
+            shown.map_err(|_| STOP)
+        };
+        log.trace(format_args!("planning frame={}", frame.number));
+        let wait = self.telemetry.stage("decision");
+        let (frame, decision) = if let Some(plan) = prepared {
+            plan.decide(self.model, frame, on_text)?
+        } else {
+            let decision = self.model.decide(&frame.screen.pixels, on_text)?;
+            (frame, decision)
+        };
+        drop(wait);
+        // An in-flight response can outlive a voice interruption.
+        worker.check()?;
+        let latest = self.video.number();
+        log.trace(format_args!(
+            "decision frame={latest} advanced={}",
+            latest.saturating_sub(frame.number)
+        ));
+        Ok((frame, decision, streaming))
+    }
+
+    // Returns early when the model must plan again.
+    fn act(&mut self, frame: &Frame, proposal: Proposal) -> Result<()> {
+        let actions = proposal.actions.as_slice();
+        // A spoken correction may have arrived during inference. Discard
+        // the old scroll before moving the pointer or requesting approval.
+        if matches!(actions, [Action::Scroll { .. }]) && self.worker.incorporate(self.model)? {
+            self.progress.new_instruction();
+            self.log.trace(format_args!("replan reason=ScrollFollowUp"));
+            self.replan(frame.pid, Instant::now());
+            return Ok(());
+        }
+        // Both record a refusal for the model, so the order matters.
+        if !self.check_arguments(frame, &proposal)? || !self.check_progress(frame, actions)? {
+            self.replan(frame.pid, Instant::now());
+            return Ok(());
+        }
+        for index in 0..actions.len() {
+            self.worker.check()?;
+            let gesture = self.classify(frame, &proposal, index)?;
+            if !self.perform(gesture)? {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn replan(&mut self, pid: i32, after: Instant) {
+        self.expected = Some(pid);
+        self.fence = Some(after);
+    }
+
+    // False after a wrong argument that the model can correct.
+    fn check_arguments(&mut self, frame: &Frame, proposal: &Proposal) -> Result<bool> {
+        let size = frame.screen.pixels.dimensions();
+        for action in &proposal.actions {
+            if let Action::Scroll { x, y, lines } = action {
+                self.log.trace(format_args!(
+                    "scroll point=({x}, {y}) lines={lines} display={size:?}"
+                ));
+            }
+            if action.validate(size).is_ok() {
+                continue;
+            }
+            self.log.trace(format_args!(
+                "invalid kind={} sent={}",
+                action.kind(),
+                self.sent
+            ));
+            let sensitive = proposal.request.is_some();
+            self.pending.replan_invalid(&proposal.actions, sensitive)?;
+            if matches!(action, Action::Press { .. }) {
+                self.log.trace(format_args!("replan reason=InvalidPress"));
+                self.model.record_rejected_press();
+            } else {
+                self.log.trace(format_args!("replan reason=InvalidScroll"));
+                self.model.record_rejected_scroll();
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    // False if the gestures repeat what was already tried. Keeps the step to
+    // record once they are sent.
+    fn check_progress(&mut self, frame: &Frame, actions: &[Action]) -> Result<bool> {
+        self.step = None;
+        if actions == [Action::Observe] {
+            return Ok(true);
+        }
+        match self.progress.propose(frame, actions) {
+            Ok(step) => self.step = Some(step),
+            Err(progress::SCROLL_LOOP) if self.pending.refreshes == 0 => {
+                self.pending.refreshes += 1;
+                self.log.trace(format_args!("replan reason=ScrollReversal"));
+                self.model.record_scroll_reversal();
+                return Ok(false);
+            }
+            Err(reason) => {
+                let sent = self.sent;
+                self.log
+                    .trace(format_args!("pause sent={sent} reason={reason}"));
+                return Err(reason);
+            }
+        }
+        Ok(true)
+    }
+}

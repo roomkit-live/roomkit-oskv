@@ -206,7 +206,7 @@ fn listening_follows_the_mouse_including_over_the_bar() {
         available: true,
     });
     app.voice();
-    assert!(app.simulated);
+    assert!(app.call.simulated);
     for position in [pos2(472., 110.), pos2(470., 64.), pos2(1100., 620.)] {
         mouse.set(Some(position));
         assert!(app.update_overlay(&ctx, false).is_none());

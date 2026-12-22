@@ -99,16 +99,7 @@ impl App {
 
     pub(super) fn connection_editor(&mut self, ui: &mut Ui) {
         if self.remove {
-            heading(
-                ui,
-                tr("Remove provider"),
-                tr("The connection and its token will be removed from this computer."),
-            );
-            let p = &self.settings.connection;
-            rows(ui, [(&preview(&p.name, 32), &preview(&p.url, 60))]);
-            if self.preferences.connections.active == Some(p.id) {
-                section(ui, tr("OpenAI / ChatGPT will become active."));
-            }
+            self.removal_notice(ui);
             return;
         }
         if let Some(preset) = self.settings.connection.preset {
@@ -118,44 +109,82 @@ impl App {
                 &self.settings.connection.url,
             );
         } else {
-            heading(
-                ui,
-                tr("OpenAI compatible"),
-                if platform::DESKTOP_CONTROL {
-                    tr("Use a trusted server with vision, tool calls and streaming.")
-                } else {
-                    tr("Use a trusted server with tool calls and streaming.")
-                },
-            );
-            let top = block(ui, 68.);
-            let split = top.left() + top.width() * 0.32;
-            let draft = &mut self.settings.connection;
-            field(
-                ui,
-                top.with_max_x(split - 7.),
-                tr("Provider name"),
-                &mut draft.name,
-                tr("My server"),
-                40,
-                false,
-            );
-            if field(
-                ui,
-                top.with_min_x(split + 7.),
-                tr("API base URL"),
-                &mut draft.url,
-                "https://api.example.org/v1",
-                2048,
-                false,
-            )
-            .changed()
-            {
-                self.secret = Secret::default();
-                self.settings.connection.model.clear();
-                self.clear_catalogue();
-            }
+            self.server_fields(ui);
         }
         ui.add_space(14.);
+        self.token_field(ui);
+        ui.add_space(14.);
+        self.model_field(ui);
+        self.model_options(ui);
+        if !self.settings.connection.id.is_nil() {
+            ui.add_space(16.);
+            let r = block(ui, 34.);
+            if button(
+                ui,
+                r.with_max_x(r.left() + 220.),
+                tr("Remove provider"),
+                Kind::Danger,
+            ) {
+                self.secret = Secret::default();
+                self.clear_catalogue();
+                self.remove = true;
+            }
+        }
+    }
+
+    fn removal_notice(&self, ui: &mut Ui) {
+        heading(
+            ui,
+            tr("Remove provider"),
+            tr("The connection and its token will be removed from this computer."),
+        );
+        let p = &self.settings.connection;
+        rows(ui, [(&preview(&p.name, 32), &preview(&p.url, 60))]);
+        if self.preferences.connections.active == Some(p.id) {
+            section(ui, tr("OpenAI / ChatGPT will become active."));
+        }
+    }
+
+    fn server_fields(&mut self, ui: &mut Ui) {
+        heading(
+            ui,
+            tr("OpenAI compatible"),
+            if platform::DESKTOP_CONTROL {
+                tr("Use a trusted server with vision, tool calls and streaming.")
+            } else {
+                tr("Use a trusted server with tool calls and streaming.")
+            },
+        );
+        let top = block(ui, 68.);
+        let split = top.left() + top.width() * 0.32;
+        let draft = &mut self.settings.connection;
+        field(
+            ui,
+            top.with_max_x(split - 7.),
+            tr("Provider name"),
+            &mut draft.name,
+            tr("My server"),
+            40,
+            false,
+        );
+        if field(
+            ui,
+            top.with_min_x(split + 7.),
+            tr("API base URL"),
+            &mut draft.url,
+            "https://api.example.org/v1",
+            2048,
+            false,
+        )
+        .changed()
+        {
+            self.secret = Secret::default();
+            self.settings.connection.model.clear();
+            self.clear_catalogue();
+        }
+    }
+
+    fn token_field(&mut self, ui: &mut Ui) {
         let token = block(ui, 68.);
         if !self.demo()
             && let Some(preset) = self.settings.connection.preset
@@ -176,7 +205,9 @@ impl App {
         if field(ui, token, tr("API key"), &mut self.secret, hint, 1024, true).changed() {
             self.clear_catalogue();
         }
-        ui.add_space(14.);
+    }
+
+    fn model_field(&mut self, ui: &mut Ui) {
         let row = block(ui, 68.);
         let limit = row.right() - 194.;
         if field(
@@ -198,21 +229,6 @@ impl App {
             value(ui, load, tr("Loading models…"), ACCENT);
         } else if !self.demo() && button(ui, load, tr("Load models"), Kind::Normal) {
             self.notice = self.request_models().err();
-        }
-        self.model_options(ui);
-        if !self.settings.connection.id.is_nil() {
-            ui.add_space(16.);
-            let r = block(ui, 34.);
-            if button(
-                ui,
-                r.with_max_x(r.left() + 220.),
-                tr("Remove provider"),
-                Kind::Danger,
-            ) {
-                self.secret = Secret::default();
-                self.clear_catalogue();
-                self.remove = true;
-            }
         }
     }
 
@@ -453,16 +469,16 @@ mod tests {
     fn managing_openai_keeps_the_selected_providers_credentials_separate() {
         let mut app = App::initialize(None, Page::Keys, None, None);
         app.preferences.connections.active = Some(crate::config::ConnectionId::new_v4());
-        app.connection_key = Ok(true);
+        app.credentials.connection_key = Ok(true);
         assert!(app.provider_ready());
         assert!(!app.configured());
-        app.openai_key = Err(crate::config::VAULT_ERROR);
+        app.credentials.openai_key = Err(crate::config::VAULT_ERROR);
         app.navigate(Page::OpenAI);
         assert_eq!(app.notice, Some(crate::config::VAULT_ERROR));
         app.navigate(Page::Keys);
         assert_eq!(app.notice, None);
-        app.connection_key = Ok(false);
-        app.openai_key = Ok(true);
+        app.credentials.connection_key = Ok(false);
+        app.credentials.openai_key = Ok(true);
         assert!(app.configured());
         assert!(!app.provider_ready());
     }
@@ -476,7 +492,7 @@ mod tests {
         assert!(tx.send(Ok(vec![])).is_err());
         assert!(app.settings.models.is_empty());
         app.preferences.connections.active = Some(crate::config::ConnectionId::new_v4());
-        app.connection_key = Ok(false);
+        app.credentials.connection_key = Ok(false);
         assert!(!app.provider_ready());
     }
 }

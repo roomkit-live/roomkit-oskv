@@ -46,7 +46,7 @@ impl Drop for AccountTask {
 
 impl App {
     pub(crate) fn poll_account(&mut self, ctx: &Context) {
-        let Some(pending) = &mut self.account_task else {
+        let Some(pending) = &mut self.credentials.account_task else {
             return;
         };
         if let Some(browser) = &mut pending.browser
@@ -58,11 +58,12 @@ impl App {
         let Some(result) = (&mut pending.task).now_or_never() else {
             return;
         };
-        self.account_task = None;
-        self.account = chatgpt::account();
+        self.credentials.account_task = None;
+        self.credentials.account = chatgpt::account();
         self.settings.listing = None;
         self.settings.models.clear();
         self.notice = self
+            .credentials
             .account
             .as_ref()
             .err()
@@ -85,7 +86,7 @@ impl App {
                 vec2(width, 34.),
             )
         };
-        if let Some(pending) = &mut self.account_task {
+        if let Some(pending) = &mut self.credentials.account_task {
             if pending.browser.is_some() {
                 if button(ui, slot(110.), tr("Cancel"), Kind::Normal) {
                     pending.cancel_login();
@@ -95,46 +96,48 @@ impl App {
             }
             return;
         }
-        match &self.account {
+        match &self.credentials.account {
             Ok(Some(account)) => {
                 let end = slot(135.);
                 if button(ui, end, tr("Sign out"), Kind::Normal) {
-                    self.account_task = Some(AccountTask::sign_out(account.id.clone()));
+                    self.credentials.account_task = Some(AccountTask::sign_out(account.id.clone()));
                 } else if button(
                     ui,
                     end.translate(vec2(-195., 0.)).with_max_x(end.left() - 10.),
                     tr("Sign in again"),
                     Kind::Normal,
                 ) {
-                    self.account_task = Some(AccountTask::sign_in(Some(account.id.clone())));
+                    self.credentials.account_task =
+                        Some(AccountTask::sign_in(Some(account.id.clone())));
                 }
             }
             Ok(None) => {
                 if button(ui, slot(234.), tr("Sign in with ChatGPT"), Kind::Primary) {
-                    self.account_task = Some(AccountTask::sign_in(None));
+                    self.credentials.account_task = Some(AccountTask::sign_in(None));
                 }
             }
             Err(_) => {
                 if button(ui, slot(124.), tr("Retry"), Kind::Normal) {
-                    self.account = chatgpt::account();
-                    self.notice = self.account.as_ref().err().copied();
+                    self.credentials.account = chatgpt::account();
+                    self.notice = self.credentials.account.as_ref().err().copied();
                 }
             }
         }
-        if self.account_task.is_some() {
+        if self.credentials.account_task.is_some() {
             self.notice = None;
         }
     }
 
     pub(super) fn account_label(&self) -> &'static str {
         if self
+            .credentials
             .account_task
             .as_ref()
             .is_some_and(|task| task.browser.is_some())
         {
             return tr("Continue in your browser.");
         }
-        match &self.account {
+        match &self.credentials.account {
             Ok(Some(account)) if !account.connected => tr("Sign in again"),
             Ok(Some(account)) if !account.plan_usage => tr("Plan access required"),
             Ok(Some(_)) => tr("Using your ChatGPT plan"),
@@ -157,18 +160,18 @@ mod tests {
             connected: true,
             plan_usage: true,
         };
-        app.account = Ok(Some(account.clone()));
+        app.credentials.account = Ok(Some(account.clone()));
         assert!(app.configured());
-        app.openai_key = Ok(true);
+        app.credentials.openai_key = Ok(true);
         account.plan_usage = false;
-        app.account = Ok(Some(account.clone()));
+        app.credentials.account = Ok(Some(account.clone()));
         assert!(!app.configured());
         account.connected = false;
-        app.account = Ok(Some(account));
+        app.credentials.account = Ok(Some(account));
         assert!(!app.configured());
-        app.account = Err("Unavailable");
+        app.credentials.account = Err("Unavailable");
         assert!(!app.configured());
-        app.account = Ok(None);
+        app.credentials.account = Ok(None);
         assert!(app.configured());
     }
 
@@ -176,7 +179,7 @@ mod tests {
     fn a_login_opens_its_browser_url_once_across_repaints() {
         let mut app = App::initialize(None, Page::OpenAI, None, None);
         let (send, receive) = oneshot::channel();
-        app.account_task = Some(AccountTask {
+        app.credentials.account_task = Some(AccountTask {
             browser: Some(receive),
             task: crate::runtime().spawn(std::future::pending()),
         });
@@ -204,13 +207,13 @@ mod tests {
         let mut app = App::initialize(None, Page::OpenAI, None, None);
         let (send, receive) = oneshot::channel();
         let task = crate::runtime().spawn(std::future::pending());
-        app.account_task = Some(AccountTask {
+        app.credentials.account_task = Some(AccountTask {
             browser: Some(receive),
             task,
         });
         app.navigate(Page::Bar);
         assert!(send.send("unused".into()).is_err());
-        let mut pending = app.account_task.take().unwrap();
+        let mut pending = app.credentials.account_task.take().unwrap();
         assert!(
             crate::runtime()
                 .block_on(&mut pending.task)

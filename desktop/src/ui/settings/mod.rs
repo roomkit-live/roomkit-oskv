@@ -122,46 +122,139 @@ impl Section {
     }
 }
 
+fn backdrop(ui: &mut Ui, bounds: Rect, rail: Rect) {
+    let canvas = ui.painter().with_clip_rect(bounds.expand(PAD));
+    let shadow = epaint::Shadow {
+        offset: [0, 4],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(85),
+    };
+    canvas.add(shadow.as_shape(bounds, 13));
+    canvas.rect_filled(bounds, 13, SURFACE);
+    canvas.rect_filled(
+        rail,
+        CornerRadius {
+            nw: 13,
+            sw: 13,
+            ne: 0,
+            se: 0,
+        },
+        SIDEBAR,
+    );
+    canvas.rect_stroke(bounds, 13, Stroke::new(1_f32, BORDER), StrokeKind::Inside);
+    line(ui, rail.right_top(), rail.right_bottom(), BORDER);
+    let style = ui.style_mut();
+    style.visuals.override_text_color = Some(TEXT);
+    style.visuals.selection.bg_fill = SELECTED;
+    style.visuals.selection.stroke = Stroke::new(1_f32, ACCENT);
+    style.visuals.widgets.active.fg_stroke.color = ACCENT;
+    style.visuals.widgets.hovered.fg_stroke.color = ACCENT;
+    style.visuals.hyperlink_color = ACCENT;
+    style.visuals.faint_bg_color = SOFT;
+    style.visuals.extreme_bg_color = SOFT;
+}
+
+fn breadcrumb(ui: &Ui, at: Pos2, section: &Section, page: Page) {
+    let mut crumb = format!(
+        "{}  /  {}  /  {}",
+        tr("Settings"),
+        tr(section.group),
+        tr(section.title)
+    );
+    if let Page::Edit(p) = page {
+        crumb.push_str(&format!("  /  {}", p.name()));
+    }
+    label(ui, at, &crumb, strong(12.), SECONDARY);
+}
+
+fn brand(ui: &mut Ui, corner: Pos2) {
+    let at = corner + vec2(37., 42.);
+    ui.painter()
+        .rect_filled(Rect::from_center_size(at, Vec2::splat(30.)), 7, NAVY);
+    let dim = Color32::from_rgb(71, 76, 168);
+    brand_mark(
+        ui,
+        at,
+        32.,
+        INDIGO,
+        [INDIGO, dim, dim, Color32::from_rgb(49, 58, 115)],
+    );
+    tracked(ui, corner + vec2(64., 42.), "roomkit.", 25., -1., TEXT);
+}
+
+fn section_row(ui: &mut Ui, area: Rect, section: &Section, active: bool) -> Response {
+    let item = hit(ui, area, section.title, tr(section.title));
+    let color = if active { ACCENT } else { SECONDARY };
+    if active || item.hovered() {
+        ui.painter()
+            .rect_filled(area, 7, if active { SELECTED } else { SOFT });
+    }
+    icon(
+        ui,
+        pos2(area.left() + 24., area.center().y),
+        section.glyph,
+        color,
+        18.,
+    );
+    label(
+        ui,
+        pos2(area.left() + 43., area.center().y),
+        tr(section.title),
+        body(13.),
+        color,
+    );
+    item
+}
+
 impl App {
     pub(super) fn settings_panel(&mut self, ui: &mut Ui, bounds: Rect) {
         let cut = bounds.left() + RAIL_WIDTH;
         let rail = bounds.with_max_x(cut);
         let main = bounds.with_min_x(cut);
-        let canvas = ui.painter().with_clip_rect(bounds.expand(PAD));
-        let shadow = epaint::Shadow {
-            offset: [0, 4],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha(85),
-        };
-        canvas.add(shadow.as_shape(bounds, 13));
-        canvas.rect_filled(bounds, 13, SURFACE);
-        canvas.rect_filled(
-            rail,
-            CornerRadius {
-                nw: 13,
-                sw: 13,
-                ne: 0,
-                se: 0,
-            },
-            SIDEBAR,
-        );
-        canvas.rect_stroke(bounds, 13, Stroke::new(1_f32, BORDER), StrokeKind::Inside);
-        line(ui, rail.right_top(), rail.right_bottom(), BORDER);
-        let style = ui.style_mut();
-        style.visuals.override_text_color = Some(TEXT);
-        style.visuals.selection.bg_fill = SELECTED;
-        style.visuals.selection.stroke = Stroke::new(1_f32, ACCENT);
-        style.visuals.widgets.active.fg_stroke.color = ACCENT;
-        style.visuals.widgets.hovered.fg_stroke.color = ACCENT;
-        style.visuals.hyperlink_color = ACCENT;
-        style.visuals.faint_bg_color = SOFT;
-        style.visuals.extreme_bg_color = SOFT;
+        backdrop(ui, bounds, rail);
 
         if self.page == Page::Personalize {
             self.capture_shortcut(ui);
         }
         let header = bounds.with_max_y(bounds.top() + HEADER);
+        self.header(ui, header);
+        self.sidebar(ui, rail);
+        let page = self.page;
+        let Some(section) = SECTIONS.iter().find(|s| s.current(page)) else {
+            return;
+        };
+        let top = main.top() + HEADER;
+        let bottom = main.bottom() - FOOTER;
+        line(ui, pos2(cut, top), pos2(main.right(), top), BORDER);
+        line(ui, pos2(cut, bottom), pos2(main.right(), bottom), BORDER);
+        breadcrumb(ui, pos2(cut + GUTTER, top - HEADER / 2.), section, page);
+
+        let content = Rect::from_min_max(pos2(cut, top + 1.), pos2(main.right() - 1., bottom));
+        let mut body = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("settings", page))
+                .max_rect(content)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        body.set_clip_rect(content);
+        body.spacing_mut().item_spacing = Vec2::ZERO;
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(&mut body, |ui| {
+                Frame::NONE
+                    .inner_margin(Margin::symmetric(GUTTER as i8, 26))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.settings_page(ui, page);
+                    });
+            });
+        if self.page == page {
+            self.footer(ui, main.with_min_y(bottom));
+        }
+    }
+
+    fn header(&self, ui: &mut Ui, header: Rect) {
         let handle = ui
             .interact(header, Id::new("settings_move"), Sense::drag())
             .on_hover_cursor(CursorIcon::Grab);
@@ -181,84 +274,29 @@ impl App {
                     .circle_filled(header.right_center() + vec2(dx - 30., dy), 1.3, color);
             }
         }
-        self.sidebar(ui, rail);
-        let page = self.page;
-        let Some(section) = SECTIONS.iter().find(|s| s.current(page)) else {
-            return;
-        };
-        let top = main.top() + HEADER;
-        let bottom = main.bottom() - FOOTER;
-        line(ui, pos2(cut, top), pos2(main.right(), top), BORDER);
-        line(ui, pos2(cut, bottom), pos2(main.right(), bottom), BORDER);
-        let mut crumb = format!(
-            "{}  /  {}  /  {}",
-            tr("Settings"),
-            tr(section.group),
-            tr(section.title)
-        );
-        if let Page::Edit(p) = page {
-            crumb.push_str(&format!("  /  {}", p.name()));
-        }
-        label(
-            ui,
-            pos2(cut + GUTTER, top - HEADER / 2.),
-            &crumb,
-            strong(12.),
-            SECONDARY,
-        );
+    }
 
-        let content = Rect::from_min_max(pos2(cut, top + 1.), pos2(main.right() - 1., bottom));
-        let mut body = ui.new_child(
-            UiBuilder::new()
-                .id_salt(("settings", page))
-                .max_rect(content)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        body.set_clip_rect(content);
-        body.spacing_mut().item_spacing = Vec2::ZERO;
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut body, |ui| {
-                Frame::NONE
-                    .inner_margin(Margin::symmetric(GUTTER as i8, 26))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        match page {
-                            Page::Settings => self.general(ui),
-                            Page::Keys => self.providers(ui),
-                            Page::OpenAI => self.openai_settings(ui),
-                            Page::Model => self.model_editor(ui),
-                            Page::Connection => self.connection_editor(ui),
-                            Page::Voice => self.voice_settings(ui),
-                            Page::Usage => self.usage_page(ui),
-                            Page::Personalize => self.personalization(ui),
-                            Page::Edit(p) => self.key_editor(ui, p),
-                            Page::Feedback => self.report(ui),
-                            Page::About => self.about(ui),
-                            _ => {}
-                        }
-                    });
-            });
-        if self.page == page {
-            self.footer(ui, main.with_min_y(bottom));
+    fn settings_page(&mut self, ui: &mut Ui, page: Page) {
+        match page {
+            Page::Settings => self.general(ui),
+            Page::Keys => self.providers(ui),
+            Page::OpenAI => self.openai_settings(ui),
+            Page::Model => self.model_editor(ui),
+            Page::Connection => self.connection_editor(ui),
+            Page::Voice => self.voice_settings(ui),
+            Page::Usage => self.usage_page(ui),
+            Page::Personalize => self.personalization(ui),
+            Page::Edit(p) => self.key_editor(ui, p),
+            Page::Feedback => self.report(ui),
+            Page::About => self.about(ui),
+            _ => {}
         }
     }
 
     fn sidebar(&mut self, ui: &mut Ui, r: Rect) {
         let x = r.left();
         let y = r.top();
-        let at = pos2(x + 37., y + 42.);
-        ui.painter()
-            .rect_filled(Rect::from_center_size(at, Vec2::splat(30.)), 7, NAVY);
-        let dim = Color32::from_rgb(71, 76, 168);
-        brand_mark(
-            ui,
-            at,
-            32.,
-            INDIGO,
-            [INDIGO, dim, dim, Color32::from_rgb(49, 58, 115)],
-        );
-        tracked(ui, pos2(x + 64., y + 42.), "roomkit.", 25., -1., TEXT);
+        brand(ui, r.min);
         label(
             ui,
             pos2(x + 21., y + 89.),
@@ -297,27 +335,7 @@ impl App {
                 next += 39.;
             }
             let area = rect(x + 10., next, r.width() - 21., 33.);
-            let item = hit(ui, area, section.title, tr(section.title));
-            let active = section.current(self.page);
-            let color = if active { ACCENT } else { SECONDARY };
-            if active || item.hovered() {
-                ui.painter()
-                    .rect_filled(area, 7, if active { SELECTED } else { SOFT });
-            }
-            icon(
-                ui,
-                pos2(x + 34., area.center().y),
-                section.glyph,
-                color,
-                18.,
-            );
-            label(
-                ui,
-                pos2(x + 53., area.center().y),
-                tr(section.title),
-                body(13.),
-                color,
-            );
+            let item = section_row(ui, area, section, section.current(self.page));
             if item.clicked() || (enter && chosen.is_none()) {
                 chosen = Some(section.page);
             }
@@ -354,18 +372,6 @@ impl App {
     fn footer(&mut self, ui: &mut Ui, r: Rect) {
         let y = r.center().y;
         let right = r.right() - 18.;
-        let hint = match self.page {
-            _ if self.demo() => tr("Local demo. Settings are temporary."),
-            Page::Settings => tr("Changes take effect immediately."),
-            Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
-            Page::Voice => tr("You can type while voice setup runs."),
-            Page::Keys | Page::OpenAI | Page::Edit(_) | Page::Connection => {
-                tr("Credentials are stored in the system keychain.")
-            }
-            Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
-            Page::Feedback => tr("Nothing is sent automatically."),
-            _ => "OSKV  ·  © 2026 Sylvain Boily",
-        };
         let editing = matches!(self.page, Page::Edit(_) | Page::Model | Page::Connection)
             || (self.page == Page::Personalize
                 && (self.draft != self.preferences || self.recording_shortcut));
@@ -387,7 +393,7 @@ impl App {
         )
         .add(
             Label::new(
-                RichText::new(self.notice.map(tr).unwrap_or(hint))
+                RichText::new(self.notice.map(tr).unwrap_or_else(|| self.footer_hint()))
                     .font(body(12.))
                     .color(if self.notice.is_some() {
                         WARNING
@@ -425,22 +431,7 @@ impl App {
                 name,
                 kind,
             ) {
-                match self.page {
-                    Page::Edit(p) => self.save_key(p),
-                    Page::Model => self.save_model(),
-                    Page::Connection => self.save_connection(),
-                    Page::Personalize if self.recording_shortcut => {
-                        self.notice = Some("Choose a shortcut or cancel recording.")
-                    }
-                    Page::Personalize => match self.save_personalization() {
-                        Err(error) => self.notice = Some(error),
-                        Ok(()) => {
-                            self.navigate(Page::Personalize);
-                            self.notice = None;
-                        }
-                    },
-                    _ => {}
-                }
+                self.save_page();
             }
         } else if button(
             ui,
@@ -453,6 +444,40 @@ impl App {
             } else {
                 Page::Bar
             });
+        }
+    }
+
+    fn footer_hint(&self) -> &'static str {
+        match self.page {
+            _ if self.demo() => tr("Local demo. Settings are temporary."),
+            Page::Settings => tr("Changes take effect immediately."),
+            Page::Usage => tr("Estimates use standard API rates in USD. Billing may differ."),
+            Page::Voice => tr("You can type while voice setup runs."),
+            Page::Keys | Page::OpenAI | Page::Edit(_) | Page::Connection => {
+                tr("Credentials are stored in the system keychain.")
+            }
+            Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
+            Page::Feedback => tr("Nothing is sent automatically."),
+            _ => "OSKV  ·  © 2026 Sylvain Boily",
+        }
+    }
+
+    fn save_page(&mut self) {
+        match self.page {
+            Page::Edit(p) => self.save_key(p),
+            Page::Model => self.save_model(),
+            Page::Connection => self.save_connection(),
+            Page::Personalize if self.recording_shortcut => {
+                self.notice = Some("Choose a shortcut or cancel recording.")
+            }
+            Page::Personalize => match self.save_personalization() {
+                Err(error) => self.notice = Some(error),
+                Ok(()) => {
+                    self.navigate(Page::Personalize);
+                    self.notice = None;
+                }
+            },
+            _ => {}
         }
     }
 }
@@ -561,7 +586,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    drag_header(ctx, header, mouse, area);
+                    window::drag_header(ctx, header, mouse, area);
                 },
             );
             output.viewport_output[&ViewportId::ROOT]
@@ -628,10 +653,10 @@ mod tests {
         app.save_key(Provider::OpenAI);
         assert_eq!(app.page, Page::Keys);
         assert!(app.secret.is_empty());
-        assert_eq!(app.openai_key, Ok(true));
+        assert_eq!(app.credentials.openai_key, Ok(true));
         app.navigate(Page::Edit(Provider::OpenAI));
         app.remove = true;
         app.save_key(Provider::OpenAI);
-        assert_eq!(app.openai_key, Ok(false));
+        assert_eq!(app.credentials.openai_key, Ok(false));
     }
 }

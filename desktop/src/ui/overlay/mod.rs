@@ -7,6 +7,8 @@ mod scene;
 #[cfg(target_os = "linux")]
 mod x11;
 
+pub(super) use paint::Inline;
+
 use super::{App, Page};
 use crate::{caption::Caption, i18n::tr, platform::AIM_TIME};
 use eframe::egui::*;
@@ -36,17 +38,17 @@ impl App {
     fn phase(&self) -> Phase {
         if !self.caption.visible().is_empty() {
             Phase::Replying
-        } else if self.approval.is_some() {
+        } else if self.turn.approval.is_some() {
             Phase::Reviewing
-        } else if self.job.is_some() {
-            if self.aimed.is_some() {
+        } else if self.turn.job.is_some() {
+            if self.turn.aimed.is_some() {
                 Phase::Approaching
             } else {
                 Phase::Working
             }
         } else if self.preview_aiming() {
             Phase::Approaching
-        } else if self.mic.is_some() || self.simulated {
+        } else if self.call.mic.is_some() || self.call.simulated {
             Phase::Listening
         } else {
             Phase::Idle
@@ -68,7 +70,7 @@ impl App {
                 phase,
                 Phase::Listening | Phase::Working | Phase::Approaching
             )
-            && self.pending.is_none()
+            && self.turn.pending.is_none()
             && let Some(cursor) = &mut self.cursor
         {
             cursor.host.hide();

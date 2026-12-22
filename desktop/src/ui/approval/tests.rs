@@ -6,7 +6,7 @@ fn prompt(label: &str, call: bool) -> (App, Context, mpsc::Receiver<()>) {
     let ctx = Context::default();
     setup(&ctx);
     let mut app = App::initialize(None, Page::Bar, None, None);
-    app.simulated = call;
+    app.call.simulated = call;
     let (reply, rx) = mpsc::channel();
     let _ = ctx.run(RawInput::default(), |ctx| {
         app.show_approval(
@@ -80,7 +80,7 @@ fn approval_needs_one_new_unmodified_tab_stroke() {
     assert_eq!(rx.try_recv(), Ok(()));
     assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
     assert_eq!(app.page, Page::Bar);
-    assert!(app.approval.is_none() && app.in_call());
+    assert!(app.turn.approval.is_none() && app.in_call());
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn a_prompt_that_takes_the_focus_ignores_the_repeats_of_a_held_tab() {
 fn a_prompt_without_the_keyboard_is_never_ready_even_if_egui_reports_focus() {
     let (mut app, ctx, _rx) = prompt("Send an email to Alex", false);
     frame(&mut app, &ctx, vec![]);
-    let prompt = app.approval.as_mut().unwrap();
+    let prompt = app.turn.approval.as_mut().unwrap();
     assert!(prompt.tab == Tab::Ready);
     ctx.input(|input| {
         assert!(input.focused);
@@ -185,7 +185,7 @@ fn escape_expiry_and_an_app_switch_revoke_even_a_pending_tab() {
     for reason in ["escape", "expired", "switched"] {
         let (mut app, ctx, rx) = prompt("Send an email to Alex", false);
         frame(&mut app, &ctx, vec![]);
-        let prompt = app.approval.as_mut().unwrap();
+        let prompt = app.turn.approval.as_mut().unwrap();
         prompt.tab = Tab::Accepted;
         match reason {
             "expired" => {
@@ -256,7 +256,7 @@ fn compact_prompt_flips_at_screen_edges_and_preserves_the_target() {
                     .iter()
                     .any(|shape| matches!(&shape.shape,Shape::Text(t) if t.galley.text() == label))
             );
-            let p = app.approval.as_mut().unwrap();
+            let p = app.turn.approval.as_mut().unwrap();
             assert_eq!(p.tip, tip);
             let position = p.position(&display, size);
             assert!(position.x > tip.x && position.y + size.y < tip.y);
@@ -283,7 +283,7 @@ fn a_demo_request_uses_the_same_keyboard_path_without_global_keys() {
     let ctx = Context::default();
     setup(&ctx);
     app.submit(Command::Text("Delete · draft".into(), Default::default()));
-    let job = app.job.as_ref().unwrap();
+    let job = app.turn.job.as_ref().unwrap();
     let Event::Approval(request) = job.events.recv_timeout(Duration::from_secs(1)).unwrap() else {
         panic!();
     };
@@ -292,7 +292,7 @@ fn a_demo_request_uses_the_same_keyboard_path_without_global_keys() {
         app.show_approval(ctx, request.take().unwrap());
     });
     frame(&mut app, &ctx, vec![]);
-    let prompt = app.approval.as_ref().unwrap();
+    let prompt = app.turn.approval.as_ref().unwrap();
     assert!(prompt.approve.is_none() && prompt.cancel.is_none());
     frame(
         &mut app,
@@ -304,6 +304,7 @@ fn a_demo_request_uses_the_same_keyboard_path_without_global_keys() {
     );
     assert_eq!(app.page, Page::Bar);
     let done = app
+        .turn
         .job
         .as_ref()
         .unwrap()

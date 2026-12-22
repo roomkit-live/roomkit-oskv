@@ -1,13 +1,18 @@
 mod approval;
 mod bar;
+mod call;
 mod display;
 mod focus;
+mod gestures;
 mod overlay;
 mod permissions;
 mod personalize;
+mod readiness;
 mod repair;
 mod settings;
 mod theme;
+mod turn;
+mod window;
 use super::{
     action::Action,
     caption::Caption,
@@ -20,17 +25,22 @@ use super::{
     session::{Approval, Event, Job, Outcome},
     voice::Mic,
 };
+use call::Call;
 use display::Display;
 use eframe::egui::*;
 use global_hotkey::{
     GlobalHotKeyEvent, HotKeyState,
     hotkey::{Code, HotKey},
 };
+use readiness::{Credentials, Readiness};
 use std::{
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
 use theme::*;
+use turn::Turn;
+use window::PAD;
+pub use window::size;
 
 #[derive(Debug, PartialEq, Clone, Copy, Eq, Hash)]
 pub enum Page {
@@ -51,84 +61,10 @@ pub enum Page {
     Confirm,
 }
 
-#[derive(Debug, PartialEq, Clone, Copy)]
-enum Readiness {
-    DamagedSettings,
-    MissingCredentials,
-    MissingAccess,
-    Ready,
-}
-
-impl Readiness {
-    fn check(has_provider: bool, access: Option<(bool, bool)>) -> Self {
-        match (has_provider, access) {
-            (false, _) => Self::MissingCredentials,
-            (true, None | Some((true, true))) => Self::Ready,
-            _ => Self::MissingAccess,
-        }
-    }
-
-    fn on_launch(self, requested: Page) -> Page {
-        match self {
-            Self::DamagedSettings if requested == Page::Bar => Page::Repair,
-            Self::DamagedSettings => requested.unless_damaged(true),
-            Self::MissingCredentials if requested == Page::Bar => Page::Keys,
-            _ => requested,
-        }
-    }
-}
-
-const PAD: f32 = 12.;
-impl Page {
-    fn level(self) -> WindowLevel {
-        match self {
-            Self::Bar | Self::Confirm => WindowLevel::AlwaysOnTop,
-            _ => WindowLevel::Normal,
-        }
-    }
-
-    fn is_settings(self) -> bool {
-        !matches!(
-            self,
-            Self::Bar | Self::Permissions | Self::Repair | Self::Confirm
-        )
-    }
-}
-pub fn size(page: Page) -> Vec2 {
-    match page {
-        Page::Bar => vec2(337., 70.),
-        Page::Permissions => vec2(568., 258.),
-        Page::Repair => vec2(568., 306.),
-        Page::Confirm => vec2(224., 60.),
-        _ => vec2(972., 666.),
-    }
-}
 fn intervening(ctx: &Context) -> bool {
     ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
 }
 
-fn drag_header(ctx: &Context, header: Rect, mouse: Pos2, area: Rect) {
-    if let Some(grab) = ctx.input(|i| i.pointer.press_origin()) {
-        let zoom = ctx.zoom_factor();
-        let mut pos = mouse / zoom - grab.to_vec2();
-        // Keep the header reachable above the Dock and below the menu bar.
-        let top = area.top() / zoom - header.top();
-        let bottom = area.bottom() / zoom - header.bottom();
-        pos.y = pos.y.clamp(top, bottom.max(top));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-    }
-}
-
-struct Lookahead {
-    job: Job,
-    pid: i32,
-    started: Instant,
-}
-impl Lookahead {
-    fn fresh(&self, front: Option<i32>) -> bool {
-        front == Some(self.pid) && self.started.elapsed() < Duration::from_secs(3)
-    }
-}
 pub struct App {
     profile: Option<Profile>,
     page: Page,
@@ -144,10 +80,7 @@ pub struct App {
     review: bool,
     recording: crate::telemetry::Recording,
     ledger: Option<crate::usage::Ledger>,
-    openai_key: Result<bool>,
-    connection_key: Result<bool>,
-    account: Result<Option<roomkit_auth::Account>>,
-    account_task: Option<settings::AccountTask>,
+    credentials: Credentials,
     access: (bool, bool),
     checked_access: Instant,
     remove: bool,
@@ -160,22 +93,10 @@ pub struct App {
     damaged: Option<Damaged>,
     draft: Preferences,
     recording_shortcut: bool,
-    muted: bool,
-    mic: Option<Mic>,
+    call: Call,
+    turn: Turn,
     video: Option<crate::frames::LiveScreen>,
-    queued: Option<Command>,
-    dictation: Option<crate::dictation::Conversation>,
-    planning: Option<i32>,
-    lookahead: Option<Lookahead>,
-    attempts: u8,
-    hang_up_check: Option<std::sync::mpsc::Receiver<()>>,
     cursor: Option<overlay::Cursor>,
-    avoid: Option<Pos2>,
-    aimed: Option<Instant>,
-    pending: Option<Delivery>,
-    simulated: bool,
-    job: Option<Job>,
-    approval: Option<approval::Prompt>,
     caption: Caption,
 }
 impl App {
@@ -226,10 +147,7 @@ impl App {
             review,
             recording: Default::default(),
             ledger: None,
-            openai_key: Ok(false),
-            connection_key: Ok(false),
-            account: Ok(None),
-            account_task: None,
+            credentials: Credentials::default(),
             access: (true, true),
             checked_access: Instant::now(),
             remove: false,
@@ -242,22 +160,10 @@ impl App {
             damaged,
             draft: Preferences::default(),
             recording_shortcut: false,
-            muted: false,
-            mic: None,
+            call: Call::default(),
+            turn: Turn::default(),
             video: None,
-            queued: None,
-            dictation: None,
-            planning: None,
-            lookahead: None,
-            attempts: 0,
-            hang_up_check: None,
             cursor: None,
-            avoid: None,
-            aimed: None,
-            pending: None,
-            simulated: false,
-            job: None,
-            approval: None,
             caption: Caption::default(),
         };
         if !app.demo() {
@@ -301,88 +207,19 @@ impl App {
     fn controls_desktop(&self) -> bool {
         platform::DESKTOP_CONTROL && !self.demo()
     }
-    fn configured(&self) -> bool {
-        self.account_task.is_none()
-            && match &self.account {
-                Ok(Some(account)) => crate::chatgpt::active(account).is_ok(),
-                Ok(None) => self.openai_key == Ok(true),
-                Err(_) => false,
-            }
-    }
-    fn provider_ready(&self) -> bool {
-        match self.preferences.connections.active {
-            Some(_) => self.connection_key == Ok(true),
-            None => self.configured(),
-        }
-    }
-    fn refresh_access(&mut self) {
-        if self.controls_desktop() {
-            self.access = platform::access();
-            self.checked_access = Instant::now();
-        }
-    }
-    fn readiness(&self) -> Readiness {
-        if self.damaged.is_some() {
-            Readiness::DamagedSettings
-        } else if self.demo() {
-            Readiness::Ready
-        } else {
-            Readiness::check(
-                self.provider_ready(),
-                self.controls_desktop().then_some(self.access),
-            )
-        }
-    }
-    fn refresh_openai(&mut self) {
-        self.account = crate::chatgpt::account();
-        self.openai_key = Provider::OpenAI.saved();
-    }
-    fn reload(&mut self) {
-        if self.notice == self.key_error() {
-            self.notice = None;
-        }
-        match self.preferences.selected() {
-            Ok(Some(provider)) => self.connection_key = provider.saved(),
-            Ok(None) => self.refresh_openai(),
-            Err(error) => self.connection_key = Err(error),
-        }
-        if let Some(error) = self.key_error() {
-            self.notice = Some(error);
-        }
-    }
-    fn key_error(&self) -> Option<&'static str> {
-        if self.preferences.connections.active.is_some() {
-            self.connection_key.err()
-        } else {
-            self.openai_key.err()
-        }
-    }
-    // A locked keychain is not a missing key. Name the actual problem.
-    fn credential_problem(&self) -> &'static str {
-        let problem = if self.preferences.connections.active.is_some() {
-            self.connection_key.err()
-        } else {
-            match &self.account {
-                Err(error) => Some(*error),
-                Ok(Some(account)) => crate::chatgpt::active(account).err(),
-                Ok(None) => self.openai_key.err(),
-            }
-        };
-        problem.unwrap_or("Choose a provider and check its credentials.")
-    }
     fn navigate(&mut self, page: Page) {
         let page = page.unless_damaged(self.damaged.is_some());
         if page != Page::Bar {
             self.caption.clear();
         }
         if self.page != page {
-            if let Some(task) = &mut self.account_task {
+            if let Some(task) = &mut self.credentials.account_task {
                 task.cancel_login();
             }
             if matches!(page, Page::Voice | Page::Keys) && !self.demo() {
                 self.speech_setup.refresh();
             }
-            if page == Page::Keys && !self.demo() && self.account_task.is_none() {
+            if page == Page::Keys && !self.demo() && self.credentials.account_task.is_none() {
                 self.refresh_openai();
             }
             self.settings = settings::State::default();
@@ -395,7 +232,7 @@ impl App {
         };
         self.notice = match page {
             Page::Keys => self.key_error(),
-            Page::OpenAI => self.openai_key.err(),
+            Page::OpenAI => self.credentials.openai_key.err(),
             _ => None,
         };
         self.secret = Secret::default();
@@ -403,494 +240,10 @@ impl App {
         self.copied = false;
         self.page = page;
     }
-    fn invalidate_lookahead(&mut self) {
-        self.planning = None;
-        if self.lookahead.take().is_some() {
-            timing!("OSKV lookahead · discarded");
-        }
-    }
-    fn provider_session(&self) -> std::sync::Arc<crate::providers::Session> {
-        self.dictation.as_ref().map_or_else(
-            || crate::providers::Session::new(&self.preferences),
-            |call| call.provider.clone(),
-        )
-    }
-    fn anticipate_followup(&mut self, initial: Option<Prepared>) {
-        if !self.controls_desktop()
-            || self.review
-            || self.lookahead.is_some()
-            || self.attempts >= 2
-            || self.approval.is_some()
-            || self.pending.is_some()
-        {
-            return;
-        }
-        let (Some(pid), Some(command), Some(video)) = (self.planning, &self.queued, &self.video)
-        else {
-            return;
-        };
-        if platform::front() != Some(pid) {
-            return;
-        }
-        timing!(
-            "OSKV lookahead · planning · frame={}",
-            video.reader().number()
-        );
-        self.attempts += 1;
-        self.lookahead = Some(Lookahead {
-            pid,
-            started: Instant::now(),
-            job: Job::prepare(
-                command.clone(),
-                false,
-                initial,
-                self.provider_session(),
-                video.reader(),
-            ),
-        });
-    }
-    fn clear_turn(&mut self) {
-        self.invalidate_lookahead();
-        self.hang_up_check = None;
-        if let Some(job) = &self.job {
-            job.trace.mark("job.closed");
-        }
-        self.job = None;
-        self.pending = None;
-        self.avoid = None;
-        self.aimed = None;
-        self.approval = None;
-    }
-    fn speaking(&self) -> bool {
-        if self.dictation.as_ref().is_some_and(|s| s.pending()) {
-            return true;
-        }
-        self.mic.as_ref().is_some_and(Mic::active)
-    }
-    fn finish(&mut self, outcome: Result<String>) {
-        if let Some(job) = &self.job {
-            job.trace.mark(if outcome.is_ok() {
-                "job.ok"
-            } else {
-                "job.error"
-            });
-        }
-        timing!(
-            "OSKV turn · success={} queued={} speaking={}",
-            outcome.is_ok(),
-            self.queued.is_some(),
-            self.speaking()
-        );
-        let interrupted = self.job.is_some() && (self.speaking() || self.queued.is_some());
-        if let Some(dictation) = &mut self.dictation {
-            // The early returns below suppress the reply, not the user's words.
-            let displayed = outcome.as_deref().ok().filter(|_| !interrupted);
-            dictation.dialogue.finish(outcome.is_ok(), displayed);
-        }
-        let prepared = self.lookahead.take();
-        self.clear_turn();
-        let next = self.queued.take();
-        if outcome.is_ok() {
-            if let Some(command) = next {
-                if self.available() {
-                    if let Some(dictation) = &mut self.dictation {
-                        dictation.dialogue.begin(&command);
-                    }
-                    if let Some(plan) = prepared.filter(|p| p.fresh(platform::front())) {
-                        timing!(
-                            "OSKV lookahead · committed · overlap_ms={}",
-                            plan.started.elapsed().as_millis()
-                        );
-                        self.caption.clear();
-                        self.job = Some(plan.job.commit());
-                    } else {
-                        self.submit(command);
-                    }
-                } else {
-                    self.mic = None;
-                    self.dictation = None;
-                }
-                return;
-            }
-            if self.speaking() {
-                // A following dictation is in progress. Keep the microphone
-                // indicator visible and let that utterance finish normally.
-                return;
-            }
-        }
 
-        let error = outcome.is_err();
-        if let Err(reason) = &outcome {
-            self.discard_followup();
-            timing!(
-                "OSKV turn · interrupted · listening={} muted={} reason={reason}",
-                self.mic.is_some(),
-                self.muted
-            );
-        }
-        let mut text = outcome.unwrap_or_else(|reason| tr(reason).into());
-        if interrupted {
-            text.push_str(tr(" The next utterance was cancelled."));
-        }
-        if error && self.mic.is_some() {
-            text.push_str(tr(" Still listening."));
-        }
-        if !error && *crate::timings::REPLIES {
-            timing!("OSKV voice · reply text={text:?}");
-        }
-        self.caption.finish(text, error);
-        self.navigate(Page::Bar);
-    }
-    fn discard_followup(&mut self) {
-        if let Some(dictation) = &mut self.dictation {
-            // Dictation needs the rest of the segment to line up decoder replies.
-            dictation.discard_pending();
-            return;
-        }
-        if let Some(mic) = &mut self.mic {
-            mic.discard_current();
-        }
-    }
-    fn voice_failure(&mut self, reason: &'static str) {
-        timing!("OSKV audio · session_failed · reason={reason}");
-        let mut text = String::from(tr(reason));
-        if self.job.as_ref().is_some_and(|job| !job.spoken) {
-            self.end_call();
-            text.push_str(tr(" The current task continues."));
-        } else {
-            self.cancel();
-        }
-        self.caption.finish(text, true);
-    }
-    // Drop everything that was spoken. A typed task keeps its approval and
-    // the space cleared around its target.
-    fn end_call(&mut self) {
-        self.invalidate_lookahead();
-        self.hang_up_check = None;
-        self.queued = None;
-        self.dictation = None;
-        self.mic = None;
-        self.simulated = false;
-        self.muted = false;
-        if self.aimed.is_none() {
-            self.avoid = None;
-        }
-    }
-    fn decline(&mut self) {
-        timing!("OSKV approval · cancelled");
-        self.finish(Err("Gesture cancelled."));
-    }
-    fn cancel(&mut self) {
-        self.dictation = None;
-        self.clear_turn();
-        self.caption.clear();
-        self.mic = None;
-        self.simulated = false;
-        self.muted = false;
-        self.queued = None;
-        self.navigate(Page::Bar);
-    }
-    fn available(&mut self) -> bool {
-        self.refresh_access();
-        if self.readiness() == Readiness::MissingCredentials
-            && (self.key_error().is_some()
-                || (self.preferences.connections.active.is_none() && self.account.is_err()))
-        {
-            // The user may have unlocked the keychain since the last attempt.
-            self.reload();
-        }
-        match self.readiness() {
-            Readiness::Ready => return true,
-            Readiness::DamagedSettings => self.navigate(Page::Repair),
-            Readiness::MissingCredentials => {
-                self.navigate(Page::Keys);
-                self.notice = Some(self.credential_problem());
-            }
-            Readiness::MissingAccess => self.navigate(Page::Permissions),
-        }
-        false
-    }
-    fn video(&mut self) -> crate::frames::Reader {
-        self.video
-            .get_or_insert_with(|| crate::frames::LiveScreen::start(self.recording.trace.clone()))
-            .reader()
-    }
-    fn submit(&mut self, command: Command) {
-        self.submit_with_plan(command, None);
-    }
-    fn submit_with_plan(&mut self, command: Command, initial: Option<Prepared>) {
-        if self.job.is_some() {
-            return;
-        }
-        self.caption.clear();
-        let spoken = command.spoken();
-        let mut job = if self.demo() {
-            Job::demo(match command {
-                Command::Text(label, _) => label,
-                _ => tr("Try approval").into(),
-            })
-        } else if !self.controls_desktop() {
-            let session = self.provider_session();
-            let trace = command.trace();
-            let mut job =
-                Job::conversation(move || crate::planner::Planner::configured(command, &session));
-            job.trace = trace;
-            job
-        } else {
-            // A new spoken command needs the same focus restoration as a
-            // typed one. Never undo an app switch initiated by a live click.
-            if !matches!(&command, Command::Transcript { receipts, .. } if !receipts.is_empty()) {
-                platform::restore(self.target);
-            }
-            Job::prepare(
-                command,
-                self.review,
-                initial,
-                self.provider_session(),
-                self.video(),
-            )
-            .commit()
-        };
-        job.spoken = spoken;
-        self.job = Some(job);
-        self.navigate(Page::Bar);
-    }
-    fn in_call(&self) -> bool {
-        self.dictation.is_some() || self.mic.is_some() || self.simulated || self.muted
-    }
-    fn voice(&mut self) {
-        if self.in_call() {
-            self.cancel();
-        } else if self.page == Page::Bar && self.text.is_empty() {
-            if !self.demo() {
-                self.speech_setup.refresh();
-            }
-            if !self.demo() && !self.speech_setup.available() {
-                if self.job.is_none() {
-                    self.navigate(Page::Voice);
-                }
-            } else if self.job.is_some() || self.available() {
-                self.caption.clear();
-                self.start_listening();
-            }
-        }
-    }
-    fn start_listening(&mut self) {
-        self.muted = false;
-        if self.demo() {
-            self.simulated = true;
-            return;
-        }
-        match crate::dictation::Conversation::start(
-            self.command_trace(),
-            crate::providers::Session::new(&self.preferences),
-        ) {
-            Ok(session) => {
-                self.dictation = Some(session);
-                platform::restore(self.target);
-            }
-            Err(e) => self.voice_failure(e),
-        }
-    }
-    fn toggle_mute(&mut self) {
-        timing!("OSKV audio · mute={}", !self.muted);
-        if self.muted {
-            self.start_listening();
-        } else if self.in_call() {
-            // Release the device and discard the partial phrase, pre-roll and
-            // outstanding guesses. A committed command keeps its approval.
-            self.mic = None;
-            self.simulated = false;
-            self.muted = true;
-            self.dictation = None;
-            self.avoid = None;
-            if !self.demo() {
-                platform::restore(self.target);
-            }
-        }
-    }
-    fn remote_hang_up(&mut self) {
-        timing!("OSKV audio · hang_up");
-        self.cancel();
-        self.caption.finish(tr("Listening ended.").into(), false);
-    }
-    fn preempt(&mut self, stop: bool, is_final: bool) {
-        timing!(
-            "OSKV voice · preempt kind={} is_final={is_final} busy={} queued={} pending={} approval={}",
-            if stop { "stop" } else { "redirect" },
-            self.job.is_some(),
-            self.queued.is_some(),
-            self.pending.is_some(),
-            self.approval.is_some()
-        );
-        // poll_mic runs before dispatch. Disconnect the old writer, including
-        // any gesture already travelling, before the event loop can send it.
-        // Keep the decoder and the interrupting utterance alive.
-        if let Some(dictation) = &mut self.dictation {
-            dictation.dialogue.finish(false, None);
-        }
-        self.clear_turn();
-        self.queued = None;
-        self.attempts = 0;
-        self.caption.clear();
-        self.navigate(Page::Bar);
-        if stop {
-            self.caption
-                .finish(tr("Task stopped. Still listening.").into(), false);
-        }
-    }
-    fn incorporated(&mut self, segment: &str) {
-        // Another final may have arrived since the worker read this one.
-        // Only remove the acknowledged prefix, never the next instruction.
-        let Some(Command::Transcript { text, trace, .. }) = self.queued.as_mut() else {
-            return;
-        };
-        let previous = trace.clone();
-        if text == segment {
-            self.queued = None;
-        } else if text
-            .strip_prefix(segment)
-            .is_some_and(|s| s.starts_with(' '))
-        {
-            text.drain(..=segment.len());
-        } else {
-            return;
-        }
-        if let Some(job) = &self.job {
-            previous.link("incorporated", &job.trace);
-        }
-        if let Some(dictation) = &mut self.dictation {
-            dictation.dialogue.incorporate(segment);
-            dictation.dialogue.refresh(&mut self.queued);
-        }
-        self.lookahead = None;
-        self.hang_up_check = None;
-        timing!("OSKV voice · incorporated queued={}", self.queued.is_some());
-    }
-    fn dictation_mode(&self) -> crate::dictation::Mode {
-        use crate::dictation::Mode;
-        if !self.controls_desktop()
-            || self.review
-            || self.page != Page::Bar
-            || self.queued.is_some()
-        {
-            Mode::Off
-        } else if self.job.is_none() {
-            Mode::Live
-        } else {
-            Mode::Prepare
-        }
-    }
-
-    fn poll_dictation(&mut self, ctx: &Context) -> Result<()> {
-        use crate::dictation::{Event as LiveEvent, Mode};
-        if self.mic.is_none()
-            && !self.demo()
-            && let Some(session) = &mut self.dictation
-        {
-            if !session.ready()? {
-                return Ok(());
-            }
-            self.mic = Some(Mic::start()?);
-            self.recording.trace.mark("mic.listening");
-        }
-        let mode = self.dictation_mode();
-        let desktop = self.controls_desktop();
-        let Some(mic) = self.mic.as_mut() else {
-            return Ok(());
-        };
-        let was_active = mic.active();
-        let utterance = mic.tick()?;
-        let Some(conversation) = self.dictation.as_mut() else {
-            return Ok(());
-        };
-        if let Some(utterance) = utterance {
-            conversation.feed(&utterance.pcm, Some(utterance.speech), self.target)?;
-        } else if mic.active() {
-            if !was_active {
-                self.caption.clear();
-            }
-            let (_, _, audio) = mic.progress();
-            conversation.feed(audio, None, self.target)?;
-        }
-        if !conversation.pending() {
-            return Ok(());
-        }
-        let video = desktop.then(|| {
-            self.video
-                .get_or_insert_with(|| {
-                    crate::frames::LiveScreen::start(self.recording.trace.clone())
-                })
-                .reader()
-        });
-        let update = conversation.poll(video.as_ref(), mode, self.job.is_some())?;
-        if mode == Mode::Live && !conversation.aiming() {
-            self.avoid = None;
-        }
-        match update {
-            Some(LiveEvent::Preempt { stop, is_final }) => self.preempt(stop, is_final),
-            Some(LiveEvent::Interrupted(reason)) => self.finish(Err(reason)),
-            Some(LiveEvent::Aim(point)) => {
-                let tip = Display::controlled(ctx).point(point);
-                self.avoid = Some(tip);
-                self.previous_size = Vec2::ZERO;
-                if let Some(c) = &mut self.cursor {
-                    c.aim(tip, tr("Target"));
-                }
-            }
-            Some(LiveEvent::Dispatch(request)) => self.pending = Some(Delivery::new(request)),
-            Some(LiveEvent::Final(command, plan)) => {
-                if self.job.is_some() {
-                    self.queue_followup(command, plan)?;
-                } else {
-                    self.avoid = None;
-                    conversation.dialogue.begin(&command);
-                    self.submit_with_plan(command, plan);
-                }
-            }
-            None => {}
-        }
-        Ok(())
-    }
-    fn queue_followup(&mut self, command: Command, initial: Option<Prepared>) -> Result<()> {
-        let job = self.job.as_ref().ok_or("No active command.")?;
-        let Command::Transcript { text: extra, .. } = &command else {
-            unreachable!()
-        };
-        // Refuse it before the worker or the next turn can see a part of it.
-        if let Some(Command::Transcript { text, .. }) = &self.queued
-            && text.len() + 1 + extra.len() > 8192
-        {
-            let refused = tr("Follow-up too long. The current task continues.");
-            self.caption.finish(refused.into(), true);
-            return Ok(());
-        }
-        command.trace().link("queued", &job.trace);
-        job.follow_up(extra);
-        if let Some(Command::Transcript { text, trace, .. }) = &mut self.queued {
-            command.trace().link("merged", trace);
-            text.push(' ');
-            text.push_str(extra);
-        } else {
-            self.queued = Some(command);
-        }
-        self.lookahead = None;
-        self.attempts = 0;
-        self.hang_up_check = None;
-        self.anticipate_followup(initial);
-        Ok(())
-    }
-    fn preview_aiming(&self) -> bool {
-        self.dictation.as_ref().is_some_and(|s| s.aiming())
-    }
-    fn poll_mic(&mut self, ctx: &Context) {
-        if let Err(error) = self.poll_dictation(ctx) {
-            self.voice_failure(error);
-        }
-    }
     fn poll_shortcuts(&mut self) {
         while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if let Some(prompt) = self.approval.as_mut() {
+            if let Some(prompt) = self.turn.approval.as_mut() {
                 prompt.shortcut(event);
             }
             if self
@@ -920,25 +273,37 @@ impl App {
     fn tick(&mut self, ctx: &Context) {
         self.poll_account(ctx);
         self.speech_setup.poll();
-        if self.controls_desktop()
-            && matches!(self.page, Page::Bar | Page::Permissions | Page::Settings)
-            && (self.checked_access.elapsed() >= Duration::from_secs(1)
-                || ctx.input(|i| i.events.contains(&eframe::egui::Event::WindowFocused(true))))
-        {
-            self.refresh_access();
-        }
-        if self.page == Page::Permissions && self.readiness() == Readiness::Ready {
-            // The user may have switched applications while granting access.
-            // Keep the draft and require a fresh send before acting.
-            self.navigate(Page::Bar);
-        }
+        self.poll_access(ctx);
         let front = platform::front();
         self.target = front.or(self.target);
+        self.recover_focus(ctx, front);
+        self.poll_shortcuts();
+        if self.turn.planning.is_some() && self.turn.planning != platform::front() {
+            self.invalidate_lookahead();
+        }
+        self.poll_mic(ctx);
+        if self.turn.job.is_none() && !self.speaking() {
+            self.video = None;
+        }
+        if self.asked_to_hang_up() {
+            self.remote_hang_up();
+        } else if self.turn.approval.is_some() {
+            self.poll_approval(ctx, front);
+        } else if let Some(delivery) = self.turn.pending.take() {
+            self.deliver(ctx, delivery);
+        } else {
+            self.poll_job(ctx);
+        }
+    }
+
+    // The application that had the keyboard can quit during a task. Ask for the
+    // desktop, or nothing can be captured or typed any more.
+    fn recover_focus(&mut self, ctx: &Context, front: Option<i32>) {
         let missing = front.is_none()
             && self.controls_desktop()
             && self.page == Page::Bar
             && self.text.is_empty()
-            && (self.job.is_some() || self.speaking())
+            && (self.turn.job.is_some() || self.speaking())
             && !intervening(ctx);
         if let Some(previous) = self.recovery.poll(
             self.target.filter(|_| missing),
@@ -948,251 +313,68 @@ impl App {
             let requested = platform::restore_desktop();
             timing!("OSKV focus · previous={previous} exited=true desktop_requested={requested}");
         }
-        self.poll_shortcuts();
-        if self.planning.is_some() && self.planning != platform::front() {
-            self.invalidate_lookahead();
-        }
-        self.poll_mic(ctx);
-        if self.job.is_none() && !self.speaking() {
-            self.video = None;
-        }
-        if !self.demo()
-            && self.approval.is_some()
-            && let (Some(job), Some(queued)) = (&self.job, &self.queued)
-        {
-            // One check per queued revision. It can only cancel the pending
-            // gesture. Its receiver is discarded with the owning turn.
-            let session = self.provider_session();
-            let check = self
-                .hang_up_check
-                .get_or_insert_with(|| job.check_hang_up(queued.clone(), session));
-            if check.try_recv().is_ok() {
-                queued.trace().mark("hang_up");
-                self.remote_hang_up();
-                return;
-            }
-        }
-        if self.approval.is_some() {
-            self.poll_approval(ctx, front);
-            return;
-        }
-        if let Some(delivery) = self.pending.take() {
-            self.deliver(ctx, delivery);
-            return;
-        }
-        // Drain available text before painting so a burst of small deltas
-        // cannot delay an approval, gesture or completed turn.
-        while let Some(job) = &self.job {
-            let event = match job.events.try_recv() {
-                Ok(event) => event,
-                Err(TryRecvError::Disconnected) => {
-                    self.finish(Err("The command was interrupted."));
-                    return;
-                }
-                Err(TryRecvError::Empty) => return,
-            };
-            match event {
-                Event::Incorporated(segment) => {
-                    self.incorporated(&segment);
-                    continue;
-                }
-                Event::Planning(pid) => {
-                    // An observation with no intervening input does not
-                    // retire a follow-up already planned on this desktop.
-                    if self.planning != Some(pid) {
-                        self.invalidate_lookahead();
-                        self.planning = Some(pid);
-                    }
-                    self.anticipate_followup(None);
-                    continue;
-                }
-                Event::Text(text) => {
-                    if !self.speaking() && self.queued.is_none() {
-                        self.caption.append(&text);
-                    }
-                    continue;
-                }
-                Event::ClearText => {
-                    self.caption.clear();
-                    continue;
-                }
-                Event::Finished(Ok(Outcome::HangUp)) => {
-                    job.trace.mark("hang_up");
-                    self.remote_hang_up()
-                }
-                Event::Finished(Ok(Outcome::Reply(text))) => self.finish(Ok(text)),
-                Event::Finished(Err(error)) => self.finish(Err(error)),
-                Event::Aim(point) => self.aim(Display::controlled(ctx).point(point), false),
-                Event::Approval(request) => self.show_approval(ctx, request),
-                Event::Dispatch(request) => {
-                    self.invalidate_lookahead();
-                    self.deliver(ctx, Delivery::new(request));
-                }
-            }
-            break;
-        }
-    }
-    fn aim(&mut self, tip: Pos2, review: bool) {
-        self.invalidate_lookahead();
-        self.avoid = Some(tip);
-        self.previous_size = Vec2::ZERO;
-        if let Some(job) = &self.job {
-            job.trace
-                .mark(if review { "approval.shown" } else { "aim" });
-        }
-        timing!("OSKV pointer · aim · point={tip:?} review={review}");
-        self.aimed = Some(Instant::now());
-        if let Some(c) = self.cursor.as_mut() {
-            c.aim(tip, tr("Target"));
-        }
     }
 
-    fn surroundings(&self, ctx: &Context, action: &Action) -> Surroundings {
-        let display = Display::controlled(ctx);
-        let reserved = matches!(action, Action::Press { key }
-            if platform::shortcut_matches(key, self.preferences.shortcut));
-        Surroundings {
-            refusal: if !self.controls_desktop() || self.page != Page::Bar || intervening(ctx) {
-                Some(platform::INTERRUPTED)
-            } else if reserved {
-                Some("This shortcut is reserved for the OSKV microphone.")
-            } else {
-                None
-            },
-            covered: action.point().is_some_and(|p| !display.panel_clear(ctx, p)),
-            aiming: action.point().is_some()
-                && self.aimed.is_some_and(|t| t.elapsed() < platform::AIM_TIME),
-        }
-    }
-
-    fn deliver(&mut self, ctx: &Context, mut delivery: Delivery) {
-        let proposed = self.dictation.as_ref().is_some_and(|call| call.sending());
-        if delivery.request.is_spoken() && !proposed {
-            return;
-        }
-        let around = self.surroundings(ctx, &delivery.request.action);
-        match delivery.advance(&around) {
-            Ok(Step::Wait(pause)) => {
-                if around.covered {
-                    self.previous_size = Vec2::ZERO;
-                }
-                self.pending = Some(delivery);
-                ctx.request_repaint_after(pause);
-            }
-            Ok(Step::Sent(receipt)) => self.sent(delivery.request, receipt),
-            Err(reason) => {
-                self.aimed = None;
-                match delivery.request.origin {
-                    Origin::Task(reply) => {
-                        let _ = reply.send(Err(reason));
-                    }
-                    Origin::Speech => self.finish(Err(reason)),
-                }
-            }
-        }
-    }
-
-    fn sent(&mut self, request: Request, receipt: InputReceipt) {
-        self.aimed = None;
-        if request.action.point().is_some()
-            && let Some(cursor) = &mut self.cursor
-        {
-            cursor.pulse(match request.action {
-                Action::Click { .. } => tr("Click"),
-                Action::DoubleClick { .. } => tr("Double-click"),
-                Action::RightClick { .. } => tr("Right-click"),
-                Action::LongPress { .. } => tr("Long press"),
-                Action::Move { .. } => tr("Pointer"),
-                _ => tr("Scroll"),
-            });
-        }
-        match &request.origin {
-            Origin::Speech => {
-                self.avoid = None;
-                if let Some(call) = &mut self.dictation {
-                    call.sent(request);
-                }
-            }
-            Origin::Task(reply) => {
-                if let Some(call) = &mut self.dictation {
-                    call.dialogue.sent();
-                    call.dialogue.refresh(&mut self.queued);
-                    call.desktop_changed();
-                }
-                let _ = reply.send(Ok(receipt));
-            }
-        }
-    }
-
-    fn dimensions(&self) -> Vec2 {
+    fn escape(&mut self) {
         match self.page {
-            Page::Confirm => self
-                .approval
-                .as_ref()
-                .map_or(size(self.page), |p| p.size(self.in_call())),
-            _ => size(self.page),
-        }
-    }
-    fn bar_anchor(&self, display: &Display) -> Pos2 {
-        self.bar_pos
-            .map_or(display.anchor(), |p| p + vec2(size(Page::Bar).x * 0.5, 0.))
-    }
-
-    fn drag_window(&self, handle: &Response) {
-        // By the time a drag is recognized, AppKit may no longer have the
-        // mouse-down event. Keep the original grab point under the pointer.
-        if cfg!(target_os = "macos")
-            && let Some((mouse, area)) = self
-                .cursor
-                .as_ref()
-                .and_then(overlay::Cursor::mouse_and_work_area)
-        {
-            drag_header(&handle.ctx, handle.rect, mouse, area);
-        } else if handle.drag_started_by(PointerButton::Primary) {
-            handle.ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-    }
-
-    // Replies avoid the bar's resting position, even while it dodges a target.
-    fn input_bounds(&self, ctx: &Context) -> Rect {
-        let display = Display::controlled(ctx);
-        let size = size(Page::Bar);
-        Rect::from_min_size(display.place(size, self.bar_anchor(&display), None), size)
-    }
-
-    fn layout(&mut self, ctx: &Context, reply_height: f32) {
-        let display = Display::controlled(ctx);
-        let current = ctx.input(|i| i.viewport().outer_rect);
-        let mut next = self.dimensions() + vec2(0., reply_height);
-        if self.page.is_settings() {
-            next = next.min((display.area.size() - vec2(16., 56.)).max(vec2(820., 535.)));
-        }
-        if self.previous_size == next && self.previous_target == self.avoid {
-            if self.page == Page::Bar
-                && self.avoid.is_none()
-                && !self.in_call()
-                && self.job.is_none()
-                && let Some(pos) = current
-                && (pos.size() - next).length() < 1.
-            {
-                self.bar_pos = Some(pos.min)
+            Page::Personalize if self.recording_shortcut => {
+                self.recording_shortcut = false;
+                self.notice = None;
             }
-            return;
+            _ if !self.settings.filter.is_empty() => {
+                self.settings.filter.clear();
+                self.settings.reveal_model = true;
+            }
+            _ if !self.settings.query.is_empty() => self.settings.query.clear(),
+            Page::OpenAI | Page::Edit(_) | Page::Model | Page::Connection => {
+                self.navigate(Page::Keys)
+            }
+            Page::Personalize => self.navigate(Page::Settings),
+            Page::About if self.settings.license_open => self.settings.license_open = false,
+            Page::Feedback => self.navigate(Page::About),
+            Page::Bar if self.turn.job.is_none() && !self.in_call() => {
+                self.caption.clear();
+                self.text.clear()
+            }
+            _ => self.cancel(),
         }
-        let pos = if let Some(prompt) = &self.approval {
-            prompt.position(&display, next)
-        } else if matches!(self.page, Page::Bar | Page::Permissions | Page::Repair) {
-            display.place(next, self.bar_anchor(&display), self.avoid)
-        } else {
-            display.clamp(display.area.center() - next * 0.5, next)
-        };
-        // The same native window hosts settings, the bar and approvals.
-        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(self.page.level()));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(next));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-        self.previous_size = next;
-        self.previous_target = self.avoid;
-        ctx.request_repaint();
+    }
+
+    fn show_page(&mut self, ui: &mut Ui, bubble: Option<overlay::Inline>, time: Option<f32>) {
+        let reply_height = bubble.as_ref().map_or(0., |b| b.height());
+        let bounds = Rect::from_min_size(
+            pos2(PAD, PAD),
+            self.previous_size - vec2(0., reply_height) - Vec2::splat(2. * PAD),
+        );
+        if self.page == Page::Bar {
+            self.bar_surface(ui, bounds, time);
+        } else if self.page == Page::Confirm {
+            surface(ui, bounds, 18, INDIGO.lerp_to_gamma(EDGE, 0.5));
+        } else if !self.page.is_settings() {
+            surface(ui, bounds, 22, EDGE);
+        }
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(bounds));
+        inner.set_clip_rect(bounds);
+
+        if !self.page.is_settings() {
+            let drag = rect(PAD, PAD, bounds.width(), bounds.height().min(60.));
+            // This surface sits behind buttons. A drag-only sense starts
+            // on mouse-down and can take the release away from the button.
+            let grab = inner.interact(drag, Id::new("move"), Sense::click_and_drag());
+            if grab.dragged_by(PointerButton::Primary) && self.turn.job.is_none() {
+                self.drag_window(&grab);
+            }
+        }
+        if let Some(bubble) = bubble {
+            bubble.show(ui, bounds);
+        }
+        match self.page {
+            Page::Bar => self.bar(&mut inner, time),
+            Page::Permissions => self.permissions(&mut inner),
+            Page::Repair => self.repair(&mut inner),
+            Page::Confirm => self.confirm(&mut inner, bounds),
+            _ => self.settings_panel(&mut inner, bounds),
+        }
     }
 }
 impl eframe::App for App {
@@ -1206,28 +388,7 @@ impl eframe::App for App {
         }
         let editing = matches!(self.page, Page::Edit(_) | Page::Connection);
         if self.page != Page::Confirm && ctx.input(|i| i.key_pressed(Key::Escape) && i.focused) {
-            match self.page {
-                Page::Personalize if self.recording_shortcut => {
-                    self.recording_shortcut = false;
-                    self.notice = None;
-                }
-                _ if !self.settings.filter.is_empty() => {
-                    self.settings.filter.clear();
-                    self.settings.reveal_model = true;
-                }
-                _ if !self.settings.query.is_empty() => self.settings.query.clear(),
-                Page::OpenAI | Page::Edit(_) | Page::Model | Page::Connection => {
-                    self.navigate(Page::Keys)
-                }
-                Page::Personalize => self.navigate(Page::Settings),
-                Page::About if self.settings.license_open => self.settings.license_open = false,
-                Page::Feedback => self.navigate(Page::About),
-                Page::Bar if self.job.is_none() && !self.in_call() => {
-                    self.caption.clear();
-                    self.text.clear()
-                }
-                _ => self.cancel(),
-            }
+            self.escape();
         }
         self.tick(ctx);
         #[cfg(target_os = "linux")]
@@ -1238,47 +399,15 @@ impl eframe::App for App {
         let reply_height = bubble.as_ref().map_or(0., |b| b.height());
         self.layout(ctx, reply_height);
         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-            let bounds = Rect::from_min_size(
-                pos2(PAD, PAD),
-                self.previous_size - vec2(0., reply_height) - Vec2::splat(2. * PAD),
-            );
             let time = (!reduced).then(|| ui.input(|i| i.time) as f32);
-            if self.page == Page::Bar {
-                self.bar_surface(ui, bounds, time);
-            } else if self.page == Page::Confirm {
-                surface(ui, bounds, 18, INDIGO.lerp_to_gamma(EDGE, 0.5));
-            } else if !self.page.is_settings() {
-                surface(ui, bounds, 22, EDGE);
-            }
-            let mut inner = ui.new_child(UiBuilder::new().max_rect(bounds));
-            inner.set_clip_rect(bounds);
-
-            if !self.page.is_settings() {
-                let drag = rect(PAD, PAD, bounds.width(), bounds.height().min(60.));
-                // This surface sits behind buttons. A drag-only sense starts
-                // on mouse-down and can take the release away from the button.
-                let grab = inner.interact(drag, Id::new("move"), Sense::click_and_drag());
-                if grab.dragged_by(PointerButton::Primary) && self.job.is_none() {
-                    self.drag_window(&grab);
-                }
-            }
-            if let Some(bubble) = bubble {
-                bubble.show(ui, bounds);
-            }
-            match self.page {
-                Page::Bar => self.bar(&mut inner, time),
-                Page::Permissions => self.permissions(&mut inner),
-                Page::Repair => self.repair(&mut inner),
-                Page::Confirm => self.confirm(&mut inner, bounds),
-                _ => self.settings_panel(&mut inner, bounds),
-            }
+            self.show_page(ui, bubble, time);
         });
         if editing && !matches!(self.page, Page::Edit(_) | Page::Connection) {
             ctx.data_mut(|d| d.remove::<text_edit::TextEditState>(Id::new("secret")));
         }
-        let live = self.job.is_some()
-            || self.mic.is_some()
-            || self.simulated
+        let live = self.turn.job.is_some()
+            || self.call.mic.is_some()
+            || self.call.simulated
             || self.caption.revealing()
             || (self.cursor.is_some() && !self.caption.visible().is_empty());
         ctx.request_repaint_after(Duration::from_millis(if live { 16 } else { 85 }));
@@ -1295,8 +424,8 @@ impl App {
         let mut app = Self::initialize(None, Page::Bar, None, None);
         app.profile = Some(Profile::open().unwrap());
         app.review = false;
-        app.mic = Some(Mic::test_input().0);
-        app.dictation = Some(call);
+        app.call.mic = Some(Mic::test_input().0);
+        app.call.dictation = Some(call);
         app
     }
 
@@ -1308,552 +437,14 @@ impl App {
     }
 
     pub(crate) fn test_state(&self) -> (&[String], &str) {
-        let receipts = self.dictation.as_ref().map(|call| call.test_receipts());
+        let receipts = self
+            .call
+            .dictation
+            .as_ref()
+            .map(|call| call.test_receipts());
         (receipts.unwrap_or_default(), self.caption.visible())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn voice_jobs_reuse_the_conversation_provider_until_hangup() {
-        use std::sync::Arc;
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (call, _) = crate::dictation::Conversation::test_input(1);
-        let session = Arc::downgrade(&call.provider);
-        app.dictation = Some(call);
-        let preview = app.provider_session();
-        assert!(Arc::ptr_eq(&preview, &session.upgrade().unwrap()));
-        assert!(Arc::ptr_eq(&preview, &app.provider_session()));
-        drop(preview);
-        app.cancel();
-        assert!(session.upgrade().is_none());
-        app.preferences.model = "new-model".to_string();
-        assert_eq!(app.provider_session().preferences().model, "new-model");
-    }
-
-    #[test]
-    fn voice_control_revokes_pending_input_and_approval_but_keeps_the_microphone() {
-        for review in [false, true] {
-            let mut app = App::initialize(None, Page::Bar, None, None);
-            let (mic, source) = Mic::test_input();
-            app.mic = Some(mic);
-            let (conversation, tx) = crate::dictation::Conversation::test_input(1);
-            app.dictation = Some(conversation);
-            app.video = Some(crate::frames::LiveScreen::produce(|| Ok(None)));
-            app.job = Some(Job::demo("old".into()));
-            app.aimed = Some(Instant::now());
-            let (reply, sent) = std::sync::mpsc::channel();
-            if review {
-                let Ok(Event::Approval(a)) = app.job.as_ref().unwrap().events.recv() else {
-                    panic!()
-                };
-                present(&mut app, a);
-            } else {
-                app.pending = Some(Delivery::new(Request {
-                    first_in_call: true,
-                    action: Action::Click { x: 12, y: 34 },
-                    pid: 5,
-                    control: None,
-                    observed: None,
-                    created: Instant::now(),
-                    trace: Default::default(),
-                    origin: Origin::Task(reply),
-                }));
-            }
-            app.lookahead = Some(Lookahead {
-                pid: 5,
-                started: Instant::now(),
-                job: Job::demo("stale".into()),
-            });
-            app.queued = Some(Command::Transcript {
-                text: "follow-up".into(),
-                receipts: vec![],
-                trace: Default::default(),
-                dialogue: String::new(),
-            });
-            tx.send((true, "Stop!".into())).unwrap();
-            app.tick(&Context::default());
-            assert!(app.job.is_none() && app.pending.is_none() && app.aimed.is_none());
-            assert!(app.queued.is_none() && app.lookahead.is_none() && app.approval.is_none());
-            if !review {
-                assert_eq!(sent.try_recv().unwrap_err(), TryRecvError::Disconnected);
-            }
-            assert_eq!(app.page, Page::Bar);
-            assert!(!app.dictation.as_ref().unwrap().pending());
-            app.caption.advance(Instant::now(), true);
-            assert_eq!(app.caption.visible(), tr("Task stopped. Still listening."));
-            source.feed(vec![0; 1024].into()).unwrap();
-            assert!(app.mic.as_mut().unwrap().tick().unwrap().is_none());
-        }
-    }
-
-    #[test]
-    fn a_spoken_click_that_was_taken_back_is_dropped_without_an_error() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (conversation, _words) = crate::dictation::Conversation::test_input(1);
-        app.dictation = Some(conversation);
-        app.pending = Some(Delivery::new(Request {
-            first_in_call: true,
-            action: Action::Click { x: 12, y: 34 },
-            pid: 5,
-            control: None,
-            observed: None,
-            created: Instant::now(),
-            trace: Default::default(),
-            origin: Origin::Speech,
-        }));
-        app.tick(&Context::default());
-        assert!(app.pending.is_none());
-        app.caption.advance(Instant::now(), true);
-        assert!(app.caption.visible().is_empty());
-    }
-
-    #[test]
-    fn consuming_a_followup_keeps_a_newer_segment_and_drops_the_old_plan() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mut dictation, _tx) = crate::dictation::Conversation::test_input(0);
-        dictation.dialogue.begin(&Command::Transcript {
-            text: "Open the page.".into(),
-            receipts: vec![],
-            trace: Default::default(),
-            dialogue: String::new(),
-        });
-        app.dictation = Some(dictation);
-        app.queued = Some(Command::Transcript {
-            text: "First detail. What next?".into(),
-            receipts: vec![],
-            trace: Default::default(),
-            dialogue: String::new(),
-        });
-        app.lookahead = Some(Lookahead {
-            pid: 5,
-            started: Instant::now(),
-            job: Job::demo("stale".into()),
-        });
-        app.incorporated("First detail.");
-        assert!(app.lookahead.is_none());
-        let Some(Command::Transcript { text, dialogue, .. }) = &app.queued else {
-            panic!()
-        };
-        assert_eq!(text, "What next?");
-        assert!(dialogue.contains("Open the page.") && dialogue.contains("First detail."));
-        assert!(!dialogue.contains("What next?"));
-        app.incorporated("What next?");
-        assert!(app.queued.is_none());
-        let context = app.dictation.as_ref().unwrap().dialogue.snapshot();
-        assert_eq!(context.matches("First detail.").count(), 1);
-        assert_eq!(context.matches("What next?").count(), 1);
-    }
-
-    #[test]
-    fn queued_and_overlapping_speech_keep_the_topic_but_not_hidden_replies() {
-        use crate::dictation::Conversation;
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, _source) = Mic::test_input();
-        app.mic = Some(mic);
-        let (mut dictation, _tx) = Conversation::test_input(0);
-        dictation.dialogue.begin(&Command::Transcript {
-            text: "Edit the first video.".into(),
-            receipts: vec![],
-            trace: Default::default(),
-            dialogue: String::new(),
-        });
-        app.job = Some(Job::demo("first".into()));
-        app.queued = Some(Command::Transcript {
-            text: "The title.".into(),
-            receipts: vec![],
-            trace: Default::default(),
-            dialogue: dictation.dialogue.snapshot(),
-        });
-        app.dictation = Some(dictation);
-        app.finish(Ok("Hidden reply".into()));
-        assert!(app.queued.is_none() && app.job.is_some());
-        app.finish(Ok("Which title?".into()));
-        let context = app.dictation.as_ref().unwrap().dialogue.snapshot();
-        assert!(context.contains("first video") && context.contains("The title."));
-        assert!(context.contains("Which title?") && !context.contains("Hidden"));
-        app.toggle_mute();
-        assert!(app.dictation.is_none());
-
-        let (mut dictation, _tx) = Conversation::test_input(1);
-        assert!(dictation.dialogue.snapshot().is_empty());
-        dictation.dialogue.begin(&Command::Transcript {
-            text: "The description.".into(),
-            receipts: vec![],
-            trace: Default::default(),
-            dialogue: String::new(),
-        });
-        app.dictation = Some(dictation);
-        app.job = Some(Job::demo("second".into()));
-        app.finish(Ok("Already speaking".into()));
-        let context = app.dictation.as_ref().unwrap().dialogue.snapshot();
-        assert!(context.contains("The description.") && !context.contains("Already"));
-        app.cancel();
-        assert!(app.dictation.is_none());
-    }
-
-    fn spoken(text: impl ToString) -> Command {
-        Command::Transcript {
-            text: text.to_string(),
-            receipts: vec![],
-            trace: Default::default(),
-            dialogue: String::new(),
-        }
-    }
-    #[test]
-    fn successful_turns_keep_the_same_microphone_and_show_the_reply() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, source) = Mic::test_input();
-        app.mic = Some(mic);
-        for value in [1, 2] {
-            app.submit(spoken(value));
-            assert!(app.job.is_some());
-            app.finish(Ok("Reply".into()));
-            app.caption.advance(Instant::now(), true);
-            assert_eq!(app.caption.visible(), "Reply");
-            source.feed(vec![0; 1024].into()).unwrap();
-            assert!(app.mic.as_mut().unwrap().tick().unwrap().is_none());
-        }
-        app.voice();
-        assert!(!source.started());
-        assert!(app.job.is_none() && app.mic.is_none());
-    }
-
-    #[test]
-    fn interrupted_gestures_drop_the_followup_but_keep_the_same_mic() {
-        for reason in [crate::session::FOCUS, crate::action::STALE] {
-            let mut app = App::initialize(None, Page::Bar, None, None);
-            let (mic, source) = Mic::test_input();
-            app.mic = Some(mic);
-            app.submit(spoken(1));
-            app.queued = Some(spoken(2));
-            app.lookahead = Some(Lookahead {
-                pid: 7,
-                started: Instant::now(),
-                job: Job::demo("stale".into()),
-            });
-            app.finish(Err(reason));
-            assert!(app.job.is_none() && app.queued.is_none() && app.lookahead.is_none());
-            assert!(app.in_call() && !app.muted);
-            app.caption.advance(Instant::now(), true);
-            assert!(
-                app.caption
-                    .visible()
-                    .contains(tr(" Still listening.").trim())
-            );
-            source.feed(vec![0; 1024].into()).unwrap();
-            app.poll_mic(&Context::default());
-            app.submit(spoken(3));
-            assert!(app.job.is_some() && app.mic.is_some());
-            app.toggle_mute();
-            app.finish(Err(reason));
-            assert!(app.in_call() && app.muted && app.mic.is_none());
-        }
-    }
-
-    #[test]
-    fn dictation_without_desktop_control_never_starts_screen_capture() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, _source) = Mic::test_input();
-        let (session, words) = crate::dictation::Conversation::test_input(1);
-        app.mic = Some(mic);
-        app.dictation = Some(session);
-        words.send((false, "Could you explain".into())).unwrap();
-        app.poll_dictation(&Context::default()).unwrap();
-        assert!(app.video.is_none());
-        assert!(app.job.is_none());
-    }
-
-    #[test]
-    fn audio_device_failure_still_ends_the_call() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, source) = Mic::test_input();
-        app.mic = Some(mic);
-        app.submit(spoken(1));
-        app.queued = Some(spoken(2));
-        roomkit::voice::AudioCaptureSource::close(&*source);
-        app.poll_mic(&Context::default());
-        assert!(!app.in_call() && app.job.is_none() && app.queued.is_none());
-    }
-
-    #[test]
-    fn audio_device_failure_keeps_a_typed_task_and_its_approval() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, source) = Mic::test_input();
-        app.mic = Some(mic);
-        app.submit(Command::Text("typed".into(), Default::default()));
-        let Event::Approval(approval) = app.job.as_ref().unwrap().events.recv().unwrap() else {
-            panic!();
-        };
-        present(&mut app, approval);
-        app.queued = Some(spoken(2));
-        roomkit::voice::AudioCaptureSource::close(&*source);
-        app.poll_mic(&Context::default());
-        assert!(!app.in_call() && app.queued.is_none());
-        assert!(app.job.is_some() && app.approval.is_some());
-        assert_eq!(app.page, Page::Confirm);
-    }
-
-    #[test]
-    fn an_oversized_followup_is_refused_without_ending_the_call_or_the_task() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, _source) = Mic::test_input();
-        app.mic = Some(mic);
-        app.submit(spoken("first"));
-        app.queue_followup(spoken("second"), None).unwrap();
-        app.queue_followup(spoken("x".repeat(8192)), None).unwrap();
-        assert_eq!(app.queued, Some(spoken("second")));
-        assert!(app.job.is_some() && app.in_call());
-        app.caption.advance(Instant::now(), true);
-        assert!(!app.caption.visible().is_empty());
-    }
-
-    #[test]
-    fn approval_remains_available_during_continuous_listening() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, _source) = Mic::test_input();
-        app.mic = Some(mic);
-        app.submit(Command::Text("first".into(), Default::default()));
-        let Event::Approval(approval) = app.job.as_ref().unwrap().events.recv().unwrap() else {
-            panic!();
-        };
-        present(&mut app, approval);
-        app.queue_followup(spoken(1), None).unwrap();
-        app.queue_followup(spoken(2), None).unwrap();
-        assert_eq!(app.queued, Some(spoken("1 2")));
-        app.toggle_mute();
-        assert!(app.mic.is_none() && app.muted);
-        assert!(app.approval.is_some());
-        assert_eq!(app.page, Page::Confirm);
-        app.toggle_mute();
-        assert!(app.simulated && !app.muted && app.approval.is_some());
-        app.voice();
-        assert!(!app.in_call());
-        assert!(app.queued.is_none() && app.approval.is_none());
-    }
-
-    #[test]
-    fn mute_disconnects_capture_discards_preview_and_survives_job_completion() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let (mic, source) = Mic::test_input();
-        app.mic = Some(mic);
-        app.dictation = Some(crate::dictation::Conversation::test_input(1).0);
-        app.toggle_mute();
-        assert!(!source.started());
-        assert!(app.dictation.is_none() && app.job.is_none());
-        app.finish(Ok("Done".into()));
-        assert!(app.in_call() && app.muted);
-        app.voice();
-        assert!(!app.in_call());
-    }
-    #[test]
-    fn remote_hang_up_discards_queued_audio_and_late_replies() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        app.voice();
-        app.submit(spoken(1));
-        app.queued = Some(spoken(2));
-        let (tx, rx) = std::sync::mpsc::channel();
-        app.hang_up_check = Some(rx);
-        app.remote_hang_up();
-        assert!(tx.send(()).is_err());
-        assert!(app.job.is_none() && !app.in_call() && app.queued.is_none());
-        assert_eq!(app.page, Page::Bar);
-    }
-    fn present(app: &mut App, request: Approval) {
-        let ctx = Context::default();
-        setup(&ctx);
-        let mut request = Some(request);
-        let _ = ctx.run(RawInput::default(), |ctx| {
-            app.show_approval(ctx, request.take().unwrap());
-        });
-    }
-
-    #[test]
-    fn the_bar_is_ready_while_reading_the_result_or_an_error() {
-        for result in [Ok("**Done**".to_owned()), Err("Interrupted")] {
-            let mut app = App::initialize(None, Page::Bar, None, None);
-            app.submit(Command::Text("test".into(), Default::default()));
-            app.finish(result);
-            app.caption.advance(Instant::now(), true);
-            assert!(!app.caption.visible().is_empty());
-            assert_eq!(app.page, Page::Bar);
-            assert_eq!(app.dimensions(), size(Page::Bar));
-            app.voice();
-            assert!(app.simulated);
-            assert!(app.caption.visible().is_empty());
-            app.cancel();
-        }
-    }
-
-    #[test]
-    fn speculative_followup_is_bound_to_foreground_age_and_desktop() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let mut next = Lookahead {
-            pid: 7,
-            started: Instant::now(),
-            job: Job::demo("preview".into()),
-        };
-        assert!(next.fresh(Some(7)));
-        assert!(!next.fresh(Some(8)));
-        next.started -= Duration::from_secs(4);
-        assert!(!next.fresh(Some(7)));
-        app.queued = Some(spoken(1));
-        app.lookahead = Some(next);
-        app.planning = Some(7);
-        app.invalidate_lookahead();
-        assert!(app.lookahead.is_none() && app.planning.is_none());
-        assert_eq!(app.queued, Some(spoken(1)));
-    }
-    #[test]
-    fn a_follow_up_waits_for_success_and_is_discarded_on_stop_or_failure() {
-        for mode in 0..3 {
-            let mut app = App::initialize(None, Page::Bar, None, None);
-            app.submit(Command::Text("first".into(), Default::default()));
-            app.queue_followup(spoken(1), None).unwrap();
-            assert!(app.queued.is_some());
-            let Ok(Event::Approval(a)) = app.job.as_ref().unwrap().events.recv() else {
-                panic!()
-            };
-            assert_eq!(a.label, "first");
-            match mode {
-                0 => app.cancel(),
-                1 => app.finish(Err("test")),
-                _ => app.finish(Ok("done".into())),
-            };
-            assert!(app.queued.is_none());
-            assert_eq!(app.job.is_some(), mode == 2);
-            assert_ne!(app.page, Page::Confirm);
-        }
-    }
-
-    #[test]
-    fn the_bar_starts_at_the_top_center_and_respects_a_manual_move() {
-        let ctx = Context::default();
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let screen = vec2(1920., 1080.);
-        let mut input = RawInput::default();
-        input
-            .viewports
-            .get_mut(&ViewportId::ROOT)
-            .unwrap()
-            .monitor_size = Some(screen);
-
-        let initial = ctx.run(input.clone(), |ctx| app.layout(ctx, 0.));
-        let commands = &initial.viewport_output[&ViewportId::ROOT].commands;
-        let expected = pos2((screen.x - size(Page::Bar).x) / 2., 32.);
-        assert!(
-            commands
-                .iter()
-                .any(|cmd| matches!(cmd, ViewportCommand::OuterPosition(pos) if *pos == expected))
-        );
-        assert!(
-            commands
-                .iter()
-                .any(|cmd| matches!(cmd, ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop)))
-        );
-
-        let moved = pos2(200., 150.);
-        input
-            .viewports
-            .get_mut(&ViewportId::ROOT)
-            .unwrap()
-            .outer_rect = Some(Rect::from_min_size(moved, size(Page::Bar)));
-        let next = ctx.run(input, |ctx| app.layout(ctx, 0.));
-        assert_eq!(app.bar_pos, Some(moved));
-        assert!(
-            !next.viewport_output[&ViewportId::ROOT]
-                .commands
-                .iter()
-                .any(|cmd| matches!(cmd, ViewportCommand::OuterPosition(_)))
-        );
-    }
-
-    #[test]
-    fn conversation_requires_credentials_but_no_desktop_permissions() {
-        assert_eq!(
-            Readiness::check(false, None).on_launch(Page::Bar),
-            Page::Keys
-        );
-        assert_eq!(Readiness::check(true, None), Readiness::Ready);
-    }
-
-    #[test]
-    fn saved_key_opens_the_bar_even_with_missing_system_access() {
-        for access in [(false, false), (false, true), (true, false)] {
-            let state = Readiness::check(true, Some(access));
-            assert_eq!(state.on_launch(Page::Bar), Page::Bar);
-            assert_eq!(state, Readiness::MissingAccess);
-        }
-        assert_eq!(Readiness::check(true, Some((true, true))), Readiness::Ready);
-    }
-
-    #[test]
-    fn unreadable_settings_block_sending_and_every_page_that_would_save_defaults() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        app.damaged = Some(Damaged {
-            files: vec!["preferences.json"],
-            connections: false,
-        });
-        assert!(!app.available());
-        assert_eq!(app.page, Page::Repair);
-        app.navigate(Page::Bar);
-        app.voice();
-        assert!(app.page == Page::Repair && !app.in_call() && app.job.is_none());
-        for page in [
-            Page::Settings,
-            Page::Personalize,
-            Page::Keys,
-            Page::OpenAI,
-            Page::Model,
-            Page::Connection,
-            Page::Edit(Provider::OpenAI),
-            Page::Voice,
-            Page::Usage,
-        ] {
-            app.navigate(page);
-            assert_eq!(app.page, Page::Repair);
-            assert_eq!(app.readiness().on_launch(page), Page::Repair);
-        }
-        assert_eq!(app.readiness().on_launch(Page::Bar), Page::Repair);
-        assert_eq!(app.readiness().on_launch(Page::About), Page::About);
-        app.damaged = None;
-        app.navigate(Page::Settings);
-        assert_eq!(app.page, Page::Settings);
-    }
-
-    #[test]
-    fn a_locked_keychain_is_reported_instead_of_a_missing_key() {
-        let mut app = App::initialize(None, Page::Bar, None, None);
-        let missing = app.credential_problem();
-        app.openai_key = Err(crate::config::VAULT_ERROR);
-        assert!(!app.configured());
-        assert_eq!(app.credential_problem(), crate::config::VAULT_ERROR);
-        app.navigate(Page::Keys);
-        assert_eq!(app.notice, app.key_error());
-        app.navigate(Page::Settings);
-        assert!(app.notice.is_none());
-        app.account = Err("Unavailable");
-        assert_eq!(app.credential_problem(), "Unavailable");
-        app.account = Ok(None);
-        app.openai_key = Ok(false);
-        assert_eq!(app.credential_problem(), missing);
-    }
-
-    #[test]
-    fn first_run_and_explicit_views_keep_their_own_routes() {
-        for access in [(false, false), (true, true)] {
-            assert_eq!(
-                Readiness::check(false, Some(access)).on_launch(Page::Bar),
-                Page::Keys
-            );
-            for page in [Page::Settings, Page::About] {
-                for key in [false, true] {
-                    assert_eq!(Readiness::check(key, Some(access)).on_launch(page), page);
-                }
-            }
-        }
-    }
-}
+mod tests;

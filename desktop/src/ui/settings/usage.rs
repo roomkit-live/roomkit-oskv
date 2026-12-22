@@ -1,5 +1,5 @@
 use super::*;
-use crate::usage::{Access, Message, Period, Report, Total};
+use crate::usage::{Access, Ledger, Message, Model, Period, Report, Total};
 
 fn count(n: u64) -> String {
     let raw = n.to_string();
@@ -96,6 +96,30 @@ fn summary(ui: &mut Ui, report: &Report) {
         previews.add(&model.previews);
     }
     let has_plan = report.0.iter().any(|m| m.access == Access::ChatGpt);
+    totals(ui, &total, has_plan);
+    if total.calls == 0 {
+        note(
+            ui,
+            tr("Usage appears after the first model request in this period."),
+            SECONDARY,
+        );
+        return;
+    }
+    limits(ui, &total, has_plan);
+    if previews.calls > 0 {
+        section(ui, tr("Voice previews"));
+        let text = breakdown(&previews);
+        let [r] = rows(ui, [(tr("Included in the total"), &text)]);
+        value(ui, r, &amount(&previews), ACCENT);
+    }
+
+    section(ui, tr("By model and access"));
+    for row in &report.0 {
+        model_row(ui, row);
+    }
+}
+
+fn totals(ui: &mut Ui, total: &Total, has_plan: bool) {
     let r = block(ui, 156.);
     card(ui, r, 10, SOFT, BORDER);
     let inner = r.shrink(20.);
@@ -106,8 +130,8 @@ fn summary(ui: &mut Ui, report: &Report) {
         tr("Estimated cost · USD")
     };
     for (i, (name, number)) in [
-        (cost, amount(&total)),
-        (tr("Tokens"), tokens(&total, total.tokens())),
+        (cost, amount(total)),
+        (tr("Tokens"), tokens(total, total.tokens())),
         (tr("Model requests"), count(total.calls)),
     ]
     .into_iter()
@@ -144,23 +168,13 @@ fn summary(ui: &mut Ui, report: &Report) {
         let p = pos2(inner.left() + col * i as f32, y + 25.);
         ui.painter().circle_filled(p + vec2(4., 0.), 3.5, color);
         label(ui, p + vec2(15., 0.), name, body(12.5), SECONDARY);
-        label(
-            ui,
-            p + vec2(15., 22.),
-            &tokens(&total, n),
-            strong(14.),
-            TEXT,
-        );
+        label(ui, p + vec2(15., 22.), &tokens(total, n), strong(14.), TEXT);
     }
     ui.add_space(8.);
-    if total.calls == 0 {
-        note(
-            ui,
-            tr("Usage appears after the first model request in this period."),
-            SECONDARY,
-        );
-        return;
-    }
+}
+
+// What the amounts leave out.
+fn limits(ui: &mut Ui, total: &Total, has_plan: bool) {
     if total.priced < total.calls {
         let msg = format!(
             "{} {}/{}   ·   {} {}   ·   {} {}",
@@ -186,35 +200,88 @@ fn summary(ui: &mut Ui, report: &Report) {
             SECONDARY,
         );
     }
-    if previews.calls > 0 {
-        section(ui, tr("Voice previews"));
-        let text = breakdown(&previews);
-        let [r] = rows(ui, [(tr("Included in the total"), &text)]);
-        value(ui, r, &amount(&previews), ACCENT);
-    }
+}
 
-    section(ui, tr("By model and access"));
-    for row in &report.0 {
-        let access = match row.access {
-            Access::Api => tr("API key"),
-            Access::ChatGpt => "ChatGPT",
-        };
-        let text = format!("{access}   ·   {}", breakdown(&row.total));
-        let model = if row.model.is_empty() {
-            tr("Unknown model")
+fn model_row(ui: &mut Ui, row: &Model) {
+    let access = match row.access {
+        Access::Api => tr("API key"),
+        Access::ChatGpt => "ChatGPT",
+    };
+    let text = format!("{access}   ·   {}", breakdown(&row.total));
+    let model = if row.model.is_empty() {
+        tr("Unknown model")
+    } else {
+        &row.model
+    };
+    let name = if model.len() > 48 {
+        format!("{}…", model.chars().take(47).collect::<String>())
+    } else {
+        model.to_owned()
+    };
+    let [r] = rows(ui, [(&name, &text)]);
+    value(ui, r, &amount(&row.total), TEXT);
+    if model != name {
+        ui.interact(r, ui.next_auto_id(), Sense::hover())
+            .on_hover_text(model);
+    }
+}
+
+fn history(ui: &mut Ui, ledger: &Ledger, state: &mut State, saving: bool, error: bool) {
+    section(ui, tr("Local history"));
+    if error {
+        note(
+            ui,
+            tr("Cannot read or save usage history. Session totals remain available."),
+            ERROR,
+        );
+    }
+    if state.erase_history {
+        let [r] = rows(
+            ui,
+            [(
+                tr("Turn off and erase history?"),
+                tr("Current session totals stay in memory."),
+            )],
+        );
+        let p = r.right_center() - vec2(213., 17.);
+        if button(ui, rect(p.x, p.y, 91., 34.), tr("Cancel"), Kind::Normal) {
+            state.erase_history = false;
+        }
+        if button(
+            ui,
+            rect(p.x + 99., p.y, 96., 34.),
+            tr("Erase"),
+            Kind::Danger,
+        ) {
+            let _ = ledger.sender.send(Message::Erase);
+            state.erase_history = false;
+            state.period = Period::Launch;
+        }
+    } else {
+        let [r] = rows(
+            ui,
+            [(
+                tr("Keep daily totals for 30 days"),
+                tr("Only counts, models, access types and estimated costs are saved."),
+            )],
+        );
+        let active = saving || error;
+        let name = if active {
+            tr("Turn off and erase")
         } else {
-            &row.model
+            tr("Enable history")
         };
-        let name = if model.len() > 48 {
-            format!("{}…", model.chars().take(47).collect::<String>())
-        } else {
-            model.to_owned()
-        };
-        let [r] = rows(ui, [(&name, &text)]);
-        value(ui, r, &amount(&row.total), TEXT);
-        if model != name {
-            ui.interact(r, ui.next_auto_id(), Sense::hover())
-                .on_hover_text(model);
+        if button(
+            ui,
+            Rect::from_center_size(r.right_center() - vec2(104., 0.), vec2(174., 34.)),
+            name,
+            Kind::Normal,
+        ) {
+            if active {
+                state.erase_history = true;
+            } else {
+                let _ = ledger.sender.send(Message::Enable);
+            }
         }
     }
 }
@@ -249,70 +316,13 @@ impl App {
             }
             return;
         };
-        section(ui, tr("Local history"));
-        if error {
-            note(
-                ui,
-                tr("Cannot read or save usage history. Session totals remain available."),
-                ERROR,
-            );
-        }
-        if self.settings.erase_history {
-            let [r] = rows(
-                ui,
-                [(
-                    tr("Turn off and erase history?"),
-                    tr("Current session totals stay in memory."),
-                )],
-            );
-            let p = r.right_center() - vec2(213., 17.);
-            if button(ui, rect(p.x, p.y, 91., 34.), tr("Cancel"), Kind::Normal) {
-                self.settings.erase_history = false;
-            }
-            if button(
-                ui,
-                rect(p.x + 99., p.y, 96., 34.),
-                tr("Erase"),
-                Kind::Danger,
-            ) {
-                let _ = ledger.sender.send(Message::Erase);
-                self.settings.erase_history = false;
-                self.settings.period = Period::Launch;
-            }
-        } else {
-            let [r] = rows(
-                ui,
-                [(
-                    tr("Keep daily totals for 30 days"),
-                    tr("Only counts, models, access types and estimated costs are saved."),
-                )],
-            );
-            let active = saving || error;
-            let name = if active {
-                tr("Turn off and erase")
-            } else {
-                tr("Enable history")
-            };
-            if button(
-                ui,
-                Rect::from_center_size(r.right_center() - vec2(104., 0.), vec2(174., 34.)),
-                name,
-                Kind::Normal,
-            ) {
-                if active {
-                    self.settings.erase_history = true;
-                } else {
-                    let _ = ledger.sender.send(Message::Enable);
-                }
-            }
-        }
+        history(ui, ledger, &mut self.settings, saving, error);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usage::Model;
 
     #[test]
     fn amounts_preserve_small_charges_and_unknown_prices() {
