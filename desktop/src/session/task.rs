@@ -362,12 +362,19 @@ impl<'a> Task<'a> {
             ));
             let sensitive = proposal.request.is_some();
             self.pending.replan_invalid(&proposal.actions, sensitive)?;
-            if matches!(action, Action::Press { .. }) {
-                self.log.trace(format_args!("replan reason=InvalidPress"));
-                self.model.record_rejected_press();
-            } else {
-                self.log.trace(format_args!("replan reason=InvalidScroll"));
-                self.model.record_rejected_scroll();
+            match action {
+                Action::Press { .. } => {
+                    self.log.trace(format_args!("replan reason=InvalidPress"));
+                    self.model.record_rejected_press();
+                }
+                Action::Type { .. } => {
+                    self.log.trace(format_args!("replan reason=InvalidText"));
+                    self.model.record_rejected_text();
+                }
+                _ => {
+                    self.log.trace(format_args!("replan reason=InvalidScroll"));
+                    self.model.record_rejected_scroll();
+                }
             }
             return Ok(false);
         }

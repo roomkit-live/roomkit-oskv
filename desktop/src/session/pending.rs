@@ -19,7 +19,9 @@ impl PendingInput {
             return Err(crate::action::INVALID);
         }
         match actions {
-            [Action::Scroll { .. } | Action::Press { .. }] if self.refreshes == 0 => {
+            [Action::Scroll { .. } | Action::Press { .. } | Action::Type { .. }]
+                if self.refreshes == 0 =>
+            {
                 self.refreshes += 1;
                 Ok(())
             }
@@ -79,19 +81,24 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_page_keys_can_be_replanned_once_without_sending_input() {
-        let mut pending = PendingInput::default();
-        let key = [Action::Press {
+    fn an_unsupported_key_or_text_can_be_replanned_once_without_sending_input() {
+        let key = Action::Press {
             key: "PageDown".into(),
-        }];
-        assert!(key[0].validate((1920, 1080)).is_err());
-        assert!(pending.replan_invalid(&key, true).is_err());
-        pending.replan_invalid(&key, false).unwrap();
-        assert!(pending.replan_invalid(&key, false).is_err());
-        let mut stale = PendingInput::default();
-        stale.refresh(Change::Target, true).unwrap();
-        assert!(stale.replan_invalid(&key, false).is_err());
-        assert!(stale.needs_confirmation);
+        };
+        let long = Action::Type {
+            text: "a".repeat(2000),
+        };
+        for action in [[key], [long]] {
+            let mut pending = PendingInput::default();
+            assert!(action[0].validate((1920, 1080)).is_err());
+            assert!(pending.replan_invalid(&action, true).is_err());
+            pending.replan_invalid(&action, false).unwrap();
+            assert!(pending.replan_invalid(&action, false).is_err());
+            let mut stale = PendingInput::default();
+            stale.refresh(Change::Target, true).unwrap();
+            assert!(stale.replan_invalid(&action, false).is_err());
+            assert!(stale.needs_confirmation);
+        }
     }
 
     #[test]

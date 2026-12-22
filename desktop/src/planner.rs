@@ -182,6 +182,9 @@ impl Planner {
     pub fn record_rejected_press(&mut self) {
         self.history.push("Unsupported key rejected before delivery. No input sent. For scrolling use scroll over the intended pane. Otherwise use only a supported key for the requested action or explain the limitation. Never repeat the rejected shortcut.".into());
     }
+    pub fn record_rejected_text(&mut self) {
+        self.history.push("Text rejected before delivery. No input sent. It was too long or held a line break or another control character. Type it again in shorter parts of one line each.".into());
+    }
     pub fn record_scroll_reversal(&mut self) {
         self.history.push("Another scroll reversal was withheld. No input sent. Check the current image. Do not reverse again in this pane without a new instruction. Use the visible target, finish if done, or ask the user which way to scroll.".into());
     }
@@ -621,6 +624,12 @@ fn tools(voice: bool, finish: bool, plan: u8) -> Vec<AiTool> {
                 "One letter a-z, digit 0-9, [, ], return, escape, tab, backspace, space, left, right, up or down. Optional modifiers cmd, alt, shift joined with +. Use the scroll tool to scroll."
             );
         }
+        if def.name == "type" {
+            // The gesture holds 1024 bytes, so 500 letters with accents fit.
+            schema["properties"]["text"]["description"] = json!(
+                "One line, up to 500 characters. Type a longer text in several calls. Each one continues exactly where the previous one ended."
+            );
+        }
         if classified(&def.name) {
             schema["properties"]["effect"] = json!({
                 "type":"string", "enum":["normal","delete","discard","send_message","send_email"],
@@ -833,6 +842,7 @@ mod tests {
         model.record_sheet_result(SheetResult::WindowGone);
         model.record_rejected_scroll();
         model.record_rejected_press();
+        model.record_rejected_text();
         model.record(&Action::Scroll {
             x: 8,
             y: 7,
@@ -856,6 +866,7 @@ mod tests {
                 "Tab opened",
                 "Scroll rejected before delivery. No input sent.",
                 "Unsupported key rejected before delivery. No input sent.",
+                "Text rejected before delivery. No input sent.",
                 "Sent scroll down (+6 lines) at (8, 7).",
                 "Sent scroll up (-2 lines) at (8, 7).",
                 "Another scroll reversal was withheld. No input sent.",
@@ -1006,6 +1017,17 @@ mod tests {
                 .get("effect")
                 .is_none()
         }));
+    }
+
+    #[test]
+    fn the_model_knows_the_length_of_a_text_that_one_gesture_can_type() {
+        let tools = tools(false, false, 0);
+        let tool = tools.iter().find(|tool| tool.name == "type").unwrap();
+        let text = &tool.parameters["properties"]["text"]["description"];
+        assert!(text.as_str().unwrap().contains("up to 500 characters"));
+        let typed = |text: String| Action::Type { text }.validate((8, 8)).is_ok();
+        assert!(typed("é".repeat(500)));
+        assert!(!typed("é".repeat(513)));
     }
 
     #[test]

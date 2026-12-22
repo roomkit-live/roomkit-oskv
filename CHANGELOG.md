@@ -6,6 +6,7 @@
 - Let an AI agent send commands in plain words, through MCP. This is experimental and off by default: turn it on in **Settings → Experimental**, then copy the configuration, which holds an access code, into your agent. OSKV can stay open and refuses an agent without the code. The bar shows **Controlled by MCP** while a command runs. The agent receives the reply and a journal of the gestures sent, with the names of the applications and of the controls clicked when they are known. With `--screenshots`, it can also look at the window in front. Gesture approvals stay on screen, for you only. See [how to add OSKV to your agent](docs/mcp.md).
 - On a Mac, the check for deletions and messages also reads check boxes, tabs, pop-ups, text fields, menu titles and Dock icons, as on Linux and Windows.
 - When something fails, OSKV now writes the technical cause on its error output, for example a refused screen share or a timeout, even without the debug launcher. The lines start with `OSKV failure` and hold no private content.
+- OSKV types a text of more than 1,000 characters in several parts. It stopped with “This gesture is unsupported”.
 - On macOS, stopping a long text with a click on the bar no longer reports a keyboard failure or asks you to release keys.
 - On macOS, **Repair** now reinstalls the private voice runtime when the voice test fails with complete files. **Retry** kept the damaged runtime and failed again.
 - The macOS microphone and screen recording prompts now say that data goes to the provider selected in Settings. They named OpenAI only.
