@@ -2,7 +2,7 @@
 use super::picture::{Encoder, compose};
 use crate::{
     cause::{Cause, note},
-    frames::Reader,
+    frames::{Frame, Reader},
 };
 use roomkit::{
     ChannelError,
@@ -24,6 +24,8 @@ const BLOCK: Duration = Duration::from_millis(20);
 // Longer than the gaps of a call that works.
 const GAP: Duration = Duration::from_millis(200);
 const PICTURE: Duration = Duration::from_millis(100);
+// Often enough for the phone to notice a lost picture on a still screen.
+const STILL: Duration = Duration::from_millis(500);
 // The length of the blocks that WhatsApp takes.
 const QUIET: Duration = Duration::from_millis(60);
 
@@ -200,7 +202,7 @@ fn film(line: &Shared, session: &Session) {
 }
 
 fn send_pictures(line: &Shared, session: &Session, text: &TextOverlayRenderer) -> Result<(), ()> {
-    let mut encoder = Encoder::new()?;
+    let mut film = Film::new(text)?;
     let start = Instant::now();
     // The last picture stays up while no application is in front.
     let mut last = None;
@@ -215,21 +217,81 @@ fn send_pictures(line: &Shared, session: &Session, text: &TextOverlayRenderer) -
         }
         if phase == Phase::Live {
             last = screen.as_ref().and_then(Reader::current).or(last);
-            let screen = last.as_ref().map(|frame| &frame.screen.pixels);
             if session.take_video_keyframe_request() {
-                encoder.restart();
+                film.restart();
             }
-            let data = encoder.encode(&compose(text, screen, &view))?;
-            // 90 kHz, wrapping as the protocol expects.
-            let time = (start.elapsed().as_micros() * 9 / 100) as u32;
-            match session.write_video(&data, time, 0) {
-                Ok(true) => {}
+            if let Some(data) = film.next(last.as_ref(), view, began)? {
+                // 90 kHz, wrapping as the protocol expects.
+                let time = (start.elapsed().as_micros() * 9 / 100) as u32;
+                let sent = session.write_video(&data, time, 0).unwrap_or_else(|error| {
+                    note("whatsapp · picture", error.cause());
+                    false
+                });
                 // The next picture cannot build on one that was never sent.
-                Ok(false) => encoder.restart(),
-                Err(error) => note("whatsapp · picture", error.cause()),
+                if !sent {
+                    film.restart();
+                }
             }
         }
         thread::sleep(PICTURE.saturating_sub(began.elapsed()));
+    }
+}
+
+/// Encodes only the pictures that the phone needs.
+struct Film<'a> {
+    text: &'a TextOverlayRenderer,
+    encoder: Encoder,
+    shown: Option<Shown>,
+}
+
+/// The picture on the phone.
+struct Shown {
+    frame: Option<Arc<Frame>>,
+    view: View,
+    at: Instant,
+    /// The encoder needs a second pass to make a large change sharp.
+    rough: bool,
+}
+
+impl<'a> Film<'a> {
+    fn new(text: &'a TextOverlayRenderer) -> Result<Self, ()> {
+        Ok(Self {
+            text,
+            encoder: Encoder::new()?,
+            shown: None,
+        })
+    }
+
+    /// Make the next picture complete, for a phone that missed one.
+    fn restart(&mut self) {
+        self.encoder.restart();
+        self.shown = None;
+    }
+
+    /// Nothing while the phone already shows this picture.
+    fn next(
+        &mut self,
+        frame: Option<&Arc<Frame>>,
+        view: View,
+        now: Instant,
+    ) -> Result<Option<Vec<u8>>, ()> {
+        let screen = frame.map(|frame| &frame.screen.pixels);
+        let same = self.shown.as_ref().filter(|shown| {
+            shown.view == view && shown.frame.as_ref().map(|frame| &frame.screen.pixels) == screen
+        });
+        if same.is_some_and(|shown| !shown.rough && now < shown.at + STILL) {
+            return Ok(None);
+        }
+        let rough = same.is_none();
+        let data = self.encoder.encode(&compose(self.text, screen, &view)?)?;
+        // The encoder can skip a picture to keep its bit rate. Try again.
+        self.shown = (!data.is_empty()).then(|| Shown {
+            frame: frame.cloned(),
+            view,
+            at: now,
+            rough,
+        });
+        Ok(self.shown.is_some().then_some(data))
     }
 }
 
@@ -288,7 +350,11 @@ impl AudioCaptureSource for Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::Mic;
+    use crate::{
+        action::{Screen, Surfaces},
+        voice::Mic,
+    };
+    use image::{Rgb, RgbImage};
 
     #[test]
     fn the_phone_replaces_the_microphone_until_it_is_muted() {
@@ -323,6 +389,57 @@ mod tests {
         for state in ["ended", "closed", "failed", "unlinked"] {
             assert_eq!(phase(state), Phase::Ended);
         }
+    }
+
+    #[test]
+    fn a_still_screen_is_sent_twice_and_then_rarely() {
+        let text = TextOverlayRenderer::new().unwrap();
+        let mut film = Film::new(&text).unwrap();
+        // The capture makes a new frame each time, even of the same screen.
+        let frame = |shade| {
+            Some(Arc::new(Frame {
+                number: 0,
+                pid: 1,
+                started: Instant::now(),
+                screen: Screen {
+                    keyboard_owner: None,
+                    pixels: RgbImage::from_pixel(64, 48, Rgb([shade; 3])),
+                    surfaces: Surfaces::Listed,
+                    windows: vec![],
+                    background: vec![],
+                    panels: vec![],
+                },
+            }))
+        };
+        let start = Instant::now();
+        let mut sent = |tick: u32, frame: Option<Arc<Frame>>, text: &str| {
+            let view = View {
+                text: text.into(),
+                target: None,
+            };
+            let picture = film.next(frame.as_ref(), view, start + PICTURE * tick);
+            picture.unwrap().is_some()
+        };
+        let still: Vec<_> = (0..12).filter(|&tick| sent(tick, frame(90), "")).collect();
+        assert_eq!(still, [0, 1, 6, 11]);
+        // A change goes out at once, on the screen or in the text.
+        assert!(sent(12, frame(91), "") && sent(13, frame(91), "") && !sent(14, frame(91), ""));
+        assert!(sent(15, frame(91), "Yes") && sent(16, frame(91), "Yes"));
+        assert!(!sent(17, frame(91), "Yes"));
+    }
+
+    #[test]
+    fn a_phone_that_missed_a_picture_gets_a_complete_one_at_once() {
+        let text = TextOverlayRenderer::new().unwrap();
+        let mut film = Film::new(&text).unwrap();
+        let now = Instant::now();
+        let first = film.next(None, View::default(), now).unwrap().unwrap();
+        let second = film.next(None, View::default(), now).unwrap().unwrap();
+        assert!(second.len() < first.len() / 2, "only the changes");
+        assert!(film.next(None, View::default(), now).unwrap().is_none());
+        film.restart();
+        let again = film.next(None, View::default(), now).unwrap().unwrap();
+        assert!(again.len() > first.len() / 2, "a complete picture");
     }
 
     #[test]

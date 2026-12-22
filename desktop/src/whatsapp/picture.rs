@@ -1,7 +1,11 @@
 //! The picture sent to the phone: the screen, the target and one text.
 use super::View;
 use crate::cause::note;
-use image::{RgbImage, imageops};
+use fast_image_resize::{
+    FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+    images::{Image, ImageRef},
+};
+use image::RgbImage;
 use openh264::{
     OpenH264API,
     encoder::{BitRate, EncoderConfig, FrameRate, UsageType},
@@ -9,6 +13,7 @@ use openh264::{
 };
 use roomkit::video::{Overlay, OverlayPosition, OverlayRenderer, SUBTITLE_OVERLAY_ID};
 use roomkit_providers_overlay::TextOverlayRenderer;
+use std::error::Error;
 
 // The largest picture of H.264 level 3.1, which every phone decodes.
 const WIDTH: u32 = 1280;
@@ -29,12 +34,11 @@ pub(super) fn compose(
     renderer: &TextOverlayRenderer,
     screen: Option<&RgbImage>,
     view: &View,
-) -> RgbImage {
+) -> Result<RgbImage, ()> {
     let (mut picture, target) = match screen {
         Some(screen) => {
-            let (width, height) = fit(screen.width(), screen.height());
-            let scale = width as f32 / screen.width() as f32;
-            let picture = imageops::thumbnail(screen, width, height);
+            let picture = shrink(screen).map_err(|error| note("whatsapp · resize", error))?;
+            let scale = picture.width() as f32 / screen.width() as f32;
             let target = view
                 .target
                 .map(|(x, y)| (x as f32 * scale, y as f32 * scale));
@@ -49,7 +53,22 @@ pub(super) fn compose(
         ring(&mut picture, center);
     }
     caption(renderer, &mut picture, &view.text, target);
-    picture
+    Ok(picture)
+}
+
+fn shrink(screen: &RgbImage) -> Result<RgbImage, Box<dyn Error>> {
+    let (width, height) = fit(screen.width(), screen.height());
+    let mut picture = RgbImage::new(width, height);
+    let source = ImageRef::new(
+        screen.width(),
+        screen.height(),
+        screen.as_raw(),
+        PixelType::U8x3,
+    )?;
+    let mut target = Image::from_slice_u8(width, height, &mut picture, PixelType::U8x3)?;
+    let smooth = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
+    Resizer::new().resize(&source, &mut target, &smooth)?;
+    Ok(picture)
 }
 
 fn ring(picture: &mut RgbImage, (x, y): (f32, f32)) {
@@ -175,8 +194,8 @@ mod tests {
     fn the_target_is_drawn_where_the_gesture_goes_and_stays_uncovered() {
         let text = TextOverlayRenderer::new().unwrap();
         let changed = |view: &View| {
-            let before = compose(&text, Some(&screen(2560, 1440)), &View::default());
-            let after = compose(&text, Some(&screen(2560, 1440)), view);
+            let before = compose(&text, Some(&screen(2560, 1440)), &View::default()).unwrap();
+            let after = compose(&text, Some(&screen(2560, 1440)), view).unwrap();
             before
                 .enumerate_pixels()
                 .zip(after.pixels())

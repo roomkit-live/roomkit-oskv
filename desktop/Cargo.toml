@@ -39,6 +39,7 @@ hex = "0.4"
 unicode-segmentation = "1"
 # The picture and the pairing code of a WhatsApp call.
 openh264 = "0.9"
+fast_image_resize = "5.5"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 zeroize = "1"

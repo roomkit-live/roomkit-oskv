@@ -50,6 +50,7 @@ To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` t
 Use two test accounts and an isolated desktop. Follow the [setup](whatsapp.md#set-it-up), then check:
 
 - Call from an allowed phone. The screen should appear within a few seconds, upright, with small text readable when the phone is held sideways.
+- Leave the screen still for two minutes. The video should stay up without a warning on the phone, and the next change should show at once.
 - Ask for a gesture with **Review every gesture**. The message should arrive with both buttons. Approve one, cancel one and let one expire. Press an old button and expect nothing.
 - Mute the phone for ten seconds during a call, unmute it and speak. The call should continue.
 - Hang up on the phone during a spoken task. The task should stop. Repeat with **Hang up** on the bar and expect the call to end on the phone.
