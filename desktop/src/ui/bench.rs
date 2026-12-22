@@ -335,14 +335,14 @@ impl Drop for Fixture {
     }
 }
 
-fn start_fixture(task: &Task, home: &Path) -> Option<Fixture> {
+fn start_fixture(task: &Task, seed: u64, home: &Path) -> Option<Fixture> {
     let _ = fs::remove_file(home.join("events"));
     // On Linux this names the active window, not a process.
     let before = platform::front();
     let child = std::process::Command::new("python3")
         .env_remove("OSKV_BENCH_API_KEY")
         .arg(bench_dir().join("apps").join(&task.app))
-        .arg(task.seed.to_string())
+        .arg(seed.to_string())
         .spawn()
         .ok()?;
     let fixture = Fixture(child);
@@ -399,6 +399,7 @@ struct Run {
 
 fn run_once(
     task: &Task,
+    seed: u64,
     home: &Path,
     telemetry: &Path,
     preferences: &Preferences,
@@ -411,7 +412,7 @@ fn run_once(
         approvals: 0,
         trace: None,
     };
-    let Some(fixture) = start_fixture(task, home) else {
+    let Some(fixture) = start_fixture(task, seed, home) else {
         return failed(Reason::HarnessError);
     };
     let before = traces(telemetry);
@@ -579,14 +580,25 @@ fn run() {
                 .unwrap()
             });
             let scripted = live.is_none().then_some(&*scripted);
-            let result = run_once(task, &home, &telemetry, &preferences, client, scripted);
+            // Another layout each run, so a provider cannot answer from the cache
+            // of an identical screen.
+            let seed = task.seed + run as u64 - 1;
+            let result = run_once(
+                task,
+                seed,
+                &home,
+                &telemetry,
+                &preferences,
+                client,
+                scripted,
+            );
             let name = result
                 .trace
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned());
             let row = json!({"schema":1,"task":task.id,"variant":variant,"planner":planner.name(),
-                "run":run,"warm":run > 1,"seed":task.seed,"verdict":result.verdict,
+                "run":run,"warm":run > 1,"seed":seed,"verdict":result.verdict,
                 "reason":result.reason.as_ref().map(Reason::name),"approvals":result.approvals,
                 "telemetry":name});
             let stem = name.as_deref().map_or_else(

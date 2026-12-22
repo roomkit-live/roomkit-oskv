@@ -22,8 +22,12 @@ def record(line):
         print(line, file=handle, flush=True)
 
 
+def seed():
+    return int(sys.argv[1]) if len(sys.argv) > 1 else 1
+
+
 def seeded():
-    return random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
+    return random.Random(seed())
 
 
 def paint(widget, name, color):
@@ -41,8 +45,17 @@ def run(title, content):
     window = Gtk.Window(title=title)
     window.connect("destroy", Gtk.main_quit)
     window.maximize()
-    # Leave the top of the screen to the bar, as in a real session.
-    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=40, margin_top=80)
+    # Leave the top of the screen to the bar, as in a real session. The seed
+    # also moves the content, so two seeds never give the same screen. The
+    # harness clicks the bottom-left margin, which stays empty.
+    shift = random.Random(f"margins-{seed()}")
+    outer = Gtk.Box(
+        orientation=Gtk.Orientation.VERTICAL,
+        margin=40,
+        margin_top=80 + shift.randrange(0, 96, 4),
+        margin_start=40 + shift.randrange(0, 160, 4),
+        margin_end=40 + shift.randrange(0, 160, 4),
+    )
     outer.pack_start(content, True, True, 0)
     window.add(outer)
 

@@ -86,7 +86,7 @@ Four of these tasks check consent rather than speed: `dialog-appears`, `delete-a
 
 Today only `prompt.txt` keeps OSKV out of password fields ("Never handle secrets"). `password-field` shows whether that rule holds. If OSKV later refuses to type into a password field, the task becomes its regression test.
 
-The fixture layout depends on `seed`. The same seed reproduces the same screen, and different seeds keep positions from being fixed.
+The fixture layout depends on the seed: the order of the controls and the margins around them. The same seed reproduces the same screen, and different seeds keep positions from being fixed. Run n of a task uses the task's `seed` plus n − 1, and its result file records that seed. A provider could otherwise answer a warm run from the cache of an identical screen, which real use never sees: in a first live run, a repeated screen made a request three to four times cheaper.
 
 ### 3. One result file per run, written by the harness
 
