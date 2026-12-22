@@ -113,6 +113,16 @@ impl Cause for security_framework::base::Error {
     }
 }
 
+// Fixed codes, without a number or an identifier.
+impl Cause for roomkit_providers_whatsapp_personal::Error {
+    fn cause(&self) -> String {
+        match self {
+            Self::Invalid(code) | Self::Unavailable(code) => (*code).into(),
+            Self::Io(error) => error.cause(),
+        }
+    }
+}
+
 // The message quotes the server.
 impl Cause for roomkit_ai::ProviderError {
     fn cause(&self) -> String {

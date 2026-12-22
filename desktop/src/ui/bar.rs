@@ -115,13 +115,16 @@ impl App {
     fn call_status(&self, ui: &mut Ui, t: f32) {
         let busy = self.turn.job.is_some();
         let (status, meter) = Self::status_points();
-        let warming = self.call.dictation.is_some() && self.call.mic.is_none();
+        let calling = self.call.phone.as_ref().is_some_and(phone::Remote::ringing);
+        let warming = calling || (self.call.dictation.is_some() && self.call.mic.is_none());
         let level = self.call.mic.as_ref().map_or(0.45, |m| m.level);
         let text = ui.painter().text(
             status,
             Align2::LEFT_CENTER,
             if self.call.muted {
                 tr("Muted")
+            } else if calling {
+                tr("Calling…")
             } else if warming {
                 tr("Loading…")
             } else if busy {

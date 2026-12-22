@@ -84,6 +84,10 @@ Voice is optional. The Cohere Transcribe 2.0 model needs about 2.1 GB plus space
 
 See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline checks and troubleshooting.
 
+## Call your computer from WhatsApp
+
+Source builds can answer a WhatsApp video call from your phone. You see the screen, speak your requests and approve gestures with buttons in the chat. OSKV needs its own WhatsApp account, linked with a code in **Settings → WhatsApp**. The connection is unofficial and WhatsApp can suspend that account. See [WhatsApp calls](docs/whatsapp.md) before you allow a phone.
+
 ## Keep control
 
 - **Review every gesture** is on for new profiles. Each approval covers one gesture. The prompt also accepts clicks and expires after 30 seconds. Voice cannot approve a gesture. If a dialog changes, OSKV checks the target again before acting.

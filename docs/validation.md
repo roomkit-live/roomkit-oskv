@@ -43,6 +43,20 @@ Check the approval prompt on GNOME with a mock form that has a recipient, a draf
 
 To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` that holds an invalid `oskv/preferences.json`. The panel must show its path and the bar must refuse to send. Correct the file and choose **Read again**. Damage `providers.json` and choose **Reset**. Verify that a copy remains, the other file is unchanged and **Providers and keys** opens.
 
+## WhatsApp calls
+
+`cargo test --locked whatsapp_offers -- --ignored` asks WhatsApp for a pairing code and links nothing. The other tests replace the phone and the network.
+
+Use two test accounts and an isolated desktop. Follow the [setup](whatsapp.md#set-it-up), then check:
+
+- Call from an allowed phone. The screen should appear within a few seconds, upright, with small text readable when the phone is held sideways.
+- Ask for a gesture with **Review every gesture**. The message should arrive with both buttons. Approve one, cancel one and let one expire. Press an old button and expect nothing.
+- Mute the phone for ten seconds during a call, unmute it and speak. The call should continue.
+- Hang up on the phone during a spoken task. The task should stop. Repeat with **Hang up** on the bar and expect the call to end on the phone.
+- Call from another phone, with audio only, and during a local voice call. OSKV should not answer.
+- Use **Call** in Settings, decline on the phone, then answer a second call.
+- Remove OSKV under **Linked devices** on the phone. Settings should offer a new code.
+
 ## Windows desktop control
 
 Two automated tests need a live desktop with a taskbar. In a RoomKit Tools checkout, `cargo test --locked --manifest-path adapters/foreground/Cargo.toml -- --ignored under_an_overlay` checks that a control can be read under the halo of its host. Here, `cargo test --locked -- --ignored the_model_does_not` checks that the pointer is visible but absent from OSKV’s captures. Use an isolated Windows 10 2004 or Windows 11 account and run `.\oskv.cmd debug` in PowerShell or `./oskv debug` in Git Bash so the timing log records each step. Minimize that terminal before a request.

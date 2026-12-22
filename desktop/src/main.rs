@@ -39,6 +39,7 @@ mod telemetry;
 mod ui;
 mod usage;
 mod voice;
+mod whatsapp;
 
 use eframe::egui;
 use std::process::ExitCode;

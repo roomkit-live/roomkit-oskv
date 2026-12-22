@@ -9,6 +9,7 @@ mod gestures;
 mod overlay;
 mod permissions;
 mod personalize;
+mod phone;
 mod readiness;
 mod repair;
 mod settings;
@@ -56,6 +57,7 @@ pub enum Page {
     Usage,
     Model,
     Connection,
+    WhatsApp,
     Personalize,
     About,
     Edit(Provider),
@@ -96,6 +98,7 @@ pub struct App {
     draft: Preferences,
     recording_shortcut: bool,
     call: Call,
+    phone: Option<phone::Phone>,
     turn: Turn,
     video: Option<crate::frames::LiveScreen>,
     cursor: Option<overlay::Cursor>,
@@ -135,6 +138,9 @@ impl App {
             Some(Ok(preferences)) => (preferences, None),
             None => Default::default(),
         };
+        let phone = profile
+            .as_ref()
+            .map(|profile| phone::Phone::new(profile.path("whatsapp")));
         let mut app = Self {
             profile,
             page,
@@ -164,6 +170,7 @@ impl App {
             draft: Preferences::default(),
             recording_shortcut: false,
             call: Call::default(),
+            phone,
             turn: Turn::default(),
             video: None,
             cursor: None,
@@ -187,9 +194,10 @@ impl App {
         }
         app
     }
-    // What depends on the saved settings: the provider and local timings.
+    // What depends on the saved settings: the provider, WhatsApp and timings.
     fn start_services(&mut self) {
         self.reload();
+        self.connect_phone();
         match crate::telemetry::Recording::open(self.preferences.telemetry, self.telemetry_config())
         {
             Ok(recording) => self.recording = recording,
@@ -228,6 +236,9 @@ impl App {
             }
             if page == Page::Keys && !self.demo() && self.credentials.account_task.is_none() {
                 self.refresh_openai();
+            }
+            if let Some(phone) = &mut self.phone {
+                phone.link.cancel_pairing();
             }
             self.settings = settings::State::default();
         }
@@ -288,8 +299,9 @@ impl App {
         if self.turn.planning.is_some() && self.turn.planning != platform::front() {
             self.invalidate_lookahead();
         }
+        self.poll_phone();
         self.poll_mic(ctx);
-        if self.turn.job.is_none() && !self.speaking() {
+        if self.turn.job.is_none() && !self.speaking() && self.call.phone.is_none() {
             self.video = None;
         }
         if self.asked_to_hang_up() {

@@ -7,6 +7,7 @@ mod models;
 mod pages;
 mod usage;
 mod voice;
+mod whatsapp;
 pub(super) use account::AccountTask;
 pub(super) use controls::{Kind, button};
 pub(super) use voice::VoiceSetup;
@@ -25,6 +26,8 @@ pub(super) struct State {
     pub(super) reveal_model: bool,
     period: crate::usage::Period,
     erase_history: bool,
+    number: String,
+    unlink: bool,
     models: Vec<roomkit_auth::Model>,
     listing: Option<std::sync::mpsc::Receiver<Result<Vec<roomkit_auth::Model>>>>,
 }
@@ -44,7 +47,7 @@ struct Section {
     keywords: &'static str,
 }
 
-const SECTIONS: [Section; 7] = [
+const SECTIONS: [Section; 8] = [
     Section {
         page: Page::Settings,
         title: "General",
@@ -72,6 +75,13 @@ const SECTIONS: [Section; 7] = [
         group: WORKSPACE,
         glyph: Icon::Wave,
         keywords: "voice microphone speech mlx cohere transcription download model install",
+    },
+    Section {
+        page: Page::WhatsApp,
+        title: "WhatsApp",
+        group: WORKSPACE,
+        glyph: Icon::Phone,
+        keywords: "whatsapp phone video call remote link qr number screen",
     },
     Section {
         page: Page::Usage,
@@ -284,6 +294,7 @@ impl App {
             Page::Model => self.model_editor(ui),
             Page::Connection => self.connection_editor(ui),
             Page::Voice => self.voice_settings(ui),
+            Page::WhatsApp => self.whatsapp_settings(ui),
             Page::Usage => self.usage_page(ui),
             Page::Personalize => self.personalization(ui),
             Page::Edit(p) => self.key_editor(ui, p),
@@ -456,6 +467,7 @@ impl App {
             Page::Keys | Page::OpenAI | Page::Edit(_) | Page::Connection => {
                 tr("Credentials are stored in the system keychain.")
             }
+            Page::WhatsApp => tr("Keep this computer awake and unlocked to answer."),
             Page::Personalize | Page::Model => tr("Changes are saved on this computer."),
             Page::Feedback => tr("Nothing is sent automatically."),
             _ => "OSKV  ·  © 2026 Sylvain Boily",
@@ -634,6 +646,7 @@ mod tests {
         assert_eq!(matching("API KEYS"), [Page::Keys]);
         assert_eq!(matching("OpenRouter"), [Page::Keys]);
         assert_eq!(matching("license MIT"), [Page::About]);
+        assert_eq!(matching("video call"), [Page::WhatsApp]);
         assert_eq!(matching("shortcut"), [Page::Personalize]);
         assert_eq!(matching("tokens"), [Page::Usage]);
         assert_eq!(matching("telemetry"), [Page::Settings]);

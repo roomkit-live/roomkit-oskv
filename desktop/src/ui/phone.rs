@@ -1,0 +1,466 @@
+//! A phone on WhatsApp in place of the microphone and of the screen.
+use super::*;
+use crate::whatsapp::{Event as LinkEvent, Line, Link, Offer, Phase, View};
+use roomkit_providers_whatsapp_personal::PendingText;
+
+// The message that carries an approval holds 1024 characters.
+const REVIEWABLE: usize = 900;
+
+/// The linked account, for as long as OSKV runs.
+pub(super) struct Phone {
+    pub(super) link: Link,
+    /// The last caller turned away, for the user to recognize and allow.
+    pub(super) refused: Option<String>,
+    questions: u64,
+}
+
+impl Phone {
+    pub(super) fn new(dir: std::path::PathBuf) -> Self {
+        Self {
+            link: Link::new(dir),
+            refused: None,
+            questions: 0,
+        }
+    }
+}
+
+/// The other end of the current call.
+pub(super) struct Remote {
+    line: Line,
+    caller: String,
+    /// The call was picked up and OSKV started to listen.
+    joined: bool,
+    question: Option<Question>,
+}
+
+impl Remote {
+    pub(super) fn new(line: Line, caller: String) -> Self {
+        Self {
+            line,
+            caller,
+            joined: false,
+            question: None,
+        }
+    }
+
+    pub(super) fn ringing(&self) -> bool {
+        !self.joined
+    }
+
+    pub(super) fn microphone(&self) -> std::sync::Arc<dyn roomkit::voice::AudioCaptureSource> {
+        self.line.microphone()
+    }
+}
+
+/// The message about one gesture. Its two buttons answer nothing else.
+struct Question {
+    gesture: Instant,
+    number: u64,
+    message: Message,
+}
+
+enum Message {
+    Sending(PendingText),
+    Sent,
+    /// Only the computer can answer.
+    Missing,
+}
+
+#[derive(Clone, Copy)]
+enum Answer {
+    Approve,
+    Cancel,
+}
+
+impl Question {
+    fn data(&self, answer: Answer) -> String {
+        let word = match answer {
+            Answer::Approve => "approve",
+            Answer::Cancel => "cancel",
+        };
+        format!("{word}:{}", self.number)
+    }
+
+    fn read(&self, data: &str) -> Option<Answer> {
+        [Answer::Approve, Answer::Cancel]
+            .into_iter()
+            .find(|answer| self.data(*answer) == data)
+    }
+
+    // A failed message leaves the approval to the computer.
+    fn check(&mut self) {
+        let Message::Sending(pending) = &self.message else {
+            return;
+        };
+        // The result can be read once.
+        if let Some((status, _)) = pending.poll() {
+            self.message = if status.starts_with("acknowledged") {
+                Message::Sent
+            } else {
+                crate::cause::note("whatsapp · approval", status);
+                Message::Missing
+            };
+        }
+    }
+}
+
+impl App {
+    /// Follow the saved settings: online, or not connected at all.
+    pub(super) fn connect_phone(&mut self) {
+        let settings = &self.preferences.whatsapp;
+        let account = settings.account.clone().filter(|_| settings.enabled);
+        if let Some(phone) = &mut self.phone
+            && !phone.link.unlinking()
+        {
+            phone.link.serve(account);
+        }
+    }
+
+    pub(super) fn save_whatsapp(&mut self, settings: crate::config::WhatsApp) -> Result<()> {
+        let mut preferences = self.preferences.clone();
+        preferences.whatsapp = settings.clone();
+        preferences.validate()?;
+        if let Some(profile) = &self.profile {
+            profile.save_preferences(&preferences)?;
+        }
+        self.preferences = preferences;
+        // Another page may be editing a copy of the same file.
+        self.draft.whatsapp = settings;
+        self.connect_phone();
+        let callers = &self.preferences.whatsapp.callers;
+        let remote = self.call.phone.as_ref();
+        if remote.is_some_and(|remote| !callers.contains(&remote.caller)) {
+            // A phone that lost its access does not finish its call.
+            self.cancel();
+        }
+        Ok(())
+    }
+
+    pub(super) fn poll_phone(&mut self) {
+        let Some(phone) = &mut self.phone else { return };
+        match phone.link.poll() {
+            Some(LinkEvent::Linked(account)) => {
+                let mut settings = self.preferences.whatsapp.clone();
+                settings.account = Some(account);
+                settings.enabled = true;
+                self.notice = self.save_whatsapp(settings).err();
+            }
+            Some(LinkEvent::Unlinked) => {
+                let mut settings = self.preferences.whatsapp.clone();
+                settings.account = None;
+                settings.enabled = false;
+                self.notice = self.save_whatsapp(settings).err();
+            }
+            None => {}
+        }
+        if let Some(offer) = self.phone.as_ref().and_then(|phone| phone.link.offer()) {
+            self.ringing(&offer);
+        }
+        self.poll_question();
+        self.poll_line();
+    }
+
+    fn ringing(&mut self, offer: &Offer) {
+        if !self.preferences.whatsapp.callers.contains(&offer.caller) {
+            if let Some(phone) = &mut self.phone {
+                phone.refused = Some(offer.caller.clone());
+            }
+            return;
+        }
+        let line = if offer.video {
+            self.phone_ready().and_then(|()| match &self.phone {
+                Some(phone) => phone.link.answer(offer),
+                None => Err("WhatsApp is not connected."),
+            })
+        } else {
+            Err("Call with video. OSKV does not answer voice calls.")
+        };
+        match line {
+            Ok(line) => self.join(Remote::new(line, offer.caller.clone())),
+            Err(reason) if !self.in_call() && self.turn.job.is_none() => {
+                self.caption.finish(tr(reason).into(), true);
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// Call one of the allowed phones, for instance before leaving the desk.
+    pub(super) fn dial(&mut self, number: String) -> Result<()> {
+        self.phone_ready()?;
+        let phone = self.phone.as_ref().ok_or("WhatsApp is not connected.")?;
+        let line = phone.link.dial(number.clone())?;
+        self.join(Remote::new(line, number));
+        Ok(())
+    }
+
+    // Name what is missing now. Nobody may be at the computer to repair it.
+    fn phone_ready(&mut self) -> Result<()> {
+        self.refresh_access();
+        self.speech_setup.refresh();
+        if self.in_call() {
+            Err("A call is already in progress.")
+        } else if self.readiness() != Readiness::Ready {
+            Err("Check the provider and the permissions before a WhatsApp call.")
+        } else if !self.speech_setup.available() {
+            Err("Set up voice input before a WhatsApp call.")
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn join(&mut self, remote: Remote) {
+        if self.page.is_settings() {
+            self.navigate(Page::Bar);
+        }
+        self.caption.clear();
+        self.call.phone = Some(remote);
+    }
+
+    fn poll_line(&mut self) {
+        let Some(remote) = &mut self.call.phone else {
+            return;
+        };
+        match remote.line.phase() {
+            Phase::Ringing => {}
+            Phase::Live => {
+                if !std::mem::replace(&mut remote.joined, true)
+                    && !self.call.muted
+                    && self.call.dictation.is_none()
+                {
+                    self.start_listening();
+                }
+                self.show_phone();
+            }
+            Phase::Ended => self.phone_hung_up(),
+        }
+    }
+
+    fn show_phone(&mut self) {
+        let screen = self.controls_desktop().then(|| self.video());
+        let view = self.phone_view();
+        if let Some(remote) = &self.call.phone {
+            remote.line.show(screen, view);
+        }
+    }
+
+    // Like the microphone: what was spoken stops, what was typed goes on.
+    fn phone_hung_up(&mut self) {
+        if self.turn.job.as_ref().is_some_and(|job| !job.spoken) {
+            self.end_call();
+        } else {
+            self.cancel();
+            self.caption
+                .finish(tr("WhatsApp call ended.").into(), false);
+        }
+    }
+
+    // OSKV's own windows are missing from the captures, so the phone needs
+    // their words and the target of the gesture under review.
+    fn phone_view(&self) -> View {
+        if let Some(prompt) = &self.turn.approval {
+            let question = self.call.phone.as_ref().and_then(|p| p.question.as_ref());
+            let hint = match question.map(|question| &question.message) {
+                Some(Message::Sending(_) | Message::Sent) => {
+                    tr("Approve or cancel in the WhatsApp chat.")
+                }
+                _ => tr("Approve or cancel on the computer."),
+            };
+            return View {
+                text: format!("{}\n{hint}", shorten(&prompt.request.label, 160)),
+                target: prompt.request.point,
+            };
+        }
+        let text = match self.caption.visible() {
+            "" if self.call.muted => tr("Muted"),
+            "" if self.turn.job.is_some() => tr("Working"),
+            "" if self.call.mic.is_none() => tr("Loading…"),
+            "" => tr("Listening"),
+            reply => reply,
+        };
+        View {
+            text: text.into(),
+            target: None,
+        }
+    }
+
+    // One message for each gesture under review. The spoken words never
+    // approve anything, on the phone as at the computer.
+    fn poll_question(&mut self) {
+        let pressed = self.phone.as_ref().and_then(|phone| phone.link.pressed());
+        if let Some(data) = pressed {
+            self.answered(&data);
+        }
+        let (Some(phone), Some(remote)) = (&mut self.phone, &mut self.call.phone) else {
+            return;
+        };
+        let Some(prompt) = &self.turn.approval else {
+            remote.question = None;
+            return;
+        };
+        let gesture = prompt.request.expires;
+        let ringing = remote.ringing();
+        match &mut remote.question {
+            Some(question) if question.gesture == gesture => question.check(),
+            _ if ringing => {}
+            _ => {
+                phone.questions += 1;
+                let mut question = Question {
+                    gesture,
+                    number: phone.questions,
+                    message: Message::Missing,
+                };
+                if let Some(text) = message(&prompt.request.label) {
+                    let buttons = [
+                        (tr("Approve"), question.data(Answer::Approve)),
+                        (tr("Cancel"), question.data(Answer::Cancel)),
+                    ];
+                    if let Ok(pending) = phone.link.ask(&remote.caller, text, buttons) {
+                        question.message = Message::Sending(pending);
+                    }
+                }
+                remote.question = Some(question);
+            }
+        }
+    }
+
+    pub(super) fn answered(&mut self, data: &str) {
+        let question = self.call.phone.as_ref().and_then(|p| p.question.as_ref());
+        let current = self.turn.approval.as_ref().map(|p| p.request.expires);
+        let answer = question
+            .filter(|question| Some(question.gesture) == current)
+            .and_then(|question| question.read(data));
+        match answer {
+            Some(Answer::Approve) => self.accept(),
+            Some(Answer::Cancel) => self.decline(),
+            None => {}
+        }
+    }
+}
+
+/// The whole gesture, or nothing. A cut text is not reviewable.
+fn message(label: &str) -> Option<String> {
+    let hint = tr("This request expires in 30 seconds.");
+    (label.chars().count() <= REVIEWABLE).then(|| format!("{label}\n\n{hint}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::whatsapp::TestPeer;
+
+    const CALLER: &str = "+14185550123";
+
+    fn call(phase: Phase) -> (App, TestPeer) {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        app.phone = Some(Phone::new(std::path::PathBuf::new()));
+        let (line, peer) = Line::test(phase);
+        app.join(Remote::new(line, CALLER.into()));
+        (app, peer)
+    }
+
+    fn review(app: &mut App, ctx: &Context) {
+        app.turn.job = Some(Job::demo("Send".into()));
+        while app.turn.approval.is_none() {
+            app.poll_job(ctx);
+        }
+        app.poll_phone();
+    }
+
+    fn painted() -> Context {
+        let ctx = Context::default();
+        setup(&ctx);
+        let _ = ctx.run(RawInput::default(), |_| {});
+        ctx
+    }
+
+    #[test]
+    fn oskv_listens_once_the_phone_picks_up_and_every_hang_up_reaches_it() {
+        let (mut app, peer) = call(Phase::Ringing);
+        app.poll_phone();
+        assert!(app.in_call() && !app.call.simulated);
+        peer.set(Phase::Live);
+        app.poll_phone();
+        assert!(app.call.simulated);
+        assert_eq!(peer.view().text, tr("Loading…"));
+        assert!(!peer.sees_the_screen(), "the demo never captures");
+        // Muting keeps the line, and does not start to listen again.
+        app.toggle_mute();
+        app.poll_phone();
+        assert!(app.call.muted && !app.call.simulated && !peer.hung_up());
+        assert_eq!(peer.view().text, tr("Muted"));
+        app.toggle_mute();
+        assert!(app.call.simulated && !peer.hung_up());
+        app.cancel();
+        assert!(peer.hung_up() && !app.in_call());
+    }
+
+    #[test]
+    fn the_end_of_the_call_stops_spoken_work_only() {
+        for spoken in [true, false] {
+            let (mut app, peer) = call(Phase::Live);
+            app.poll_phone();
+            let mut job = Job::demo("Send".into());
+            job.spoken = spoken;
+            app.turn.job = Some(job);
+            peer.set(Phase::Ended);
+            app.poll_phone();
+            assert!(!app.in_call());
+            assert_eq!(app.turn.job.is_some(), !spoken);
+        }
+    }
+
+    #[test]
+    fn a_removed_phone_is_hung_up_at_once() {
+        let (mut app, peer) = call(Phase::Live);
+        let mut settings = crate::config::WhatsApp::default();
+        settings.allow(CALLER).unwrap();
+        settings.allow("+14185550177").unwrap();
+        app.save_whatsapp(settings.clone()).unwrap();
+        assert!(!peer.hung_up());
+        settings.callers.retain(|caller| caller != CALLER);
+        app.save_whatsapp(settings).unwrap();
+        assert!(peer.hung_up() && !app.in_call());
+    }
+
+    #[test]
+    fn the_buttons_answer_the_gesture_they_came_with() {
+        let ctx = painted();
+        let (mut app, peer) = call(Phase::Live);
+        app.poll_phone();
+        review(&mut app, &ctx);
+        let shown = peer.view();
+        assert!(
+            shown
+                .text
+                .contains(&app.turn.approval.as_ref().unwrap().request.label)
+        );
+        // Offline, the message fails and the prompt stays on the computer.
+        assert!(
+            shown
+                .text
+                .ends_with(tr("Approve or cancel on the computer."))
+        );
+
+        for stale in ["approve:0", "approve:2", "approve", "yes", ""] {
+            app.answered(stale);
+            assert!(app.turn.approval.is_some(), "{stale}");
+        }
+        app.answered("cancel:1");
+        assert!(app.turn.approval.is_none() && app.turn.job.is_none());
+        assert!(app.in_call(), "declining keeps the call");
+
+        // The second gesture has its own number.
+        review(&mut app, &ctx);
+        app.answered("approve:1");
+        assert!(app.turn.approval.is_some());
+        app.answered("approve:2");
+        assert!(app.turn.approval.is_none() && app.turn.job.is_some());
+    }
+
+    #[test]
+    fn a_gesture_too_long_for_the_message_is_reviewed_on_the_computer() {
+        assert!(message(&"é".repeat(REVIEWABLE)).is_some());
+        assert!(message(&"é".repeat(REVIEWABLE + 1)).is_none());
+        assert!(message(&"é".repeat(REVIEWABLE)).unwrap().chars().count() <= 1024);
+    }
+}

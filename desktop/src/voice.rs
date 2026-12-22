@@ -36,10 +36,8 @@ impl Drop for Mic {
     }
 }
 impl Mic {
-    pub fn start() -> Result<Self> {
-        Self::open(crate::providers::microphone()?)
-    }
-    fn open(source: Arc<dyn AudioCaptureSource>) -> Result<Self> {
+    /// Listen to the local microphone or to the phone of a WhatsApp call.
+    pub fn open(source: Arc<dyn AudioCaptureSource>) -> Result<Self> {
         let (tx, input) = mpsc::sync_channel(64);
         let subscription = source
             .subscribe(

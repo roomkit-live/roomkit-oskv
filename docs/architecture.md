@@ -6,6 +6,8 @@ The desktop application owns the user experience, the current task and consent. 
 | --- | --- |
 | Provider construction, model selection, speech paths and key lookup | `desktop/src/providers.rs`, `config.rs` and `speech_setup.rs` |
 | Audio device, channel conversion and resampling | RoomKit Providers `LocalMicSource` via `AudioCaptureSource` |
+| WhatsApp account, call signaling, encryption and media transport | RoomKit Providers `Session` in `roomkit-providers-whatsapp-personal` |
+| Linked account, allowed callers, call picture and approval messages | OSKV `whatsapp/` and `ui/phone.rs` |
 | Utterance boundaries, silence, corrections and turn timing | OSKV `voice.rs`, `intent.rs` and `dictation/` |
 | Partial and final recognition | RoomKit `StreamingSttAdapter` with `MlxAudioSttProvider` on macOS or `TranscribeCppSttProvider` on Linux and Windows |
 | Browser sign-in, token rotation, plan catalog and revocation | RoomKit Auth `ChatGpt` via `desktop/src/chatgpt.rs` |
@@ -70,6 +72,16 @@ The pointer and reply are layered Win32 windows that let clicks through, stay ou
 3. Text and speech use the same planner. Its input includes the current command, the latest screen and input receipts. Voice also carries up to eight recent successful exchanges in the open conversation. A muted or closed microphone drops that history.
 4. A proposal needs one complete allowed tool call and a matching terminal event. An interrupted stream cannot produce a gesture. The planner never calls native input directly.
 5. The writer checks the target and any required approval. The driver rechecks the foreground process and the host's target condition before delivery. A fresh frame records the effect. Progress can continue across many decisions. Repeated cycles or an unchanged wait cause a pause.
+
+## A phone in place of the microphone
+
+`whatsapp.rs` keeps one RoomKit session open for the linked account, because each session locks the device. It moves between offline, pairing, online and unlinking without blocking the UI. `ui/phone.rs` checks each video offer against the allowed callers before it answers.
+
+A call becomes a `Line`. It implements `AudioCaptureSource`, so `Mic`, the speech detector and the dictation run unchanged on the voice of the caller. WhatsApp sends no audio while the phone is muted, and the line fills the gap with silence. The `Line` belongs to `Call`, so everything that ends a voice call also hangs up the phone.
+
+The picture comes from the `LiveScreen` that the planner reads, which stays open for the call. Captures on macOS and Windows omit OSKV's own windows. The picture therefore adds the reply, the state or the gesture under review with the RoomKit text overlay, and a ring at the target. It is scaled to 1280 × 720 at most and encoded as H.264 with OpenH264, built from source, because the FFmpeg encoder of RoomKit Providers needs libraries that the app does not ship. A refused picture or a request from the phone restarts from a complete one.
+
+An approval still goes through the single-use reply of its prompt. For a caller, OSKV also sends a message with two buttons that carry the number of that gesture. RoomKit accepts one press per message, from the chat that received it. OSKV compares the number with the gesture on screen before it answers the prompt.
 
 ## Desktop input
 

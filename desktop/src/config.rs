@@ -1,6 +1,7 @@
 //! Secrets never enter the preferences file, CLI arguments or diagnostics.
 mod connections;
 mod store;
+mod whatsapp;
 use crate::cause::logged;
 pub use connections::{Connection, ConnectionId, Preset, validate_compatible_model};
 use directories::ProjectDirs;
@@ -12,6 +13,7 @@ use std::{
     path::PathBuf,
 };
 pub use store::Damaged;
+pub use whatsapp::{WhatsApp, dialable, masked};
 use zeroize::Zeroizing;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -176,6 +178,8 @@ pub struct Preferences {
     /// commands only. No setting shows it either.
     #[serde(skip_serializing_if = "is_zero")]
     pub plan: u8,
+    #[serde(skip_serializing_if = "WhatsApp::is_unused")]
+    pub whatsapp: WhatsApp,
     // Older OSKV builds rewrite preferences.json and drop fields they
     // don't know. Read the original inline format but save profiles separately.
     #[serde(flatten, skip_serializing)]
@@ -196,6 +200,7 @@ impl Default for Preferences {
             telemetry: false,
             finish: false,
             plan: 0,
+            whatsapp: WhatsApp::default(),
             connections: Connections::default(),
             extra: Default::default(),
         }
@@ -231,7 +236,7 @@ impl Preferences {
         if self.instructions.chars().count() > INSTRUCTION_LIMIT {
             return Err("Instructions are too long.");
         }
-        Ok(())
+        self.whatsapp.validate()
     }
 }
 
@@ -300,6 +305,11 @@ mod tests {
             effort: Effort::High,
             telemetry: true,
             instructions: "Be brief.\nUse an informal tone.".into(),
+            whatsapp: WhatsApp {
+                enabled: true,
+                account: Some("14185550100".into()),
+                callers: vec!["+14185550123".into(), "12025550199@lid".into()],
+            },
             ..Preferences::default()
         };
         prefs.write(&dir).unwrap();

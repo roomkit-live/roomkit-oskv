@@ -242,6 +242,7 @@ impl App {
         if !self.available() {
             self.call.mic = None;
             self.call.dictation = None;
+            self.call.phone = None;
             return;
         }
         if let Some(dictation) = &mut self.call.dictation {

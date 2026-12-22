@@ -44,7 +44,7 @@ fn open_folder(dir: &std::path::Path) -> bool {
 fn meta() -> String {
     format!("OSKV {}\n{}", version(), system())
 }
-fn switch(ui: &mut Ui, toggle: Rect, name: &str, on: bool) -> bool {
+pub(super) fn switch(ui: &mut Ui, toggle: Rect, name: &str, on: bool) -> bool {
     let track = Rect::from_center_size(toggle.right_center() - vec2(40., 0.), vec2(39., 22.));
     let res = hit(ui, toggle.shrink(2.), name, name);
     ui.painter()

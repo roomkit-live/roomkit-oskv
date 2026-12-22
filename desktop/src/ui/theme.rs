@@ -165,6 +165,7 @@ pub enum Icon {
     Info,
     Message,
     Lock,
+    Phone,
 }
 pub fn icon(ui: &Ui, at: Pos2, kind: Icon, color: Color32, size: f32) {
     use Icon::*;
@@ -302,6 +303,10 @@ pub fn icon(ui: &Ui, at: Pos2, kind: Icon, color: Color32, size: f32) {
                 (19., 10.),
             ]);
             path(&[(12., 19.), (12., 22.)]);
+        }
+        Phone => {
+            outline(6., 2., 12., 20., 3.);
+            path(&[(10.5, 18.5), (13.5, 18.5)]);
         }
         Chevron => path(&[(9., 5.), (16., 12.), (9., 19.)]),
         Back => path(&[(15., 5.), (8., 12.), (15., 19.)]),

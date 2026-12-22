@@ -9,11 +9,17 @@ pub(super) struct Call {
     // The demo shows a call without a microphone.
     pub(super) simulated: bool,
     pub(super) muted: bool,
+    // A phone on WhatsApp replaces the local microphone. Dropping it hangs up.
+    pub(super) phone: Option<phone::Remote>,
 }
 
 impl Call {
     pub(super) fn active(&self) -> bool {
-        self.dictation.is_some() || self.mic.is_some() || self.simulated || self.muted
+        self.dictation.is_some()
+            || self.mic.is_some()
+            || self.simulated
+            || self.muted
+            || self.phone.is_some()
     }
 
     pub(super) fn speaking(&self) -> bool {
@@ -79,6 +85,7 @@ impl App {
             self.call.mic = None;
             self.call = Call {
                 muted: true,
+                phone: self.call.phone.take(),
                 ..Call::default()
             };
             self.turn.avoid = None;
@@ -185,7 +192,11 @@ impl App {
             && let Some(session) = &mut self.call.dictation
             && session.ready()?
         {
-            self.call.mic = Some(Mic::start()?);
+            let source = match &self.call.phone {
+                Some(phone) => phone.microphone(),
+                None => crate::providers::microphone()?,
+            };
+            self.call.mic = Some(Mic::open(source)?);
             self.recording.trace.mark("mic.listening");
         }
         Ok(())

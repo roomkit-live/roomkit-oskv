@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Call OSKV on WhatsApp to control the computer from your phone. It answers video calls from the phones you allow, shows the screen and takes spoken requests. Gestures that need approval arrive as a message with two buttons. Link a second WhatsApp account in **Settings → WhatsApp**. See [WhatsApp calls](docs/whatsapp.md) for the risks.
 - When something fails, OSKV now writes the technical cause on its error output, for example a refused screen share or a timeout, even without the debug launcher. The lines start with `OSKV failure` and hold no private content.
 - On macOS, **Repair** now reinstalls the private voice runtime when the voice test fails with complete files. **Retry** kept the damaged runtime and failed again.
 - The macOS microphone and screen recording prompts now say that data goes to the provider selected in Settings. They named OpenAI only.

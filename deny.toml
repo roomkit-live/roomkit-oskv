@@ -53,4 +53,6 @@ allow-git = [
     "https://github.com/roomkit-live/roomkit-rs",
     "https://github.com/roomkit-live/roomkit-providers",
     "https://github.com/roomkit-live/roomkit-tools",
+    # The WhatsApp protocol, pinned by RoomKit Providers.
+    "https://github.com/sboily/whatsapp-rust",
 ]
