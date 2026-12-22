@@ -73,7 +73,7 @@ OSKV applies the standard API price in RoomKit's bundled model catalog to each r
 
 **Settings → General → Diagnostics → Local telemetry** is off by default. Turn it on before a session and turn it off to finish the file. **Open telemetry folder** shows the private JSONL files in `~/Library/Logs/OSKV/telemetry/`. The setting survives a restart. Each launch while enabled starts a new file. Delete old files in Finder when you are done.
 
-Telemetry stays on this Mac. It records timings, gesture types, model IDs, access types, token counts, estimated costs, the build, the platform and whether gesture review was on. It excludes audio, screenshots, coordinates, typed text, transcripts and keys. It runs independently of the debug launcher.
+Telemetry stays on this Mac. It records timings, gesture types, model IDs, access types, token counts, estimated costs, reasoning effort, the build, the platform and whether gesture review was on. It excludes audio, screenshots, coordinates, typed text, transcripts and keys. It runs independently of the debug launcher.
 
 From a source checkout, run `python3 scripts/telemetry.py` for the latest session. Add `--timeline` for individual stages or pass a file path to select a session. See [how to read the timings](docs/telemetry.md).
 

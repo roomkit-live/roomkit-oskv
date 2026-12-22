@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Local telemetry now records the reasoning effort of each model request next to its model and token counts.
 - On Linux, local telemetry now goes to `~/.local/state/oskv/telemetry` beside the debug logs, instead of `~/Library/Logs/OSKV/telemetry`. Earlier files stay where they are.
 - Local telemetry files now name the build, the platform and whether gesture review was on, so traces from two builds can be compared. `scripts/telemetry.py` still reads older files.
 - The bar stays the same size while OSKV listens and works. The microphone and hang-up controls stay in place.

@@ -253,11 +253,12 @@ impl Trace {
         counts: crate::usage::Counts,
         provider: &dyn roomkit_ai::DynAiProvider,
         access: crate::usage::Access,
+        effort: crate::config::Effort,
     ) {
         if self.sink.is_none() && self.meter.is_none() {
             return;
         }
-        let usage = counts.sample(provider, access, self.preview);
+        let usage = counts.sample(provider, access, effort, self.preview);
         if self.sink.is_some() {
             self.emit(
                 Instant::now(),

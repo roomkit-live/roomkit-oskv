@@ -325,7 +325,12 @@ impl Planner {
             .map_err(|_| INTERRUPTED)?
         }));
         drop(span);
-        trace.account(counts, self.client.provider.as_ref(), self.client.access);
+        trace.account(
+            counts,
+            self.client.provider.as_ref(),
+            self.client.access,
+            self.client.effort(),
+        );
         trace.mark(match &result {
             Ok(Decision::Act(..) | Decision::Confirm(..)) => "llm.proposal",
             Ok(Decision::Done(_)) => "llm.reply",

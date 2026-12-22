@@ -217,6 +217,8 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
     let sample = &samples[0]["usage"];
     assert_eq!(sample["model"], DEFAULT_MODEL);
     assert_eq!(sample["access"], "chat_gpt");
+    // The fixture server checks that this effort is the one sent.
+    assert!(samples.iter().all(|s| s["usage"]["effort"] == "low"));
     assert_eq!(sample["input_tokens"], 4);
     assert_eq!(sample["cache_read_input_tokens"], 8);
     assert_eq!(sample["output_tokens"], 5);
@@ -260,14 +262,21 @@ fn api_key_mode_still_uses_the_same_responses_planner() {
         )
         .unwrap()
     };
+    let logs = tempfile::tempdir().unwrap();
+    let recording = crate::telemetry::Recording::in_dir(logs.path(), Default::default()).unwrap();
     let planner = Planner::new(
         Client::new(Arc::new(client), Access::Api).with_effort(Effort::High),
-        Command::Text("Open the menu".into(), Default::default()),
+        Command::Text("Open the menu".into(), recording.trace.turn("text")),
     );
     let frame = image::RgbImage::new(12, 12);
     assert!(
         matches!(planner.decide(&frame, |_| Ok(())), Ok(Decision::Act(_, actions)) if actions[0].kind()=="right_click")
     );
+    drop(recording);
+    let rows = crate::telemetry::read_test_session(logs.path());
+    let usage = rows.iter().find(|r| r["event"] == "llm.usage").unwrap();
+    // The fixture server checks that the request asked for high effort.
+    assert_eq!(usage["usage"]["effort"], "high");
 }
 
 #[test]

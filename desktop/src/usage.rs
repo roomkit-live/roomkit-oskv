@@ -30,6 +30,7 @@ pub struct Counts {
 pub struct Sample {
     model: String,
     access: Access,
+    effort: crate::config::Effort,
     preview: bool,
     reported: bool,
     input_tokens: u64,
@@ -39,7 +40,13 @@ pub struct Sample {
 }
 
 impl Counts {
-    pub fn sample(&self, provider: &dyn DynAiProvider, access: Access, preview: bool) -> Sample {
+    pub fn sample(
+        &self,
+        provider: &dyn DynAiProvider,
+        access: Access,
+        effort: crate::config::Effort,
+        preview: bool,
+    ) -> Sample {
         let model = provider.dyn_model_name();
         let count = |key: &str| self.counters.get(key).and_then(|v| v.as_u64());
         let input = count("input_tokens");
@@ -71,6 +78,7 @@ impl Counts {
                 String::new()
             },
             access,
+            effort,
             preview,
             reported,
             estimated_usd,
@@ -318,6 +326,7 @@ impl Drop for Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Effort;
     use crate::telemetry::Trace;
     use roomkit_providers_openai::{OpenAi, OpenAiConfig};
 
@@ -352,10 +361,10 @@ mod tests {
                 .counters
                 .insert("cache_creation_input_tokens".into(), 200.into());
             let mut report = Report::default();
-            report.record(&request.sample(&provider, Access::Api, false));
+            report.record(&request.sample(&provider, Access::Api, Effort::Low, false));
             assert_eq!(report.0[0].total.tokens(), 1800);
             request.finished = false;
-            report.record(&request.sample(&provider, Access::Api, true));
+            report.record(&request.sample(&provider, Access::Api, Effort::Low, true));
             let total = &report.0[0].total;
             assert_eq!((total.calls, total.reported, total.priced), (2, 1, 1));
             assert!((total.usd - expected).abs() < 1e-12);
@@ -366,8 +375,8 @@ mod tests {
     #[test]
     fn charge_each_request_individually_and_distinguish_missing_prices() {
         let model = provider("gpt-6.1-terra");
-        let normal = counts(200_000, 72_000, 40).sample(&model, Access::Api, false);
-        let long = counts(200_001, 72_000, 40).sample(&model, Access::Api, false);
+        let normal = counts(200_000, 72_000, 40).sample(&model, Access::Api, Effort::Low, false);
+        let long = counts(200_001, 72_000, 40).sample(&model, Access::Api, Effort::Low, false);
         assert!((normal.estimated_usd.unwrap() - 0.2038).abs() < 1e-12);
         assert!((long.estimated_usd.unwrap() - 0.407502).abs() < 1e-12);
         let mut report = Report::default();
@@ -375,12 +384,16 @@ mod tests {
         report.record(&long);
         assert_eq!(report.0[0].total.tokens(), 544_081);
         assert!((report.0[0].total.usd - 0.611302).abs() < 1e-12);
-        let unknown =
-            counts(130, 20, 4).sample(&provider("not-in-the-catalog"), Access::Api, false);
+        let unknown = counts(130, 20, 4).sample(
+            &provider("not-in-the-catalog"),
+            Access::Api,
+            Effort::Low,
+            false,
+        );
         assert!(unknown.reported && unknown.estimated_usd.is_none());
         let mut partial = counts(4, 5, 6);
         partial.finished = false;
-        let sample = partial.sample(&model, Access::Api, true);
+        let sample = partial.sample(&model, Access::Api, Effort::Low, true);
         assert!(!sample.reported && sample.estimated_usd.is_none());
         assert_eq!(sample.input_tokens, 4);
         assert!(!serde_json::to_string(&sample).unwrap().contains("private"));
@@ -397,17 +410,19 @@ mod tests {
         let text = trace.turn("text");
         // History only starts on explicit opt-in.
         text.request("llm.full")
-            .account(counts(100, 0, 10), &model, Access::Api);
+            .account(counts(100, 0, 10), &model, Access::Api, Effort::Low);
         ledger.sender.send(Message::Enable).unwrap();
         thread::scope(|scope| {
             for kind in ["llm.preview", "llm.full", "llm.control"] {
                 let request = voice.request(kind);
                 let model = &model;
-                scope.spawn(move || request.account(counts(100, 10, 5), model, Access::ChatGpt));
+                scope.spawn(move || {
+                    request.account(counts(100, 10, 5), model, Access::ChatGpt, Effort::Low)
+                });
             }
         });
         text.request("llm.full")
-            .account(Counts::default(), &model, Access::Api);
+            .account(Counts::default(), &model, Access::Api, Effort::Low);
         drop(ledger);
         let path = dir.path().join("usage.json");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -441,7 +456,8 @@ mod tests {
         let path = tmp.path().join("usage.json");
         let mut state = State::default();
         let date = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
-        let sample = counts(30, 1, 4).sample(&provider("gpt-6.1-terra"), Access::Api, false);
+        let sample =
+            counts(30, 1, 4).sample(&provider("gpt-6.1-terra"), Access::Api, Effort::Low, false);
         state.apply(Message::Request(sample.clone()), date, &path);
         assert!(!path.exists());
         state.apply(Message::Enable, date, &path);

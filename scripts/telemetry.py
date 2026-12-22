@@ -239,7 +239,8 @@ def timeline(rows):
             u = r["usage"]
             cost = u["estimated_usd"]
             price = f"${cost:.8f}" if cost is not None else "—"
-            extra = (f"{u['model']} {u['access']}  in {u['input_tokens']}  "
+            effort = f" effort {u['effort']}" if "effort" in u else ""
+            extra = (f"{u['model']} {u['access']}{effort}  in {u['input_tokens']}  "
                      f"cached {u['cache_read_input_tokens']}  out {u['output_tokens']}  USD {price}")
         print(f"{ms(a):>10} {ms(b):>10} {ms(r.get('duration_us')):>10} "
               f"{r['turn']:>6} {r['request']:>9}   {r['event']} {extra}")

@@ -59,6 +59,10 @@ impl Client {
         }
     }
 
+    pub fn effort(&self) -> Effort {
+        self.effort
+    }
+
     fn with_effort(mut self, effort: Effort) -> Self {
         self.effort = effort;
         self
