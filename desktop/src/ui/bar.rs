@@ -178,6 +178,8 @@ impl App {
             status,
             if self.turn.queued.is_some() {
                 tr("Next +1")
+            } else if self.turn.caller.is_some() {
+                tr("Agent")
             } else {
                 tr("Working")
             },
@@ -278,7 +280,7 @@ impl App {
                 .margin(0)
                 .vertical_align(Align::Center)
                 .hint_text(RichText::new(placeholder).color(MUTED))
-                .char_limit(2048)
+                .char_limit(crate::planner::COMMAND_LIMIT)
                 .desired_width(input.width())
                 .frame(false),
         );

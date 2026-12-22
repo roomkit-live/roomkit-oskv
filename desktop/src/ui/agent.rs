@@ -1,0 +1,186 @@
+//! The commands of an agent, received by `mcp.rs`. Each one runs like a typed
+//! command, with the same checks and the same approvals.
+use super::*;
+use crate::mcp::Call;
+
+const BUSY: &str = "OSKV is in use. Try again when it is free.";
+
+impl App {
+    /// Start the next command of the agent, and leave with it.
+    pub(super) fn poll_agent(&mut self, ctx: &Context) {
+        if self.turn.caller.as_ref().is_some_and(Call::abandoned) {
+            self.finish(Err("Command cancelled."));
+        }
+        let controls = self.controls_desktop();
+        let Some(inbox) = &mut self.agent else {
+            return;
+        };
+        match inbox.poll() {
+            Ok(call) if call.abandoned() => {}
+            // Linux restores the access of an earlier run just after the start.
+            Ok(call) if controls && platform::access_pending() => inbox.put_back(call),
+            Ok(call) => self.run_for_agent(call),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.agent = None;
+                self.cancel();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn run_for_agent(&mut self, call: Call) {
+        if let Some(reason) = self.agent_refusal() {
+            call.finish(Err(reason));
+            return;
+        }
+        let trace = self.command_trace().turn("text");
+        self.submit(Command::Text(call.command.clone(), trace));
+        self.turn.caller = Some(call);
+    }
+
+    // The person at the computer comes first: never replace a command, a call,
+    // a draft or an open page.
+    fn agent_refusal(&mut self) -> Option<&'static str> {
+        if self.turn.job.is_some() || self.in_call() || !self.text.is_empty() {
+            return Some(BUSY);
+        }
+        if self.page == Page::Bar && self.available() {
+            return None;
+        }
+        Some(match self.readiness() {
+            Readiness::Ready => {
+                "The settings of OSKV are open. Ask the user to return to the bar, then try again."
+            }
+            Readiness::DamagedSettings => {
+                "OSKV cannot read its settings. Ask the user to repair them in its window."
+            }
+            Readiness::MissingCredentials => {
+                "OSKV has no usable model provider. Ask the user to set one up in its window."
+            }
+            Readiness::MissingAccess => {
+                "OSKV cannot control the desktop. Ask the user to allow it in its window."
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{mcp::Inbox, session::Event};
+    use tokio::sync::oneshot::error::TryRecvError as Unanswered;
+
+    fn app(inbox: Inbox) -> App {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        app.agent = Some(inbox);
+        app
+    }
+
+    fn approval(app: &App) -> Approval {
+        match app.turn.job.as_ref().unwrap().events.recv() {
+            Ok(Event::Approval(request)) => request,
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn a_command_waits_for_the_person_and_returns_the_reply_shown() {
+        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        let ctx = Context::default();
+        app.poll_agent(&ctx);
+        let request = approval(&app);
+        assert_eq!(request.label, "Open the note");
+        app.poll_agent(&ctx);
+        assert_eq!(outcome.try_recv(), Err(Unanswered::Empty));
+        request.reply.send(()).unwrap();
+        let Ok(Event::Finished(Ok(Outcome::Reply(reply)))) =
+            app.turn.job.as_ref().unwrap().events.recv()
+        else {
+            panic!()
+        };
+        app.finish(Ok(reply.clone()));
+        assert_eq!(outcome.try_recv(), Ok(Ok(reply)));
+        assert!(app.turn.caller.is_none());
+    }
+
+    #[test]
+    fn a_failed_or_stopped_command_never_leaves_the_agent_waiting() {
+        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        app.poll_agent(&Context::default());
+        app.decline();
+        assert_eq!(outcome.try_recv(), Ok(Err("Gesture cancelled.")));
+
+        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        app.agent = Some(inbox);
+        app.poll_agent(&Context::default());
+        app.cancel();
+        assert_eq!(outcome.try_recv(), Err(Unanswered::Closed));
+    }
+
+    #[test]
+    fn a_cancellation_by_the_agent_revokes_the_approval() {
+        let (_calls, inbox, outcome) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        app.poll_agent(&Context::default());
+        let request = approval(&app);
+        drop(outcome);
+        app.poll_agent(&Context::default());
+        assert!(app.turn.job.is_none() && app.turn.caller.is_none());
+        // The worker has gone, or ends without a gesture.
+        let _ = request.reply.send(());
+        assert_eq!(app.page, Page::Bar);
+    }
+
+    #[test]
+    fn a_command_never_replaces_what_the_person_is_doing() {
+        type Activity = fn(&mut App);
+        let activities: [Activity; 4] = [
+            |app| app.submit(Command::Text("typed".into(), Default::default())),
+            |app| app.voice(),
+            |app| app.text = "draft".into(),
+            |app| app.navigate(Page::Settings),
+        ];
+        for activity in activities {
+            let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+            let mut app = app(inbox);
+            activity(&mut app);
+            let before = (app.page, app.text.clone(), app.in_call());
+            let job = app.turn.job.is_some();
+            app.poll_agent(&Context::default());
+            assert!(matches!(outcome.try_recv(), Ok(Err(_))));
+            assert!(app.turn.caller.is_none());
+            assert_eq!(app.turn.job.is_some(), job);
+            assert_eq!((app.page, app.text.clone(), app.in_call()), before);
+        }
+    }
+
+    #[test]
+    fn a_missing_setup_is_shown_to_the_person_and_explained_to_the_agent() {
+        let (_calls, inbox, mut outcome) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        app.damaged = Some(Damaged {
+            files: vec!["preferences.json"],
+            connections: false,
+        });
+        app.poll_agent(&Context::default());
+        assert_eq!(app.page, Page::Repair);
+        assert!(app.turn.job.is_none());
+        assert!(outcome.try_recv().unwrap().unwrap_err().contains("repair"));
+    }
+
+    #[test]
+    fn the_window_closes_with_the_agent() {
+        let (calls, inbox, _outcome) = Inbox::test("Open the note");
+        let mut app = app(inbox);
+        let ctx = Context::default();
+        app.poll_agent(&ctx);
+        drop(calls);
+        let mut output = ctx.run(RawInput::default(), |ctx| app.poll_agent(ctx));
+        assert!(app.turn.job.is_none() && app.agent.is_none());
+        let window = output.viewport_output.remove(&ViewportId::ROOT).unwrap();
+        assert!(window.commands.contains(&ViewportCommand::Close));
+    }
+}

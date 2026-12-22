@@ -1,3 +1,4 @@
+mod agent;
 mod approval;
 mod bar;
 #[cfg(all(test, target_os = "linux"))]
@@ -101,6 +102,8 @@ pub struct App {
     call: Call,
     phone: Option<phone::Phone>,
     turn: Turn,
+    /// Set when an agent started OSKV.
+    agent: Option<crate::mcp::Inbox>,
     video: Option<crate::frames::LiveScreen>,
     cursor: Option<overlay::Cursor>,
     caption: Caption,
@@ -114,9 +117,11 @@ impl App {
         profile: Option<Profile>,
         page: Page,
         front: Option<i32>,
+        agent: Option<crate::mcp::Inbox>,
     ) -> Self {
         setup(&cc.egui_ctx);
         let mut app = Self::initialize(profile, page, front, None);
+        app.agent = agent;
         app.cursor = overlay::Cursor::new(cc);
         platform::register(cc, app.page == Page::Bar);
         if !app.demo() {
@@ -173,6 +178,7 @@ impl App {
             call: Call::default(),
             phone,
             turn: Turn::default(),
+            agent: None,
             video: None,
             cursor: None,
             caption: Caption::default(),
@@ -297,6 +303,7 @@ impl App {
         self.target = front.or(self.target);
         self.recover_focus(ctx, front);
         self.poll_shortcuts();
+        self.poll_agent(ctx);
         if self.turn.planning.is_some() && self.turn.planning != platform::front() {
             self.invalidate_lookahead();
         }

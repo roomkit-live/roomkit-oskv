@@ -54,6 +54,8 @@ pub struct PlanStep {
     pub request: Option<Confirmation>,
 }
 
+/// The characters of a command that was not spoken.
+pub const COMMAND_LIMIT: usize = 2048;
 const HANG_UP: &str = "end_voice_session";
 const PLAN: &str = "plan";
 /// The most steps a plan can have, whatever the preferences say.

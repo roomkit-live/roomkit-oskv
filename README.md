@@ -96,6 +96,25 @@ Source builds can answer a WhatsApp video call from your phone. This is experime
 - Say “stop” or “wait” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
 - Voice context covers up to eight recent successful exchanges, including the full replies shown. Details visible only on a previous screen may need to be checked again. Muting or hanging up clears this context. Local preferences and saved connections persist.
 
+## Let an agent use OSKV
+
+This is experimental and built from source. `oskv mcp` is an [MCP](https://modelcontextprotocol.io/) server on stdio with one tool, `control_desktop`. An agent sends a command in plain words, such as “Open TextEdit and write a two-line welcome note”. OSKV carries it out like a command typed in the bar and returns its reply.
+
+Set up a provider and desktop access in OSKV first. On macOS, build the local app with `./scripts/bundle.sh --local`. On Linux and Windows, run `cargo build --release --locked` so the first start is quick. Then add the server to your agent, for example Claude Code:
+
+```sh
+claude mcp add oskv -- "$PWD/oskv" mcp
+```
+
+Other clients take the same command, with the full path of the `oskv` launcher and `mcp` as its only argument.
+
+- The bar opens at the first command, not when the agent starts. It shows **Agent** while a command runs, and closes when the agent disconnects.
+- **Review every gesture** and the approval of sensitive actions apply as usual. Only you can approve, on screen. The stop button ends the command and tells the agent.
+- Quit OSKV before an agent uses it. Only one copy can run, and the agent gets an error if yours is open.
+- OSKV runs one command at a time and refuses another while it works, listens or shows its settings. Each command stands alone, without memory of the previous ones.
+- A command can take minutes. If your client has a short tool timeout, raise it. A cancelled command stops.
+- On macOS, OSKV uses the permissions of the application that runs the agent, such as your terminal. Allow Screen Recording and Accessibility for it.
+
 ## Check model usage and cost
 
 Open **Settings → Usage and cost** to see token counts and an estimate in USD since launch. The page works with timing logs turned off. It separates uncached input, cached input and output. The voice preview subtotal shows how much of the total came from early requests, including those that never produced a gesture.

@@ -97,6 +97,11 @@ pub fn access() -> (bool, bool) {
     (access.screen, access.input)
 }
 
+/// Whether the system is still asking the user, or restoring an earlier grant.
+pub fn access_pending() -> bool {
+    DESKTOP.access().pending
+}
+
 /// What to do in the dialog that shares the screen on Linux.
 #[cfg(target_os = "linux")]
 pub fn access_hint() -> &'static str {

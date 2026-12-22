@@ -4825,6 +4825,7 @@ dependencies = [
  "pulldown-cmark",
  "qrcode",
  "reqwest",
+ "rmcp",
  "roomkit",
  "roomkit-ai",
  "roomkit-auth 0.2.0",
@@ -5668,8 +5669,10 @@ dependencies = [
  "indexmap",
  "jiff 1.1.1",
  "libc",
+ "pastey",
  "percent-encoding",
  "pin-project-lite",
+ "schemars",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -5680,6 +5683,7 @@ dependencies = [
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]

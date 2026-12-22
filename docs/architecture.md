@@ -21,6 +21,7 @@ The desktop application owns the user experience, the current task and consent. 
 | Typing a text in short steps that can be stopped | RoomKit Tools `Ongoing`, returned by `ForegroundBackend::begin` |
 | Which labels need approval, messages for the user and global shortcuts | OSKV `platform/` |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session/` and `confirmation.rs` |
+| Commands from an agent, as an MCP server on stdio | OSKV `mcp.rs` with the `rmcp` SDK, and `ui/agent.rs` |
 | [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
 | Technical cause of a failure, without private content | OSKV `cause.rs` |
 | Bar, captions, pointer overlay and permission pages | OSKV `ui/` and `caption.rs` |
@@ -84,6 +85,12 @@ The picture comes from the `LiveScreen` that the planner reads, which stays open
 WhatsApp shows the whole picture on a phone held upright, but fills the display of a phone held sideways and cuts the rest. OSKV then adds black bars, so only the bars are cut. `whatsapp/camera.rs` finds how the phone is held from the size and the rotation of its camera picture, which are in the stream. It does not decode that picture.
 
 An approval still goes through the single-use reply of its prompt. For a caller, OSKV also sends a message with two buttons that carry the number of that gesture. RoomKit accepts one press per message, from the chat that received it. OSKV compares the number with the gesture on screen before it answers the prompt.
+
+## Commands from an agent
+
+`oskv mcp` answers the MCP handshake and the tool list without a window or the profile lock, because agents start their servers long before they need them. The first `control_desktop` call opens the profile, then the window on the main thread. If another OSKV holds the profile, the call fails and the server waits for the next one.
+
+The server and the window share a channel. `mcp.rs` sends each command with a single-use reply. `ui/agent.rs` starts it with the same `submit` as the bar and keeps the reply in the turn, so every way to end a turn answers the agent: `finish` sends the outcome, and dropping the turn reports a stop. In the other direction, a cancelled request closes the reply and the next tick stops the task. A closed stdin closes the window, up to five seconds later if a command is running. The channel carries no approval. A second command is refused rather than queued.
 
 ## Desktop input
 

@@ -18,6 +18,8 @@ impl Lookahead {
 #[derive(Default)]
 pub(super) struct Turn {
     pub(super) job: Option<Job>,
+    // The agent that waits for the outcome of the job.
+    pub(super) caller: Option<crate::mcp::Call>,
     pub(super) approval: Option<approval::Prompt>,
     // A gesture that waits for the pointer or for the bar to move away.
     pub(super) pending: Option<Delivery>,
@@ -214,6 +216,9 @@ impl App {
             self.turn.queued.is_some(),
             self.speaking()
         );
+        if let Some(caller) = self.turn.caller.take() {
+            caller.finish(outcome.clone());
+        }
         let interrupted =
             self.turn.job.is_some() && (self.speaking() || self.turn.queued.is_some());
         if let Some(dictation) = &mut self.call.dictation {
@@ -397,6 +402,7 @@ impl App {
             job.trace.mark("job.closed");
         }
         self.turn.job = None;
+        self.turn.caller = None;
         self.turn.pending = None;
         self.turn.avoid = None;
         self.turn.aimed = None;

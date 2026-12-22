@@ -30,6 +30,7 @@ mod dictation;
 mod frames;
 mod i18n;
 mod intent;
+mod mcp;
 mod planner;
 mod platform;
 mod providers;
@@ -84,7 +85,7 @@ fn main() -> ExitCode {
         None => ui::Page::Bar,
         Some("settings") => ui::Page::Settings,
         Some("about") => ui::Page::About,
-        Some("demo") => ui::Page::Bar,
+        Some("demo" | "mcp") => ui::Page::Bar,
         Some("setup-voice" | "check-voice") => {
             let op = if args[0] == "setup-voice" {
                 speech_setup::Operation::Install
@@ -119,7 +120,7 @@ fn main() -> ExitCode {
         }
         arg => {
             println!(
-                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv demo        Try the bar without network, microphone or real input"
+                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv mcp         Let an agent send commands in plain words (MCP on stdio)\n  oskv demo        Try the bar without network, microphone or real input"
             );
             return if matches!(arg, Some("--help" | "-h")) {
                 ExitCode::SUCCESS
@@ -128,8 +129,23 @@ fn main() -> ExitCode {
             };
         }
     };
-    let demo = demo_mode(args.first().map(String::as_str));
-    let profile = if demo {
+    let command = args.first().map(String::as_str);
+    let demo = demo_mode(command);
+    let mut agent = None;
+    let profile = if command == Some("mcp") {
+        if demo {
+            eprintln!("Desktop control is unavailable on this system.");
+            return ExitCode::FAILURE;
+        }
+        // Agents start their servers long before they need them, if at all.
+        // The first command opens the window and takes the profile.
+        let mut inbox = mcp::serve();
+        let Some(profile) = inbox.wait(config::Profile::open) else {
+            return ExitCode::SUCCESS;
+        };
+        agent = Some(inbox);
+        Some(profile)
+    } else if demo {
         None
     } else {
         match config::Profile::open() {
@@ -172,7 +188,7 @@ fn main() -> ExitCode {
     if let Err(error) = eframe::run_native(
         "OSKV",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, profile, page, front)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, profile, page, front, agent)))),
     ) {
         eprintln!("Cannot open OSKV. {error}");
         return ExitCode::FAILURE;
