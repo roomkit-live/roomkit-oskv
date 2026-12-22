@@ -63,6 +63,7 @@ impl App {
             call.finish(Err(reason));
             return;
         }
+        self.hold_call();
         let trace = self.command_trace().turn("text");
         self.submit(Command::Text(call.command.clone(), trace));
         self.turn.caller = Some(call);
@@ -119,10 +120,10 @@ impl App {
         self.turn.front = Some(Front { pid, name, untold });
     }
 
-    // The person at the computer comes first: never replace a command, a call,
-    // a draft or an open page.
+    // The person at the computer comes first: never replace a command, their
+    // words, a call, a draft or an open page.
     fn agent_refusal(&mut self) -> Option<&'static str> {
-        if self.turn.job.is_some() || self.in_call() || !self.text.is_empty() {
+        if self.turn.job.is_some() || self.engaged() || !self.text.is_empty() {
             return Some(BUSY);
         }
         if self.page == Page::Bar && self.available() {
@@ -427,7 +428,11 @@ mod tests {
         type Activity = fn(&mut App);
         let activities: [Activity; 4] = [
             |app| app.submit(Command::Text("typed".into(), Default::default())),
-            |app| app.voice(),
+            |app| {
+                // Words that are not transcribed yet.
+                let (spoken, _) = crate::dictation::Conversation::test_input(1);
+                app.call.dictation = Some(spoken);
+            },
             |app| app.text = "draft".into(),
             |app| app.navigate(Page::Settings),
         ];
@@ -443,6 +448,45 @@ mod tests {
             assert_eq!(app.turn.job.is_some(), job);
             assert_eq!((app.page, app.text.clone(), app.in_call()), before);
         }
+    }
+
+    #[test]
+    fn the_microphone_of_the_computer_stays_closed_while_an_agent_has_control() {
+        let ctx = Context::default();
+        let listening = || {
+            let (_calls, inbox, agent) = Inbox::test("Open the note");
+            let mut app = app(inbox);
+            let (mic, source) = Mic::test_input();
+            app.call.mic = Some(mic);
+            app.poll_agent(&ctx);
+            assert!(app.turn.caller.is_some() && !source.started());
+            (app, source, agent)
+        };
+
+        let (mut app, source, _agent) = listening();
+        app.resume_call();
+        // The shortcut of the microphone neither opens it nor stops the agent.
+        app.voice();
+        assert!(!app.in_call() && !source.started() && app.turn.caller.is_some());
+        app.finish(Ok("Done.".into()));
+        app.resume_call();
+        assert!(app.call.mic.is_some() && source.started() && app.held.is_none());
+
+        // The stop button ends the listening too.
+        let (mut app, source, _agent) = listening();
+        app.cancel();
+        app.resume_call();
+        assert!(!app.in_call() && !source.started());
+
+        // A muted microphone comes back muted.
+        let (_calls, inbox, _agent) = Inbox::test("Open the note");
+        let mut app = self::app(inbox);
+        app.call.muted = true;
+        app.poll_agent(&ctx);
+        assert!(app.turn.caller.is_some() && !app.in_call());
+        app.finish(Err("Stopped."));
+        app.resume_call();
+        assert!(app.call.muted && app.call.mic.is_none());
     }
 
     #[test]

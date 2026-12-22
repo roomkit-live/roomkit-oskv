@@ -69,6 +69,21 @@ impl Mic {
     pub fn active(&self) -> bool {
         self.speech.active
     }
+    /// Release the device and forget what it heard. The subscription of RoomKit
+    /// outlives the stop, so `resume` opens the same source again.
+    pub fn hold(&mut self) {
+        self.source.stop();
+        self.speech = Speech::default();
+        self.level = 0.;
+    }
+    pub fn resume(&mut self) -> Result<()> {
+        // A last block can arrive while the device closes.
+        while self.input.try_recv().is_ok() {}
+        self.last_sample = std::time::Instant::now();
+        self.source
+            .start()
+            .map_err(|error| report("microphone · resume", error, ERROR))
+    }
     pub fn tick(&mut self) -> Result<Option<Utterance>> {
         if !self.subscription.active() {
             return Err(report("microphone", "capture stopped", ERROR));
@@ -237,6 +252,22 @@ mod tests {
         assert_eq!(source.start_count(), 1);
         drop(mic);
         assert!(!source.started());
+    }
+    #[test]
+    fn a_held_microphone_releases_the_device_and_forgets_what_it_heard() {
+        let (mut mic, source) = Mic::test_input();
+        mic.speech.active = true;
+        mic.speech.command = vec![1; 512];
+        mic.hold();
+        assert!(!source.started() && !mic.active() && mic.audio().is_empty());
+        source.feed(vec![0, 64, 0, 0].into()).unwrap();
+        mic.resume().unwrap();
+        assert!(source.started());
+        assert!(mic.tick().unwrap().is_none());
+        assert_eq!(mic.level, 0., "sound from before the return");
+        source.feed(vec![0, 64, 0, 0].into()).unwrap();
+        assert!(mic.tick().unwrap().is_none());
+        assert_eq!(mic.level, 1.);
     }
     #[test]
     fn silence_cannot_send_a_command() {

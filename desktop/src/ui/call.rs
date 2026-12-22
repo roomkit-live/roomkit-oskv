@@ -39,9 +39,48 @@ impl App {
         self.call.speaking()
     }
 
+    /// Whether the person is speaking, waits for what they said or is on the
+    /// phone. A microphone that only waits for words can be set aside.
+    pub(super) fn engaged(&self) -> bool {
+        self.call.phone.is_some() || self.speaking() || (self.in_call() && self.turn.job.is_some())
+    }
+
+    /// Close the microphone of the computer while an agent has control.
+    pub(super) fn hold_call(&mut self) {
+        if !self.in_call() {
+            return;
+        }
+        timing!("OSKV audio · held");
+        let mut call = std::mem::take(&mut self.call);
+        self.end_call();
+        if let Some(mic) = &mut call.mic {
+            mic.hold();
+        }
+        self.held = Some(call);
+    }
+
+    /// Listen again, as before the agent took control.
+    pub(super) fn resume_call(&mut self) {
+        if self.turn.caller.is_some() {
+            return;
+        }
+        let Some(mut call) = self.held.take() else {
+            return;
+        };
+        timing!("OSKV audio · resumed");
+        let resumed = call.mic.as_mut().map_or(Ok(()), Mic::resume);
+        self.call = call;
+        if let Err(reason) = resumed {
+            self.voice_failure(reason);
+        }
+    }
+
     pub(super) fn voice(&mut self) {
         if self.in_call() {
             self.cancel();
+        } else if self.turn.caller.is_some() {
+            let refused = tr("An agent controls the computer. The microphone stays off.");
+            self.caption.finish(refused.into(), false);
         } else if self.page == Page::Bar && self.text.is_empty() {
             if !self.demo() {
                 self.speech_setup.refresh();

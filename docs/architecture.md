@@ -99,6 +99,10 @@ The server, or the socket, and the window share a channel. `mcp.rs` sends each c
 
 `oskv mcp --screenshots` adds the `screen_capture` tool. The server calls RoomKit Tools directly, without the window, the profile or the live screen of a task, so an agent can also look before the first command or while one runs. OSKV only decides whether the tool exists and which target it takes: the window in front, or the main display on Wayland.
 
+## One voice at a time
+
+The microphone of the computer never takes part while a phone or an agent has control. RoomKit owns that microphone through `AudioCaptureSource`: `stop` releases the device and its subscriptions survive until the next `start`. For an agent, `hold_call` sets the whole `Call` aside with its microphone stopped, so nothing said meanwhile reaches the turn of the agent, and the history of the conversation does not mix with its commands. `resume_call` puts it back on the first tick after the command. For a phone, `join` ends that `Call`, since nobody may be at the desk after the call. Neither interrupts a person who is speaking, waits for a transcription or has a spoken task: `engaged` refuses the agent and leaves the phone unanswered.
+
 ## Desktop input
 
 Both voice and typed commands use the [RoomKit Tools foreground adapter](https://github.com/roomkit-live/roomkit-tools/tree/main/adapters/foreground). `ForegroundBackend` is its contract, with one implementation for each system. OSKV contains no capture, inspection or input code of its own: `platform/mod.rs` provides its name, the labels that need approval and its log, and turns the errors into messages. The portable catalogue pairs each schema with its decoder. OSKV adds the immediate effect and approval target where required and exposes a separate voice-only hang-up tool. The writer validates a complete sequence before sending its first click.

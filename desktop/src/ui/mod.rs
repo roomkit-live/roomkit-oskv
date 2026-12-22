@@ -100,6 +100,8 @@ pub struct App {
     draft: Preferences,
     recording_shortcut: bool,
     call: Call,
+    // The listening that an agent interrupted. It comes back after the command.
+    held: Option<Call>,
     phone: Option<phone::Phone>,
     turn: Turn,
     /// The agent that started this process. The window closes with it.
@@ -178,6 +180,7 @@ impl App {
             draft: Preferences::default(),
             recording_shortcut: false,
             call: Call::default(),
+            held: None,
             phone,
             turn: Turn::default(),
             agent: None,
@@ -316,6 +319,7 @@ impl App {
             self.invalidate_lookahead();
         }
         self.poll_phone();
+        self.resume_call();
         self.poll_mic(ctx);
         if self.turn.job.is_none() && !self.speaking() && self.call.phone.is_none() {
             self.video = None;

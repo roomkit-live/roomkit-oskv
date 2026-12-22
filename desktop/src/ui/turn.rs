@@ -310,6 +310,7 @@ impl App {
         self.clear_turn();
         self.caption.clear();
         self.call = Call::default();
+        self.held = None;
         self.turn.queued = None;
         self.navigate(Page::Bar);
     }

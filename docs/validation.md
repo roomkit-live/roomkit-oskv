@@ -51,6 +51,7 @@ Use two test accounts and an isolated desktop. Follow the [setup](whatsapp.md#se
 
 - Call from an allowed phone. The screen should appear within a few seconds, upright, with small text readable when the phone is held sideways.
 - Turn the phone sideways, then upright, with its camera on. Within a second, the four corners of the screen should be visible both ways, on an iPhone and on an Android phone.
+- Start listening at the computer, then call from the phone. The microphone indicator of the system should go out, words said near the computer should do nothing, and the microphone should stay closed after the call.
 - Look at the bar during the call and during a task. It should show **Controlled by** and the WhatsApp logo, then nothing after the call.
 - Turn off **Control from WhatsApp** in **Settings → Experimental** during a call. The call should end and the WhatsApp page should disappear. Turn it on again and expect the same linked account.
 - Leave the screen still for two minutes. The video should stay up without a warning on the phone, and the next change should show at once.
@@ -67,6 +68,7 @@ The automated tests replace the agent and send no input. [Connect a real one](mc
 
 - Send a command with **Control from an agent (MCP)** off. The agent should learn what to turn on, and nothing should happen on screen. Turn the option on, return to the bar and send it again without connecting the agent again.
 - Choose **New code** and send a command. The agent should learn that its code is no longer valid. Copy the configuration into it again and expect the next command to work.
+- Start listening at the computer, stay silent, then send a command. The microphone indicator of the system should go out during the command and come back after it. Speak and press the microphone shortcut meanwhile: nothing should be heard.
 - Ask for a short note in a text editor with OSKV open. The bar should show **Controlled by MCP** until the reply. The journal should name the application and the buttons clicked.
 - Ask for a long text and stop it from the bar, then refuse an approval. The agent should learn of both and receive the gestures already sent.
 - Quit the agent. An OSKV that you opened should stay. Quit it, connect the agent again and send a command. OSKV should open, then close with the agent.

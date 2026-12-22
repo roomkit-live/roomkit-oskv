@@ -433,6 +433,7 @@
   "Control from an agent (MCP)": "Contrôle par un agent (MCP)",
   "Let an AI agent on this computer send commands in plain words.": "Laissez un agent d’IA de cet ordinateur envoyer des commandes en langage naturel.",
   "On. OSKV takes the commands of your agents.": "Activé. OSKV exécute les commandes de vos agents.",
+  "An agent controls the computer. The microphone stays off.": "Un agent contrôle l’ordinateur. Le micro reste coupé.",
   "Connect an agent": "Connecter un agent",
   "Copy the configuration, then paste it into its MCP settings.": "Copiez la configuration, puis collez-la dans ses réglages MCP.",
   "Cannot open the connection for agents. Restart OSKV.": "Impossible d’ouvrir la connexion pour les agents. Redémarrez OSKV.",

@@ -179,7 +179,7 @@ impl App {
         };
         match line {
             Ok(line) => self.join(Remote::new(line, offer.caller.clone())),
-            Err(reason) if !self.in_call() && self.turn.job.is_none() => {
+            Err(reason) if !self.engaged() && self.turn.job.is_none() => {
                 self.caption.finish(tr(reason).into(), true);
             }
             Err(_) => {}
@@ -199,7 +199,7 @@ impl App {
     fn phone_ready(&mut self) -> Result<()> {
         self.refresh_access();
         self.speech_setup.refresh();
-        if self.in_call() {
+        if self.engaged() {
             Err("A call is already in progress.")
         } else if self.readiness() != Readiness::Ready {
             Err("Check the provider and the permissions before a WhatsApp call.")
@@ -215,6 +215,12 @@ impl App {
             self.navigate(Page::Bar);
         }
         self.caption.clear();
+        // The phone replaces the microphone of the computer. That one stays
+        // closed after the call, since nobody may be at the desk.
+        if self.in_call() {
+            self.end_call();
+        }
+        self.held = None;
         self.call.phone = Some(remote);
     }
 
@@ -394,6 +400,36 @@ mod tests {
         assert!(app.call.simulated && !peer.hung_up());
         app.cancel();
         assert!(peer.hung_up() && !app.in_call());
+    }
+
+    #[test]
+    fn a_phone_closes_the_microphone_of_the_computer_for_good() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (mic, source) = Mic::test_input();
+        app.call.mic = Some(mic);
+        app.phone = Some(Phone::new(std::path::PathBuf::new()));
+        assert!(!app.engaged(), "a phone can take over");
+        let (line, peer) = Line::test(Phase::Live);
+        app.join(Remote::new(line, CALLER.into()));
+        assert!(!source.started() && app.call.mic.is_none());
+        assert!(app.engaged(), "a second phone cannot");
+        app.poll_phone();
+        peer.set(Phase::Ended);
+        app.poll_phone();
+        app.resume_call();
+        assert!(!app.in_call() && !source.started());
+    }
+
+    #[test]
+    fn a_phone_that_calls_during_a_command_keeps_the_microphone_closed_after_both() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (mic, source) = Mic::test_input();
+        app.call.mic = Some(mic);
+        app.hold_call();
+        let (line, _peer) = Line::test(Phase::Live);
+        app.join(Remote::new(line, CALLER.into()));
+        app.resume_call();
+        assert!(app.call.phone.is_some() && app.held.is_none() && !source.started());
     }
 
     #[test]

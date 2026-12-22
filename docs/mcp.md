@@ -64,7 +64,8 @@ Another client needs the same three values: the path of OSKV as the command, `mc
 
 - The bar shows **Controlled by MCP** while a command runs. The stop button ends the command and tells the agent.
 - **Review every gesture** and the approval of sensitive actions apply as usual. Only you can approve, on screen.
-- OSKV runs one command at a time. It refuses another while it works, listens or shows its settings. Each command stands alone, without memory of the previous ones.
+- The microphone of the computer is closed during a command, so nothing said near it reaches OSKV, and its shortcut does not open it. If OSKV was listening, it listens again after the command. The stop button also ends the listening.
+- OSKV runs one command at a time. It refuses another while it works, while you speak, during a WhatsApp call or while its settings are open. Each command stands alone, without memory of the previous ones.
 - A command can take minutes. If your client has a short tool timeout, raise it. A cancelled command stops.
 - On macOS, the open OSKV uses its own permissions. If the agent opens OSKV, macOS applies those of the application that runs the agent, such as your terminal. `screen_capture` always needs Screen Recording for that application.
 
