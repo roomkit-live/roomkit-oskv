@@ -15,7 +15,7 @@ By default, you review each gesture. Press **Tab** to approve it or **Esc** to c
 
 **[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · **[Linux setup](#linux-desktop-control)** · **[Windows preview](#windows-desktop-control)**
 
-The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0)). You can build the Linux version and a Windows preview from source. We’re preparing Windows support for 0.3.0.
+The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0)). Both Linux and the Windows preview are available from source on `main`. The Windows preview accepts voice and text commands on your primary monitor.
 
 Speech recognition runs locally. For live control, your chosen model provider receives screen images, text and context. Source builds support OpenAI, Claude, Gemini, OpenRouter and compatible servers.
 
