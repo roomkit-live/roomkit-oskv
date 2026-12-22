@@ -129,6 +129,27 @@ pub fn transport_client(
     Ok(Client::new(Arc::new(provider), Access::Api).with_effort(effort))
 }
 
+/// The planner `connect` builds for these preferences, with a key the test
+/// holds in memory instead of one from the keychain. Without a connection,
+/// it is OpenAI with an API key.
+#[cfg(all(test, target_os = "linux"))]
+pub fn keyed_client(prefs: &Preferences, key: &Secret) -> Result<Client> {
+    crate::config::validate(key)?;
+    match prefs.selected()? {
+        Some(profile) => {
+            profile.validate_model(&profile.model)?;
+            Ok(Adapter::new(profile, key)?
+                .into_client()
+                .with_effort(profile.effort))
+        }
+        None => {
+            let model = model_name(&prefs.model)?;
+            let provider = client(configuration(&model, None, || Ok(key.clone()))?)?;
+            Ok(Client::new(Arc::new(provider), Access::Api).with_effort(prefs.effort))
+        }
+    }
+}
+
 fn connect(prefs: &Preferences) -> Result<Client> {
     match prefs.selected()? {
         Some(profile) => {

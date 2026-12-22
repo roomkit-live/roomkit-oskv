@@ -4,7 +4,7 @@
 use super::{App, Page};
 use crate::{
     action::Action,
-    config::{Preferences, Profile},
+    config::{Connection, ConnectionId, Effort, Preferences, Preset, Profile, Secret},
     planner::Command,
     platform,
     providers::{self, Session},
@@ -96,6 +96,78 @@ impl Reason {
             Self::HarnessError => "harness_error",
         }
     }
+}
+
+/// Who answers the planner's requests.
+enum Planner {
+    Scripted,
+    /// A provider, with the key from `OSKV_BENCH_API_KEY`. Never printed.
+    Live(Secret),
+}
+
+impl Planner {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Scripted => "scripted",
+            Self::Live(_) => "live",
+        }
+    }
+}
+
+// The connection a live run uses, as Settings would save it.
+fn live_preferences(
+    provider: &str,
+    model: &str,
+    effort: &str,
+) -> Result<Preferences, &'static str> {
+    let effort: Effort = serde_json::from_value(json!(effort))
+        .map_err(|_| "The effort is low, medium, high or auto.")?;
+    let mut preferences = Preferences {
+        telemetry: true,
+        ..Default::default()
+    };
+    let preset = match provider {
+        "openai" => {
+            preferences.model = model.into();
+            preferences.effort = effort;
+            return Ok(preferences);
+        }
+        "anthropic" => Preset::Anthropic,
+        "google" => Preset::Google,
+        "openrouter" => Preset::OpenRouter,
+        _ => return Err("The provider is openai, anthropic, google or openrouter."),
+    };
+    let connection = Connection {
+        id: ConnectionId::new_v4(),
+        model: model.into(),
+        effort,
+        ..preset.connection()
+    };
+    preferences.connections.active = Some(connection.id);
+    preferences.connections.profiles.push(connection);
+    Ok(preferences)
+}
+
+#[test]
+fn live_runs_build_the_planner_the_app_would() {
+    let key = zeroize::Zeroizing::new("bench-test-not-a-key".to_owned());
+    for (provider, model) in [
+        ("anthropic", "claude-opus-5-6"),
+        ("google", "gemini-3-pro"),
+        ("openrouter", "org/model"),
+        ("openai", "gpt-6.1-terra"),
+    ] {
+        let preferences = live_preferences(provider, model, "medium").unwrap();
+        preferences.validate().unwrap();
+        let client = providers::keyed_client(&preferences, &key).unwrap();
+        assert_eq!(client.provider.dyn_model_name(), model);
+        assert_eq!(client.effort(), Effort::Medium);
+    }
+    assert!(live_preferences("other", "m", "low").is_err());
+    assert!(live_preferences("openai", "m", "max").is_err());
+    let short = zeroize::Zeroizing::new("short".to_owned());
+    let preferences = live_preferences("anthropic", "claude-opus-5-6", "low").unwrap();
+    assert!(providers::keyed_client(&preferences, &short).is_err());
 }
 
 /// Answers like the provider, from the task's script. Request n gets step n,
@@ -268,6 +340,7 @@ fn start_fixture(task: &Task, home: &Path) -> Option<Fixture> {
     // On Linux this names the active window, not a process.
     let before = platform::front();
     let child = std::process::Command::new("python3")
+        .env_remove("OSKV_BENCH_API_KEY")
         .arg(bench_dir().join("apps").join(&task.app))
         .arg(task.seed.to_string())
         .spawn()
@@ -324,7 +397,14 @@ struct Run {
     trace: Option<PathBuf>,
 }
 
-fn run_once(task: &Task, home: &Path, telemetry: &Path) -> Run {
+fn run_once(
+    task: &Task,
+    home: &Path,
+    telemetry: &Path,
+    preferences: &Preferences,
+    client: providers::Client,
+    scripted: Option<&Scripted>,
+) -> Run {
     let failed = |reason| Run {
         verdict: "error",
         reason: Some(reason),
@@ -335,19 +415,11 @@ fn run_once(task: &Task, home: &Path, telemetry: &Path) -> Run {
         return failed(Reason::HarnessError);
     };
     let before = traces(telemetry);
-    let preferences = Preferences {
-        telemetry: true,
-        ..Default::default()
-    };
     let profile = Profile::open().unwrap();
     profile.set_review(false).unwrap();
-    profile.save_preferences(&preferences).unwrap();
-    let scripted = Arc::new(Scripted::new(task.script.clone()));
-    let client =
-        providers::transport_client(&preferences.model, preferences.effort, scripted.clone())
-            .unwrap();
+    profile.save_preferences(preferences).unwrap();
     let mut app = App::initialize(Some(profile), Page::Bar, platform::front(), None);
-    app.bench_session = Some(Session::with_client(&preferences, client));
+    app.bench_session = Some(Session::with_client(preferences, client));
     app.page = Page::Bar;
     app.access = (true, true);
 
@@ -400,7 +472,8 @@ fn run_once(task: &Task, home: &Path, telemetry: &Path) -> Run {
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
     let marked = |name: &str| rows.iter().any(|row| row["event"] == name);
-    let reason = if trace.is_none() || scripted.lost.load(Ordering::Relaxed) {
+    let lost = scripted.is_some_and(|s| s.lost.load(Ordering::Relaxed));
+    let reason = if trace.is_none() || lost {
         Some(Reason::HarnessError)
     } else if timed_out {
         Some(Reason::Timeout)
@@ -436,8 +509,25 @@ fn run() {
     assert_eq!(setting("XDG_SESSION_ID").as_deref(), Some("oskv-fixture"));
     let home = PathBuf::from(setting("HOME").unwrap());
     assert!(home.join("fixture").is_file());
-    let planner = setting("OSKV_BENCH_PLANNER").unwrap_or_else(|| "scripted".into());
-    assert_eq!(planner, "scripted", "Only the scripted planner exists yet.");
+    let planner = match setting("OSKV_BENCH_PLANNER").as_deref() {
+        None | Some("scripted") => Planner::Scripted,
+        Some("live") => Planner::Live(zeroize::Zeroizing::new(
+            setting("OSKV_BENCH_API_KEY").expect("Set OSKV_BENCH_API_KEY for a live run."),
+        )),
+        Some(_) => panic!("OSKV_BENCH_PLANNER is scripted or live."),
+    };
+    let preferences = match planner {
+        Planner::Scripted => Preferences {
+            telemetry: true,
+            ..Default::default()
+        },
+        Planner::Live(_) => live_preferences(
+            &setting("OSKV_BENCH_PROVIDER").expect("Set OSKV_BENCH_PROVIDER."),
+            &setting("OSKV_BENCH_MODEL").expect("Set OSKV_BENCH_MODEL."),
+            &setting("OSKV_BENCH_EFFORT").unwrap_or_else(|| "low".into()),
+        )
+        .unwrap(),
+    };
     let variant = "base";
     let runs: usize = setting("OSKV_BENCH_RUNS").map_or(1, |n| n.parse().unwrap());
     let tasks = setting("OSKV_BENCH_TASKS").unwrap_or_else(|| TASKS.into());
@@ -473,14 +563,29 @@ fn run() {
     fs::create_dir_all(&telemetry).unwrap();
     let mut passed = 0;
     for task in &tasks {
+        // The runs of a task share one connection: the first one is cold.
+        let live = match &planner {
+            Planner::Live(key) => Some(providers::keyed_client(&preferences, key).unwrap()),
+            Planner::Scripted => None,
+        };
         for run in 1..=runs {
-            let result = run_once(task, &home, &telemetry);
+            let scripted = Arc::new(Scripted::new(task.script.clone()));
+            let client = live.clone().unwrap_or_else(|| {
+                providers::transport_client(
+                    &preferences.model,
+                    preferences.effort,
+                    scripted.clone(),
+                )
+                .unwrap()
+            });
+            let scripted = live.is_none().then_some(&*scripted);
+            let result = run_once(task, &home, &telemetry, &preferences, client, scripted);
             let name = result
                 .trace
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned());
-            let row = json!({"schema":1,"task":task.id,"variant":variant,"planner":planner,
+            let row = json!({"schema":1,"task":task.id,"variant":variant,"planner":planner.name(),
                 "run":run,"warm":run > 1,"seed":task.seed,"verdict":result.verdict,
                 "reason":result.reason.as_ref().map(Reason::name),"approvals":result.approvals,
                 "telemetry":name});

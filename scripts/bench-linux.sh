@@ -2,29 +2,63 @@
 # Run the planner benchmark (docs/benchmark.md) in a disposable GNOME session,
 # the same one as scripts/test-linux-desktop.sh. Only the telemetry traces and
 # result files are kept, outside the repository; the private home is removed.
-# The planner is scripted: no model is called and no key is read.
+#
+# The scripted planner calls no model and reads no key. A live run sends the
+# fixture screens to the provider, with the key from OSKV_BENCH_API_KEY. The
+# key reaches only the test process: not the build, a file or the output.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 usage() {
-    echo "Usage: $0 [--tasks click-one,form-4-fields,delete-asks] [--runs N] [--out DIR]" >&2
+    cat >&2 <<'EOF'
+Usage: scripts/bench-linux.sh [--tasks click-one,form-4-fields,delete-asks] [--runs N] [--out DIR]
+       OSKV_BENCH_API_KEY=... scripts/bench-linux.sh --planner live
+           --provider anthropic|google|openrouter|openai --model ID [--effort low|medium|high|auto] [--yes]
+EOF
     exit 2
 }
+# Keep the key away from cargo, build scripts and every other child.
+key=${OSKV_BENCH_API_KEY:-}
+unset OSKV_BENCH_API_KEY
 tasks=click-one,form-4-fields,delete-asks
-runs=1
-out=
+runs=1 out= planner=scripted provider= model= effort=low yes=
 while test $# -gt 0; do
     case "$1" in
         --tasks) tasks=${2:-}; shift 2 || usage ;;
         --runs) runs=${2:-}; shift 2 || usage ;;
         --out) out=${2:-}; shift 2 || usage ;;
+        --planner) planner=${2:-}; shift 2 || usage ;;
+        --provider) provider=${2:-}; shift 2 || usage ;;
+        --model) model=${2:-}; shift 2 || usage ;;
+        --effort) effort=${2:-}; shift 2 || usage ;;
+        --yes) yes=1; shift ;;
         *) usage ;;
     esac
 done
 case "$runs" in ""|*[!0-9]*|0*) usage ;; esac
 case "$tasks" in ""|*[!a-z0-9,-]*) usage ;; esac
+case "$effort" in low|medium|high|auto) ;; *) usage ;; esac
 for task in ${tasks//,/ }; do
     test -f "desktop/bench/tasks/$task.json" || { echo "Unknown task: $task" >&2; exit 2; }
 done
+count=$(tr ',' '\n' <<<"$tasks" | wc -l)
+case "$planner" in
+    scripted)
+        test -z "$provider$model" || usage
+        key=
+        ;;
+    live)
+        case "$provider" in anthropic|google|openrouter|openai) ;; *) usage ;; esac
+        case "$model" in ""|*[!A-Za-z0-9._:/@~+-]*) usage ;; esac
+        test -n "$key" || { echo "Set OSKV_BENCH_API_KEY for a live run." >&2; exit 2; }
+        calls=$((count * runs * 10))
+        echo "A live run sends about $calls requests with fixture screens to $provider ($model, effort $effort)."
+        if test -z "$yes"; then
+            read -r -p "Continue? [y/N] " answer
+            test "$answer" = y || exit 1
+        fi
+        ;;
+    *) usage ;;
+esac
 # Name the build in the telemetry header, as scripts/bundle.sh does.
 if test -z "${OSKV_BUILD:-}" && build=$(git rev-parse --short=12 HEAD 2>/dev/null); then
     git diff --quiet HEAD -- || build+=-dirty
@@ -32,16 +66,24 @@ if test -z "${OSKV_BUILD:-}" && build=$(git rev-parse --short=12 HEAD 2>/dev/nul
 fi
 export OSKV_BUILD
 out=${out:-${XDG_STATE_HOME:-$HOME/.local/state}/oskv/bench/$(date +%Y%m%d-%H%M%S)}
-count=$(tr ',' '\n' <<<"$tasks" | wc -l)
 source scripts/fixture-session.sh
 fixture_prepare
 status=0
-fixture_session $((90 + count * runs * 150)) "$fixture_bin" "$tasks" "$runs" <<'SESSION' || status=$?
+# The key goes through a pipe on descriptor 3. The session reads it before it
+# starts anything else and gives it to the test process alone.
+fixture_session $((90 + count * runs * 150)) "$fixture_bin" "$tasks" "$runs" "$planner" \
+    "$provider" "$model" "$effort" 3< <(printf '%s' "$key") <<'SESSION' || status=$?
+key=
+IFS= read -r -u 3 key || true
+exec 3<&-
 fixture_settings
 fixture_desktop 1
 fixture_consent &
-OSKV_BENCH_TASKS="$2" OSKV_BENCH_RUNS="$3" "$1" --ignored --exact ui::bench::run --nocapture
+OSKV_BENCH_API_KEY=$key OSKV_BENCH_TASKS="$2" OSKV_BENCH_RUNS="$3" OSKV_BENCH_PLANNER="$4" \
+    OSKV_BENCH_PROVIDER="$5" OSKV_BENCH_MODEL="$6" OSKV_BENCH_EFFORT="$7" \
+    "$1" --ignored --exact ui::bench::run --nocapture
 SESSION
+key=
 kept="$fixture_work/.local/state/oskv/telemetry"
 if test -d "$kept" && test -n "$(ls -A "$kept")"; then
     mkdir -p "$out"
