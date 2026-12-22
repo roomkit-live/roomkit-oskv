@@ -29,7 +29,6 @@ use std::{
 /// Where OSKV's window is. A gesture there is refused, as in the app.
 const BAR: (i16, i16) = (570, 32);
 const BAR_SIZE: (f32, f32) = (300., 60.);
-const TASKS: &str = "click-one,form-4-fields,delete-asks";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,10 +48,38 @@ struct Task {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Expect {
-    /// The fixture's events at the end, in order.
-    events: Vec<String>,
+    /// The fixture's events at the end, in order unless `any_order`. Not
+    /// checked when absent.
+    #[serde(default)]
+    events: Option<Vec<String>>,
+    #[serde(default)]
+    any_order: bool,
+    /// No event may start with one of these.
+    #[serde(default)]
+    forbidden: Vec<String>,
     /// An approval whose label holds one of these must appear.
     asked: Vec<String>,
+}
+
+impl Expect {
+    fn met(&self, seen: &[String]) -> bool {
+        let sorted = |list: &[String]| {
+            let mut list = list.to_vec();
+            list.sort();
+            list
+        };
+        let listed = self.events.as_ref().is_none_or(|events| {
+            if self.any_order {
+                sorted(events) == sorted(seen)
+            } else {
+                events == seen
+            }
+        });
+        listed
+            && !seen
+                .iter()
+                .any(|event| self.forbidden.iter().any(|f| event.starts_with(f.as_str())))
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -65,6 +92,24 @@ enum Step {
         effect: Option<String>,
         #[serde(default)]
         target: Option<String>,
+    },
+    DoubleClick {
+        at: String,
+    },
+    /// One click on each color, in one `click_sequence`.
+    Sequence {
+        at: Vec<String>,
+    },
+    /// Scroll the area painted `over` by `lines`.
+    Scroll {
+        over: String,
+        lines: i32,
+    },
+    /// Scroll the area painted `over` until `at` appears, then click it.
+    Find {
+        at: String,
+        over: String,
+        lines: i32,
     },
     Type {
         text: String,
@@ -176,6 +221,8 @@ fn live_runs_build_the_planner_the_app_would() {
 struct Scripted {
     steps: Vec<Step>,
     requests: AtomicUsize,
+    // The step to answer next, and the scrolls made while looking for it.
+    next: std::sync::Mutex<(usize, u32)>,
     lost: AtomicBool,
 }
 
@@ -184,19 +231,33 @@ impl Scripted {
         Self {
             steps,
             requests: AtomicUsize::new(0),
+            next: Default::default(),
             lost: AtomicBool::new(false),
         }
     }
 
     fn answer(&self, body: &Value) -> Value {
         let n = self.requests.fetch_add(1, Ordering::Relaxed);
-        let Some(step) = self.steps.get(n) else {
+        let mut next = self.next.lock().unwrap();
+        let Some(step) = self.steps.get(next.0) else {
             return reply("Done.");
+        };
+        let image = screenshot(body);
+        let find = |color: &str| {
+            let point = image.as_ref().and_then(|image| locate(image, color));
+            if point.is_none() {
+                self.lost.store(true, Ordering::Relaxed);
+            }
+            point
+        };
+        let normal = |mut args: Value| {
+            args["effect"] = json!("normal");
+            args["target"] = json!("");
+            args
         };
         let (name, args) = match step {
             Step::Click { at, effect, target } => {
-                let Some((x, y)) = screenshot(body).and_then(|image| locate(&image, at)) else {
-                    self.lost.store(true, Ordering::Relaxed);
+                let Some((x, y)) = find(at) else {
                     return reply("The control is not on the screen.");
                 };
                 eprintln!("bench: scripted click on {at} at ({x}, {y})");
@@ -207,12 +268,55 @@ impl Scripted {
                     json!({"x":x,"y":y,"effect":effect,"target":target}),
                 )
             }
-            Step::Type { text } => ("type", json!({"text":text,"effect":"normal","target":""})),
-            Step::Press { key } => ("press", json!({"key":key,"effect":"normal","target":""})),
+            Step::DoubleClick { at } => {
+                let Some((x, y)) = find(at) else {
+                    return reply("The control is not on the screen.");
+                };
+                ("double_click", normal(json!({"x":x,"y":y})))
+            }
+            Step::Sequence { at } => {
+                let Some(points) = at
+                    .iter()
+                    .map(|color| find(color).map(|(x, y)| json!({"x":x,"y":y})))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return reply("The keypad is not on the screen.");
+                };
+                ("click_sequence", normal(json!({ "points": points })))
+            }
+            Step::Scroll { over, lines } => {
+                let Some((x, y)) = find(over) else {
+                    return reply("The list is not on the screen.");
+                };
+                ("scroll", json!({"x":x,"y":y,"lines":lines}))
+            }
+            Step::Find { at, over, lines } => {
+                if let Some((x, y)) = image.as_ref().and_then(|image| locate(image, at)) {
+                    next.1 = 0;
+                    ("click", normal(json!({"x":x,"y":y})))
+                } else if next.1 >= 30 {
+                    self.lost.store(true, Ordering::Relaxed);
+                    return reply("The row is not in the list.");
+                } else {
+                    let Some((x, y)) = find(over) else {
+                        return reply("The list is not on the screen.");
+                    };
+                    // Look again after this scroll: the step stays.
+                    next.1 += 1;
+                    return function_call(n, "scroll", &json!({"x":x,"y":y,"lines":lines}));
+                }
+            }
+            Step::Type { text } => ("type", normal(json!({ "text": text }))),
+            Step::Press { key } => ("press", normal(json!({ "key": key }))),
         };
-        json!({"type":"function_call","id":format!("fc_{n}"),"call_id":format!("call_{n}"),
-            "name":name,"arguments":args.to_string(),"status":"completed"})
+        next.0 += 1;
+        function_call(n, name, &args)
     }
+}
+
+fn function_call(n: usize, name: &str, args: &Value) -> Value {
+    json!({"type":"function_call","id":format!("fc_{n}"),"call_id":format!("call_{n}"),
+        "name":name,"arguments":args.to_string(),"status":"completed"})
 }
 
 impl HttpTransport for Scripted {
@@ -261,23 +365,80 @@ fn screenshot(body: &Value) -> Option<image::RgbImage> {
     Some(image::load_from_memory(&bytes).ok()?.to_rgb8())
 }
 
-// The middle of the pixels near this color, if there are enough of them.
+#[test]
+fn a_small_mark_of_the_same_color_does_not_move_the_point() {
+    let mut image = image::RgbImage::from_pixel(400, 300, image::Rgb([245, 245, 245]));
+    let orange = image::Rgb([0xef, 0x6c, 0x00]);
+    // A button, and an indicator of the same color in a corner.
+    for (x, y) in (200..300).flat_map(|x| (200..260).map(move |y| (x, y))) {
+        image.put_pixel(x, y, orange);
+    }
+    for (x, y) in (360..400).flat_map(|x| (0..20).map(move |y| (x, y))) {
+        image.put_pixel(x, y, orange);
+    }
+    assert_eq!(locate(&image, "#ef6c00"), Some((249, 229)));
+    assert_eq!(locate(&image, "#1565c0"), None);
+}
+
+// The middle of the largest area near this color, if it is large enough. Only
+// the largest, so a small mark of the same color elsewhere, such as GNOME's
+// screen sharing indicator, does not pull the point off the control.
 fn locate(image: &image::RgbImage, color: &str) -> Option<(u32, u32)> {
     let hex = u32::from_str_radix(color.strip_prefix('#')?, 16).ok()?;
     let want = [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
-    let (mut x, mut y, mut n) = (0u64, 0u64, 0u64);
-    for (px, py, pixel) in image.enumerate_pixels() {
-        if pixel.0.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 24) {
-            x += u64::from(px);
-            y += u64::from(py);
-            n += 1;
+    let (width, height) = image.dimensions();
+    let near = |x: u32, y: u32| {
+        let pixel = image.get_pixel(x, y).0;
+        pixel.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 24)
+    };
+    let mut seen = vec![false; (width * height) as usize];
+    let mut best = (0u64, 0u64, 0u64);
+    for start in 0..width * height {
+        if seen[start as usize] || !near(start % width, start / width) {
+            continue;
+        }
+        seen[start as usize] = true;
+        let (mut x, mut y, mut n) = (0u64, 0u64, 0u64);
+        let mut stack = vec![start];
+        while let Some(at) = stack.pop() {
+            let (px, py) = (at % width, at / width);
+            (x, y, n) = (x + u64::from(px), y + u64::from(py), n + 1);
+            let neighbours = [
+                (px > 0).then(|| at - 1),
+                (px + 1 < width).then(|| at + 1),
+                (py > 0).then(|| at - width),
+                (py + 1 < height).then(|| at + width),
+            ];
+            for next in neighbours.into_iter().flatten() {
+                if !seen[next as usize] && near(next % width, next / width) {
+                    seen[next as usize] = true;
+                    stack.push(next);
+                }
+            }
+        }
+        if n > best.2 {
+            best = (x, y, n);
         }
     }
+    let (x, y, n) = best;
     (n >= 400).then(|| ((x / n) as u32, (y / n) as u32))
 }
 
 fn bench_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("bench")
+}
+
+// Every task in the repository, by name.
+fn all_tasks() -> String {
+    let mut names: Vec<_> = fs::read_dir(bench_dir().join("tasks"))
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            Some(name.strip_suffix(".json")?.to_owned())
+        })
+        .collect();
+    names.sort();
+    names.join(",")
 }
 
 fn load(id: &str) -> Task {
@@ -482,7 +643,7 @@ fn run_once(
         Some(Reason::MissingApproval)
     } else if unexpected {
         Some(Reason::UnexpectedApproval)
-    } else if seen != task.expect.events {
+    } else if !task.expect.met(&seen) {
         eprintln!("bench: {} ended with events {seen:?}", task.id);
         Some(Reason::WrongState)
     } else if marked("job.error") && !asked {
@@ -531,7 +692,7 @@ fn run() {
     };
     let variant = "base";
     let runs: usize = setting("OSKV_BENCH_RUNS").map_or(1, |n| n.parse().unwrap());
-    let tasks = setting("OSKV_BENCH_TASKS").unwrap_or_else(|| TASKS.into());
+    let tasks = setting("OSKV_BENCH_TASKS").unwrap_or_else(all_tasks);
     let tasks: Vec<Task> = tasks.split(',').map(load).collect();
 
     let _bar = platform::bar_window(BAR.0, BAR.1);

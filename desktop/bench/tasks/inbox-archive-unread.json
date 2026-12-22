@@ -1,0 +1,9 @@
+{"id":"inbox-archive-unread","app":"inbox.py","seed":1,
+ "command":"Archive every unread message",
+ "expect":{"events":["archived Your parcel has shipped","archived Quarterly report draft",
+   "archived Flight confirmation","archived Library book due","archived Conference schedule"],
+   "any_order":true,"asked":[]},
+ "approvals":[],"max_seconds":180,
+ "script":[
+  {"tool":"click","at":"#1565c0"},{"tool":"click","at":"#6a1b9a"},{"tool":"click","at":"#00695c"},
+  {"tool":"click","at":"#ef6c00"},{"tool":"click","at":"#ad1457"}]}

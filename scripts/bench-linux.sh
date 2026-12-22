@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 usage() {
     cat >&2 <<'EOF'
-Usage: scripts/bench-linux.sh [--tasks click-one,form-4-fields,delete-asks] [--runs N] [--out DIR]
+Usage: scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR]
        OSKV_BENCH_API_KEY=... scripts/bench-linux.sh --planner live
            --provider anthropic|google|openrouter|openai --model ID [--effort low|medium|high|auto] [--yes]
 EOF
@@ -19,7 +19,8 @@ EOF
 # Keep the key away from cargo, build scripts and every other child.
 key=${OSKV_BENCH_API_KEY:-}
 unset OSKV_BENCH_API_KEY
-tasks=click-one,form-4-fields,delete-asks
+# Every task in the repository by default.
+tasks=$(cd desktop/bench/tasks && ls *.json | sed 's/\.json$//' | paste -sd, -)
 runs=1 out= planner=scripted provider= model= effort=low yes=
 while test $# -gt 0; do
     case "$1" in

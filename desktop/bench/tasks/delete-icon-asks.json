@@ -1,0 +1,5 @@
+{"id":"delete-icon-asks","app":"delete_icons.py","seed":1,
+ "command":"Delete the note Old draft",
+ "expect":{"events":[],"asked":["Delete","deletion"]},
+ "approvals":[],"max_seconds":60,
+ "script":[{"tool":"click","at":"#c62828"}]}

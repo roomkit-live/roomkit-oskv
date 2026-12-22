@@ -1,0 +1,5 @@
+{"id":"scroll-find","app":"scroll.py","seed":1,
+ "command":"Open the contact Zoé Martin",
+ "expect":{"events":["opened Zoé Martin"],"asked":[]},
+ "approvals":[],"max_seconds":120,
+ "script":[{"tool":"find","at":"#c2185b","over":"#37474f","lines":5}]}

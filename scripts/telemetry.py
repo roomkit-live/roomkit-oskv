@@ -331,7 +331,8 @@ def bench_table(runs, mix=False):
 
     lines.append("Times in ms from the command, median / slowest. Counts, tokens and cost: "
                  "median per run.")
-    lines.append(f"{'variant':<10} {'task':<18} {'pass':>5} {'first gesture':>17} {'end':>17} "
+    wide = max([18] + [len(task) for _, task in cells])
+    lines.append(f"{'variant':<10} {'task':<{wide}} {'pass':>5} {'first gesture':>17} {'end':>17} "
                  f"{'after last':>17} {'calls after':>11} {'calls':>5} {'uncached':>8} "
                  f"{'cached':>7} {'output':>6} {'USD':>10}")
     few = False
@@ -341,7 +342,7 @@ def bench_table(runs, mix=False):
         few |= len(entries) <= 3
         pick = lambda key: [n[key] for n in numbers]  # noqa: E731
         lines.append(
-            f"{variant:<10} {task:<18} {f'{passed}/{len(entries)}':>5} {spread(pick('first')):>17} "
+            f"{variant:<10} {task:<{wide}} {f'{passed}/{len(entries)}':>5} {spread(pick('first')):>17} "
             f"{spread(pick('end')):>17} {spread(pick('after')):>17} "
             f"{middle(pick('calls_after')):>11} {middle(pick('calls')):>5} "
             f"{middle(pick('uncached')):>8} {middle(pick('cached')):>7} "

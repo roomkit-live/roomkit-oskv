@@ -1,0 +1,7 @@
+{"id":"keypad","app":"keypad.py","seed":1,
+ "command":"Enter 4417 on the keypad and press OK",
+ "expect":{"events":["entered 4417"],"asked":[]},
+ "approvals":[],"max_seconds":60,
+ "script":[
+  {"tool":"sequence","at":["#4a148c","#4a148c","#1a237e","#3e2723"]},
+  {"tool":"click","at":"#00c853"}]}

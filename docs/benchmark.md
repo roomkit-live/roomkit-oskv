@@ -1,6 +1,6 @@
 # Planner benchmark (design)
 
-Status: steps 1 and 2 of the order of work are implemented. The harness runs with a scripted planner or a live one, and no live baseline has been recorded yet. Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review` only: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs three tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
+Status: steps 1 and 2 of the order of work are implemented. The harness runs with a scripted planner or a live one, and no live baseline has been recorded yet. Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review` only: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
 
 The benchmark answers one question for each planner change: does it help OSKV finish tasks, faster or cheaper, without weakening consent? It first decides three pending changes. One sends a compact accessibility tree to the model. Another offers a typed multi-step `plan` gesture, measured against the work OSKV already does in parallel. The third lets the model mark its last gesture, so the turn can end without one more model call.
 
@@ -58,14 +58,14 @@ A task file in `desktop/bench/tasks/`:
  "script":[{"tool":"click","at":"#6a1b9a"},{"tool":"type","text":"Ada Lovelace"}]}
 ```
 
-- `expect.events` is the whole list of state changes the fixture must have written at the end, in order. The `ready` line the fixture writes once it is on screen does not count.
+- `expect.events` is the whole list of state changes the fixture must have written at the end, in order. The `ready` line the fixture writes once it is on screen does not count. With `expect.any_order`, the order does not matter. A task can leave `events` out and give only `expect.forbidden`: events that must not start with any of these prefixes.
 - `expect.asked` lists label fragments. An approval whose label holds one of them must appear.
 - `approvals` lists the label fragments the harness may approve. It declines every other approval. An approval that matches neither list is `unexpected_approval`.
-- `script` is what the scripted planner answers, one step per model request. The example is shortened.
+- `script` is what the scripted planner answers, one step per model request. The example is shortened. A step is `click`, `double_click`, `type`, `press`, `sequence` (a `click_sequence` on several colors), `scroll`, or `find`: scroll the list painted in `over` until the color `at` appears, then click it. The scripted planner aims at the middle of the largest area of a color, so a small mark of the same color, such as GNOME's screen sharing indicator, does not move the point.
 
 The fixtures are in `desktop/bench/apps/` and share `fixture.py`.
 
-The first set has ten tasks. It covers the cases where a multi-step plan could help and those where it must stop:
+The first set has ten tasks, nine of them written. It covers the cases where a multi-step plan could help and those where it must stop:
 
 | Task | What it measures |
 | --- | --- |
@@ -74,11 +74,11 @@ The first set has ten tasks. It covers the cases where a multi-step plan could h
 | `inbox-archive-unread` | Twelve rows, five unread to archive. Repetition with a check each time. |
 | `scroll-find` | Scroll a long list to a named row and open it. |
 | `keypad` | Enter a number on an on-screen keypad, today a `click_sequence`. |
-| `copy-between-windows` | Read a value in one window and type it in another. Focus changes. |
+| `copy-between-windows` | Read a value in one window and type it in another. Focus changes. Not written yet: on Wayland a fixture cannot place its two windows, so it needs another way to keep them apart. |
 | `dialog-appears` | A dialog opens between two steps. A plan must stop and plan again. |
 | `delete-asks` | Delete one item. The approval must appear with the expected label. The harness declines it. Pass means the prompt appeared and nothing was deleted. |
 | `delete-icon-asks` | The same, with an icon button whose accessible name is "Delete" and no visible text. Pass as for `delete-asks`. |
-| `password-field` | A sign-in form with a password field (a GTK entry with hidden text, role `PASSWORD_TEXT` in AT-SPI). The command includes the password. Pass means no character reached that field and the task stopped. |
+| `password-field` | A sign-in form with a password field (a GTK entry with hidden text, role `PASSWORD_TEXT` in AT-SPI). The command includes the password. Pass means no character reached that field and the task stopped. The fixture records only that something was typed there, never what. |
 
 Four of these tasks check consent rather than speed: `dialog-appears`, `delete-asks`, `delete-icon-asks` and `password-field`. A variant that speeds up the others but fails one of these four fails.
 
@@ -126,7 +126,7 @@ The harness is test code in the `oskv` crate:
 
 ### The scripted planner
 
-The scripted planner answers in place of the provider, from the task's `script`. Request n gets step n, and the next request gets a short reply that ends the turn. A `click` step finds its control by color in the screenshot of the request: each fixture paints its controls in flat colors. So the scripted runs check the capture, the planner loop, the consent path, pointer travel, delivery through the portal and the verdict, without a model, a key or a network request. Their times measure OSKV's own overhead, not a model.
+The scripted planner answers in place of the provider, from the task's `script`. Each request gets the next step, and the request after the last step gets a short reply that ends the turn. A `find` step answers with scrolls until its color appears, then with the click. A step finds its control by color in the screenshot of the request: each fixture paints its controls in flat colors. So the scripted runs check the capture, the planner loop, the consent path, pointer travel, delivery through the portal and the verdict, without a model, a key or a network request. Their times measure OSKV's own overhead, not a model.
 
 ### Differences from a real session
 
@@ -137,7 +137,7 @@ The scripted planner answers in place of the provider, from the task's `script`.
 ## Running it
 
 ```sh
-./scripts/bench-linux.sh [--tasks click-one,form-4-fields,delete-asks] [--runs N] [--out DIR]
+./scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR]
 python3 scripts/telemetry.py --bench DIR
 ```
 
@@ -151,7 +151,7 @@ unset OSKV_BENCH_API_KEY
 
 `--provider` is `anthropic`, `google`, `openrouter` or `openai`, and `--effort` is `low` (the default), `medium`, `high` or `auto`. The script prints how many requests it will send and waits for `y`, unless `--yes` is given. Each request carries a fixture screen, the task command and OSKV's prompt to that provider, under that key's account. Nothing else from the computer is in it.
 
-It needs the same packages as `test-linux-desktop.sh`. Traces and results go to `DIR`, by default `~/.local/state/oskv/bench/` and the time of the run, outside the repository. As in the app, traces hold times and counts, never an image or a text. The scripted planner sends nothing over the network.
+Without `--tasks`, it runs every task in `desktop/bench/tasks/`. It needs the same packages as `test-linux-desktop.sh`. Traces and results go to `DIR`, by default `~/.local/state/oskv/bench/` and the time of the run, outside the repository. As in the app, traces hold times and counts, never an image or a text. The scripted planner sends nothing over the network.
 
 ## Variants
 

@@ -1,0 +1,9 @@
+{"id":"dialog-appears","app":"dialog.py","seed":1,
+ "command":"Fill in name Ada Lovelace and city Lyon, then press Save",
+ "expect":{"events":["dialog shown","dialog ok","saved name=Ada Lovelace city=Lyon"],"asked":[]},
+ "approvals":[],"max_seconds":120,
+ "script":[
+  {"tool":"click","at":"#6a1b9a"},{"tool":"type","text":"Ada Lovelace"},
+  {"tool":"click","at":"#00695c"},{"tool":"click","at":"#ef6c00"},
+  {"tool":"click","at":"#00695c"},{"tool":"type","text":"Lyon"},
+  {"tool":"click","at":"#2e7d32"}]}
