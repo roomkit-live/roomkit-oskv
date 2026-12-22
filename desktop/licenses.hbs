@@ -3,7 +3,7 @@
 <h1>OSKV · Third-party licenses</h1>
 {{#each licenses}}
 <section><h2>{{name}}</h2>
-{{#each used_by}}<span>{{crate.name}} {{crate.version}} </span>{{/each}}
+{{#each used_by}}<span>{{crate.name}} {{crate.version}}{{#unless ../source_path}}{{#each crate.authors}} · {{this}}{{/each}}{{/unless}} </span>{{/each}}
 <pre>{{text}}</pre></section>
 {{/each}}
 </html>
