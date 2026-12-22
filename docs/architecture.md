@@ -61,7 +61,7 @@ Each request captures the primary monitor with GDI at its logical size. The writ
 
 The target identity is a top-level window and the dialogs it owns, not a process: UWP apps share one host process. OSKV restores the keyboard to that window with `SetForegroundWindow` after a click on the bar. UI Automation names the control under a gesture on a dedicated worker thread, with the same 55 ms answer time as Linux. If the answer comes later, the next attempt for the same control uses it, up to 250 ms after the question and never after an input. UI Automation first asks the windows at that point, including the halo, so the thread that owns them keeps answering messages from other threads while it waits. A taskbar button is verified like a GNOME dock button.
 
-The pointer and reply are transparent egui viewports that let clicks through. Windows ignores the alpha of an OpenGL frame in such a window, so black is its color key and translucent pixels render darker. After winit shows them, OSKV hides them from Alt+Tab and keeps them from taking focus. The approval prompt registers Tab and Esc as global shortcuts, as on macOS.
+The pointer and reply are layered Win32 windows that let clicks through, stay out of Alt+Tab and never take focus. Direct2D draws them in software with Segoe UI, and Windows blends each pixel with its own transparency. The approval prompt registers Tab and Esc as global shortcuts, as on macOS.
 
 ## From speech to a desktop decision
 

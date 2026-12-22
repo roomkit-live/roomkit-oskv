@@ -45,7 +45,7 @@ To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` t
 
 ## Windows desktop control
 
-One automated test needs a live desktop with a taskbar. It checks that OSKV can read a control under its own halo: `cargo test --locked -- --ignored under_the_halo`. Use an isolated Windows 10 2004 or Windows 11 account and run `.\oskv.cmd debug` in PowerShell or `./oskv debug` in Git Bash so the timing log records each step. Minimize that terminal before a request.
+Two automated tests need a live desktop with a taskbar. `cargo test --locked -- --ignored under_the_halo` checks that OSKV can read a control under its own halo. `cargo test --locked -- --ignored the_model_does_not` checks that the pointer is visible but absent from OSKV’s captures. Use an isolated Windows 10 2004 or Windows 11 account and run `.\oskv.cmd debug` in PowerShell or `./oskv debug` in Git Bash so the timing log records each step. Minimize that terminal before a request.
 
 - Open `./oskv settings` with a test account. **General → Windows permissions** should show both rows as **Allowed**. The offline demo must still send no input.
 - Ask OSKV to click a button and type accented text in Notepad. Repeat by voice with the [Windows model](models.md#speech-on-windows). Check the pointer lands on the target at 100%, 150% and 200% display scale.

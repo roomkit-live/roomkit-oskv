@@ -1,5 +1,5 @@
 //! egui rendering for the floating X11 window and the in-bar fallback.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 use super::Scene;
 use super::scene::*;
 use crate::{
@@ -67,7 +67,7 @@ fn badge(painter: &Painter, badge: Badge, text: Arc<Galley>) {
     painter.galley(badge.text.min, text, Color32::WHITE);
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 impl Canvas for Painter {
     fn caption(&self, scene: &Scene) {
         let text = layout(self.ctx(), &scene.caption, scene.wrap_width());

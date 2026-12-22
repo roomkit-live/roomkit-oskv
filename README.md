@@ -55,7 +55,7 @@ Install [Rust via rustup](https://rustup.rs/), [Git for Windows](https://gitforw
 
 **Privacy.** During a request, the selected provider receives screen images of the primary monitor, requests, recent context and custom instructions. Move sensitive information off that screen. Audio stays local. With early planning, partial transcripts can go to that provider. While a request reads the screen, OSKV's own windows are left out of every screen capture, including your recordings and meetings. They reappear in captures when the request ends.
 
-OSKV controls the primary monitor only. The bar, halo and replies stay above ordinary windows. The halo and replies let clicks pass through, and their soft edges and shadows look darker than on macOS and Linux. Over Remote Desktop, the pointer you see may not follow the gesture. In debug mode, minimize the terminal: OSKV acts on the window in front, and a scrolling log there cancels every gesture. A shortcut that uses `[` or `]` is refused when the keyboard layout needs Shift or AltGr for that character.
+OSKV controls the primary monitor only. The bar, halo and replies stay above ordinary windows, and the halo and replies let clicks pass through. Over Remote Desktop, the pointer you see may not follow the gesture. In debug mode, minimize the terminal: OSKV acts on the window in front, and a scrolling log there cancels every gesture. A shortcut that uses `[` or `]` is refused when the keyboard layout needs Shift or AltGr for that character.
 
 ## Install or update on macOS
 

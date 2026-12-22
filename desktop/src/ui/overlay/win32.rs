@@ -1,52 +1,193 @@
-//! Win32. Transparent egui viewports above every ordinary window. They let
-//! clicks through and are shown without activation. While a request reads
-//! frames, the capture reader also excludes them from OSKV's screenshots.
+//! Win32. Two layered windows above every ordinary window. They let clicks
+//! through, never activate and show each pixel with its own transparency.
+//! While a request reads frames, the capture reader also excludes them from
+//! OSKV's screenshots.
+mod draw;
+mod text;
+
 use super::{Host, Scene};
+use crate::cause::note;
+use draw::{Image, Renderer};
 use eframe::egui::*;
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, POINT},
-        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
-        System::Threading::GetCurrentThreadId,
+        Foundation::{COLORREF, HWND, POINT, SIZE},
+        Graphics::Gdi::{
+            AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
+            MONITORINFO, MonitorFromPoint,
+        },
         UI::WindowsAndMessaging::{
-            EnumWindows, GWL_EXSTYLE, GetCursorPos, GetWindowLongW, GetWindowTextW,
-            GetWindowThreadProcessId, HWND_TOPMOST, LWA_COLORKEY, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, WS_EX_LAYERED,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            CreateWindowExW, DestroyWindow, GetCursorPos, HWND_TOPMOST, SW_HIDE, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, ULW_ALPHA,
+            UpdateLayeredWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
-    core::BOOL,
+    core::{Result, w},
 };
 
-const POINTER: &str = "OSKV pointer";
-const REPLY: &str = "OSKV reply";
-
-#[derive(Default)]
+/// One window and the scene it shows. winit's event loop on the same thread
+/// dispatches its messages.
 struct Surface {
-    mapped: bool,
-    // Out of Alt+Tab and never activated, once winit has shown it.
-    styled: bool,
+    window: HWND,
+    image: Option<Image>,
+    shown: Option<(Scene, f32)>,
+}
+
+impl Surface {
+    fn new() -> Result<Self> {
+        // SAFETY: a predefined class and no parent, menu or creation data.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+        }?;
+        Ok(Self {
+            window,
+            image: None,
+            shown: None,
+        })
+    }
+
+    fn hide(&mut self) {
+        if self.shown.take().is_some() {
+            // SAFETY: the window belongs to this thread.
+            let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
+        }
+    }
+
+    /// True if the window opened above the others.
+    fn show(&mut self, renderer: &Renderer, scene: Scene, scale: f32) -> Result<bool> {
+        let shown = Some((scene, scale));
+        if self.shown == shown {
+            return Ok(false);
+        }
+        let Some((scene, _)) = &shown else {
+            return Ok(false);
+        };
+        let origin = scene.frame.min * scale;
+        let size = scene.frame.size() * scale;
+        let size = (size.x.ceil() as i32, size.y.ceil() as i32);
+        let image = match self.image.take().filter(|image| image.size == size) {
+            Some(image) => image,
+            None => Image::new(size)?,
+        };
+        renderer.draw(scene, scale, &image)?;
+        // SAFETY: the pointers refer to locals during the call, and `image`
+        // owns the device context.
+        unsafe {
+            UpdateLayeredWindow(
+                self.window,
+                None,
+                Some(&POINT {
+                    x: origin.x.round() as i32,
+                    y: origin.y.round() as i32,
+                }),
+                Some(&SIZE {
+                    cx: size.0,
+                    cy: size.1,
+                }),
+                Some(image.dc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                    ..Default::default()
+                }),
+                ULW_ALPHA,
+            )?;
+        }
+        self.image = Some(image);
+        let opening = self.shown.is_none();
+        self.shown = shown;
+        if opening {
+            self.raise()?;
+        }
+        Ok(opening)
+    }
+
+    fn raise(&self) -> Result<()> {
+        // SAFETY: the window belongs to this thread. Only its order and
+        // visibility change.
+        unsafe {
+            SetWindowPos(
+                self.window,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        // SAFETY: the window belongs to this thread and is destroyed once.
+        let _ = unsafe { DestroyWindow(self.window) };
+    }
 }
 
 pub(super) struct Window {
     scale: f32,
+    renderer: Renderer,
     pointer: Surface,
     reply: Surface,
-    stacked: bool,
 }
 
 impl Window {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Option<Self> {
-        let ctx = &cc.egui_ctx;
-        if ctx.embed_viewports() {
-            return None;
+        let open = || {
+            Ok(Self {
+                scale: cc.egui_ctx.pixels_per_point(),
+                renderer: Renderer::new()?,
+                pointer: Surface::new()?,
+                reply: Surface::new()?,
+            })
+        };
+        open()
+            .inspect_err(|error: &windows::core::Error| note("overlay · open", error.code()))
+            .ok()
+    }
+
+    fn show(&mut self, pointer: Option<Scene>, reply: Option<Scene>) -> Result<()> {
+        let covered = match reply {
+            Some(scene) => self.reply.show(&self.renderer, scene, self.scale)?,
+            None => {
+                self.reply.hide();
+                false
+            }
+        };
+        match pointer {
+            Some(scene) => {
+                let opened = self.pointer.show(&self.renderer, scene, self.scale)?;
+                // Keep the pointer above a reply that opened after it.
+                if covered && !opened {
+                    self.pointer.raise()?;
+                }
+            }
+            None => self.pointer.hide(),
         }
-        Some(Self {
-            scale: ctx.pixels_per_point(),
-            pointer: Surface::default(),
-            reply: Surface::default(),
-            stacked: false,
-        })
+        Ok(())
     }
 }
 
@@ -89,136 +230,17 @@ impl Host for Window {
         ))
     }
 
-    fn present(&mut self, ctx: &Context, pointer: Option<Scene>, reply: Option<Scene>) -> bool {
-        let shown = reply
-            .as_ref()
-            .is_none_or(|s| show(ctx, REPLY, s, &mut self.reply))
-            && pointer
-                .as_ref()
-                .is_none_or(|s| show(ctx, POINTER, s, &mut self.pointer));
-        let both = reply.is_some() && pointer.is_some();
-        if both && self.reply.styled && self.pointer.styled && !self.stacked {
-            // Keep the pointer above a reply that opened after it.
-            raise(POINTER);
-            self.stacked = true;
-        }
-        self.stacked &= both;
-        if reply.is_none() {
-            self.reply = Surface::default();
-        }
-        if pointer.is_none() {
-            self.pointer = Surface::default();
-        }
-        shown
+    fn present(&mut self, _: &Context, pointer: Option<Scene>, reply: Option<Scene>) -> bool {
+        self.show(pointer, reply)
+            .inspect_err(|error| note("overlay · draw", error.code()))
+            .is_ok()
     }
 
     fn hide(&mut self) {
-        // eframe drops an immediate viewport when it is no longer requested.
-        self.pointer = Surface::default();
-        self.reply = Surface::default();
-        self.stacked = false;
+        self.pointer.hide();
+        self.reply.hide();
     }
 }
 
-fn show(ctx: &Context, title: &str, scene: &Scene, surface: &mut Surface) -> bool {
-    let builder = ViewportBuilder::default()
-        .with_title(title)
-        .with_visible(false)
-        .with_active(false)
-        .with_taskbar(false)
-        .with_always_on_top()
-        .with_mouse_passthrough(true)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_resizable(false)
-        .with_inner_size(scene.frame.size())
-        .with_position(scene.frame.min);
-    let mapped = surface.mapped;
-    let shown =
-        ctx.show_viewport_immediate(ViewportId::from_hash_of(title), builder, |ctx, class| {
-            if class == ViewportClass::Embedded {
-                return false;
-            }
-            if !mapped {
-                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-            }
-            scene.paint(&ctx.layer_painter(LayerId::background()));
-            true
-        });
-    if shown && mapped && !surface.styled {
-        surface.styled = style(title).is_some();
-    }
-    surface.mapped = shown;
-    shown
-}
-
-// One of the top-level windows of this thread, by title.
-fn find(title: &str) -> Option<HWND> {
-    struct Search<'a> {
-        title: &'a str,
-        found: Option<HWND>,
-    }
-    unsafe extern "system" fn visit(window: HWND, search: LPARAM) -> BOOL {
-        // SAFETY: `find` passes a live Search for the whole enumeration.
-        let search = unsafe { &mut *(search.0 as *mut Search) };
-        let mut text = [0u16; 32];
-        // eframe creates its viewports on this thread. GetWindowTextW sends a
-        // message to a window of another thread and would wait for it.
-        // SAFETY: the buffer length bounds the write.
-        let length = unsafe {
-            if GetWindowThreadProcessId(window, None) != GetCurrentThreadId() {
-                return BOOL(1);
-            }
-            GetWindowTextW(window, &mut text)
-        };
-        let length = usize::try_from(length).unwrap_or(0);
-        if String::from_utf16_lossy(&text[..length]) == search.title {
-            search.found = Some(window);
-            return BOOL(0);
-        }
-        BOOL(1)
-    }
-    let mut search = Search { title, found: None };
-    // SAFETY: the callback only runs during this call and receives `search`.
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut search) as isize)) };
-    search.found
-}
-
-// winit rewrites the extended style when it changes its own flags, which
-// it no longer does once the window is visible.
-fn style(title: &str) -> Option<()> {
-    let window = find(title)?;
-    // SAFETY: the window belongs to this process. Only style bits are added.
-    unsafe {
-        let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
-        let wanted = style | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
-        if wanted != style {
-            SetWindowLongW(window, GWL_EXSTYLE, wanted as i32);
-        }
-        // Mouse passthrough makes the window layered, and Windows hides a
-        // layered window until its attributes are set. A layered window also
-        // ignores the alpha of the OpenGL frame, so the transparent clear
-        // color becomes the color key. Translucent pixels render darker.
-        if style & WS_EX_LAYERED.0 != 0 {
-            SetLayeredWindowAttributes(window, COLORREF(0), 0, LWA_COLORKEY).ok()?;
-        }
-    }
-    Some(())
-}
-
-fn raise(title: &str) {
-    if let Some(window) = find(title) {
-        // SAFETY: the window belongs to this process. Z-order only.
-        let _ = unsafe {
-            SetWindowPos(
-                window,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            )
-        };
-    }
-}
+#[cfg(test)]
+mod tests;
