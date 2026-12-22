@@ -651,6 +651,16 @@ fn run_once(
     } else {
         None
     };
+    // A model request that failed explains a wrong end state. A run that
+    // passes after a failed request still passes.
+    let reason = match reason {
+        Some(Reason::MissingApproval | Reason::UnexpectedApproval | Reason::WrongState)
+            if marked("llm.error") =>
+        {
+            Some(Reason::PlannerError)
+        }
+        reason => reason,
+    };
     Run {
         verdict: match &reason {
             None => "pass",

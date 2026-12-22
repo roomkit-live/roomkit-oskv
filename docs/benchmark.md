@@ -97,7 +97,7 @@ The fixture layout depends on the seed: the order of the controls and the margin
 
 `planner` is `scripted` or `live`. The file is named after its trace, `oskv-1766340000000000.result.json`.
 
-`verdict` is `pass`, `fail` or `error`. `reason` comes from a fixed list: `wrong_state`, `timeout`, `unexpected_approval`, `missing_approval`, `planner_error` or `harness_error`. It never contains model text. OSKV never writes this file. It sits next to the run's telemetry trace.
+`verdict` is `pass`, `fail` or `error`. `reason` comes from a fixed list: `wrong_state`, `timeout`, `unexpected_approval`, `missing_approval`, `planner_error` or `harness_error`. It never contains model text. A run that fails after a model request failed gets `planner_error`, whatever the state. The trace has no text, so the HTTP status is only in the `OSKV failure · model provider` line on the terminal. OSKV never writes this file. It sits next to the run's telemetry trace.
 
 `python3 scripts/telemetry.py --bench DIR` joins results and traces. For each variant and task it prints:
 
