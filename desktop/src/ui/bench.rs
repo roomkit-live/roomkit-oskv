@@ -127,6 +127,9 @@ enum Reason {
     UnexpectedApproval,
     MissingApproval,
     PlannerError,
+    /// OSKV ended the turn itself, for example paused because gestures made
+    /// no progress.
+    Stopped,
     HarnessError,
 }
 
@@ -138,6 +141,7 @@ impl Reason {
             Self::UnexpectedApproval => "unexpected_approval",
             Self::MissingApproval => "missing_approval",
             Self::PlannerError => "planner_error",
+            Self::Stopped => "stopped",
             Self::HarnessError => "harness_error",
         }
     }
@@ -647,7 +651,11 @@ fn run_once(
         eprintln!("bench: {} ended with events {seen:?}", task.id);
         Some(Reason::WrongState)
     } else if marked("job.error") && !asked {
-        Some(Reason::PlannerError)
+        Some(if marked("llm.error") {
+            Reason::PlannerError
+        } else {
+            Reason::Stopped
+        })
     } else {
         None
     };
