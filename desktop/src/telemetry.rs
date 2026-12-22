@@ -55,6 +55,7 @@ fn folder(linux: bool, home: &Path, state: Option<&Path>) -> Option<PathBuf> {
 pub struct Config {
     pub review: bool,
     pub finish: bool,
+    pub plan: u8,
 }
 
 // The header names the build and the platform, never the user or the host.
@@ -330,6 +331,16 @@ impl Trace {
             self.at(event, Instant::now());
         }
     }
+    pub fn count(&self, event: &'static str, n: usize) {
+        self.emit(
+            Instant::now(),
+            Row {
+                event,
+                value: Some(n as f64),
+                ..Default::default()
+            },
+        );
+    }
     pub fn input(&self, tool: &'static str, first: bool, live: bool) {
         if self.sink.is_none() {
             return;
@@ -519,9 +530,19 @@ mod tests {
 
     #[test]
     fn header_names_the_build_platform_and_settings_only() {
-        for (review, finish) in [(false, false), (true, false), (false, true)] {
+        for (review, finish, plan) in [(false, false, 0), (true, false, 3), (false, true, 12)] {
             let dir = tempfile::tempdir().unwrap();
-            drop(Recording::in_dir(dir.path(), Config { review, finish }).unwrap());
+            drop(
+                Recording::in_dir(
+                    dir.path(),
+                    Config {
+                        review,
+                        finish,
+                        plan,
+                    },
+                )
+                .unwrap(),
+            );
             let rows = read_test_session(dir.path());
             let header = rows[0].as_object().unwrap();
             let mut keys: Vec<_> = header.keys().map(String::as_str).collect();
@@ -538,7 +559,7 @@ mod tests {
             assert!(header["unix_us"].is_u64());
             assert_eq!(
                 header["config"],
-                json!({ "review": review, "finish": finish })
+                json!({ "review": review, "finish": finish, "plan": plan })
             );
             let expected = if cfg!(target_os = "macos") {
                 &["macos"][..]

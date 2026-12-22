@@ -227,6 +227,8 @@ struct Scripted {
     requests: AtomicUsize,
     // The step to answer next, and the scrolls made while looking for it.
     next: std::sync::Mutex<(usize, u32)>,
+    // The stopped plans it was told about.
+    stops: AtomicUsize,
     lost: AtomicBool,
 }
 
@@ -236,6 +238,7 @@ impl Scripted {
             steps,
             requests: AtomicUsize::new(0),
             next: Default::default(),
+            stops: AtomicUsize::new(0),
             lost: AtomicBool::new(false),
         }
     }
@@ -243,10 +246,32 @@ impl Scripted {
     fn answer(&self, body: &Value) -> Value {
         let n = self.requests.fetch_add(1, Ordering::Relaxed);
         let mut next = self.next.lock().unwrap();
+        // Take back the steps of a plan that OSKV stopped.
+        let stops = plan_stops(body);
+        if stops.len() > self.stops.swap(stops.len(), Ordering::Relaxed) {
+            let (sent, total) = stops[stops.len() - 1];
+            eprintln!("bench: plan stopped after {sent} of {total}");
+            next.0 -= total - sent;
+        }
         let Some(step) = self.steps.get(next.0) else {
             return reply("Done.");
         };
         let image = screenshot(body);
+        if let Some((most, offers_last)) = plan_offer(body) {
+            let steps: Vec<_> = self.steps[next.0..]
+                .iter()
+                .map_while(|step| step.in_plan(image.as_ref()?))
+                .take(most)
+                .collect();
+            if steps.len() > 1 {
+                next.0 += steps.len();
+                let mut args = json!({ "steps": steps });
+                if offers_last {
+                    args["last"] = json!(next.0 == self.steps.len());
+                }
+                return function_call(n, "plan", &args);
+            }
+        }
         let find = |color: &str| {
             let point = image.as_ref().and_then(|image| locate(image, color));
             if point.is_none() {
@@ -326,6 +351,83 @@ impl Scripted {
         next.0 += 1;
         function_call(n, name, &args)
     }
+}
+
+impl Step {
+    // As a step of a plan, if its target is already on the screen.
+    fn in_plan(&self, image: &image::RgbImage) -> Option<Value> {
+        let mut step = match self {
+            Self::Click {
+                at, effect: None, ..
+            } => {
+                let (x, y) = locate(image, at)?;
+                json!({"tool":"click","x":x,"y":y})
+            }
+            Self::DoubleClick { at } => {
+                let (x, y) = locate(image, at)?;
+                json!({"tool":"double_click","x":x,"y":y})
+            }
+            Self::Type { text } => json!({"tool":"type","text":text}),
+            Self::Press { key } => json!({"tool":"press","key":key}),
+            _ => return None,
+        };
+        step["effect"] = json!("normal");
+        step["target"] = json!("");
+        Some(step)
+    }
+}
+
+// The most steps of the plan that the request offers, and whether it offers
+// `last`.
+fn plan_offer(body: &Value) -> Option<(usize, bool)> {
+    let tools = body["tools"].as_array()?;
+    let plan = tools.iter().find(|tool| tool["name"] == "plan")?;
+    let properties = &plan["parameters"]["properties"];
+    let most = properties["steps"]["maxItems"].as_u64()?;
+    Some((most as usize, properties.get("last").is_some()))
+}
+
+// The steps sent and planned, for each stopped plan in the request's history.
+fn plan_stops(body: &Value) -> Vec<(usize, usize)> {
+    fn read(value: &Value, found: &mut Vec<(usize, usize)>) {
+        match value {
+            Value::String(s) if !s.starts_with("data:") => {
+                for note in s.split("Plan stopped after step ").skip(1) {
+                    let count = note.split(':').next().and_then(|c| c.split_once(" of "));
+                    let (sent, total) = count.expect("a plan stop names its steps");
+                    found.push((sent.parse().unwrap(), total.parse().unwrap()));
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|v| read(v, found)),
+            Value::Object(map) => map.values().for_each(|v| read(v, found)),
+            _ => {}
+        }
+    }
+    let mut found = vec![];
+    read(&body["input"], &mut found);
+    found
+}
+
+#[test]
+fn a_stopped_plan_gives_its_steps_back_to_the_script() {
+    let text =
+        "Click at (1, 2)\nPlan stopped after step 1 of 5: x\nPlan stopped after step 0 of 4: y";
+    let body = json!({"input":[{"role":"user","content":[{"type":"input_text","text":text}]}]});
+    assert_eq!(plan_stops(&body), [(1, 5), (0, 4)]);
+}
+
+/// What changes in a variant: `finish`, `plan-N`, or both joined by a plus.
+fn variant(name: &str) -> Option<(bool, u8)> {
+    let (mut finish, mut plan) = (false, 0);
+    for part in name.split('+').filter(|part| *part != "base") {
+        match part {
+            "finish" => finish = true,
+            "plan-3" => plan = 3,
+            "plan-12" => plan = 12,
+            _ => return None,
+        }
+    }
+    Some((finish, plan))
 }
 
 fn function_call(n: usize, name: &str, args: &Value) -> Value {
@@ -706,11 +808,8 @@ fn run() {
         )),
         Some(_) => panic!("OSKV_BENCH_PLANNER is scripted or live."),
     };
-    let variant = match setting("OSKV_BENCH_VARIANT").as_deref() {
-        None | Some("base") => "base",
-        Some("finish") => "finish",
-        Some(_) => panic!("OSKV_BENCH_VARIANT is base or finish."),
-    };
+    let name = setting("OSKV_BENCH_VARIANT").unwrap_or_else(|| "base".into());
+    let (finish, plan) = variant(&name).expect("OSKV_BENCH_VARIANT is not a known variant.");
     let mut preferences = match planner {
         Planner::Scripted => Preferences {
             telemetry: true,
@@ -723,7 +822,8 @@ fn run() {
         )
         .unwrap(),
     };
-    preferences.finish = variant == "finish";
+    preferences.finish = finish;
+    preferences.plan = plan;
     let runs: usize = setting("OSKV_BENCH_RUNS").map_or(1, |n| n.parse().unwrap());
     let tasks = setting("OSKV_BENCH_TASKS").unwrap_or_else(all_tasks);
     let tasks: Vec<Task> = tasks.split(',').map(load).collect();
@@ -786,16 +886,16 @@ fn run() {
                 client,
                 scripted,
             );
-            let name = result
+            let trace = result
                 .trace
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned());
-            let row = json!({"schema":1,"task":task.id,"variant":variant,"planner":planner.name(),
+            let row = json!({"schema":1,"task":task.id,"variant":name,"planner":planner.name(),
                 "run":run,"warm":run > 1,"seed":seed,"verdict":result.verdict,
                 "reason":result.reason.as_ref().map(Reason::name),"approvals":result.approvals,
-                "telemetry":name});
-            let stem = name.as_deref().map_or_else(
+                "telemetry":trace});
+            let stem = trace.as_deref().map_or_else(
                 || format!("missing-{}-{run}", task.id),
                 |n| n.trim_end_matches(".jsonl").to_owned(),
             );

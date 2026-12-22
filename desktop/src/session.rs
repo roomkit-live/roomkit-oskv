@@ -25,6 +25,7 @@ const STOP: &str = "Command cancelled.";
 mod effects;
 mod gesture;
 mod pending;
+mod plan;
 mod post_input;
 mod progress;
 mod task;

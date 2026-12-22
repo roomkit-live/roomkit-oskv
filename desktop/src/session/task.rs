@@ -49,8 +49,8 @@ pub(super) struct Task<'a> {
     pub fence: Option<Instant>,
     pub dispatched: Option<PostInput>,
     pub after_quit: bool,
-    // The image planned on, when the model marked the gestures sent from it
-    // as the last of the request.
+    // The image before the gesture that the model marked as the last of the
+    // request.
     pub finishing: Option<Arc<Frame>>,
 }
 
@@ -134,7 +134,7 @@ impl<'a> Task<'a> {
             self.record_closure(&frame);
             self.worker.check()?;
             require_front(pid)?;
-            if self.finished(&frame)? {
+            if self.finished(&frame) {
                 return Ok(Outcome::Reply(crate::i18n::tr(FINISHED).to_owned()));
             }
             self.accept_follow_up(pid)?;
@@ -144,17 +144,26 @@ impl<'a> Task<'a> {
                 ready.recv().map_err(|_| STOP)?;
             }
             self.worker.check()?;
-            let (id, actions, request, last) = match decision {
+            let decision = match decision {
                 Decision::Done(text) => return Ok(Outcome::Reply(text)),
                 Decision::HangUp => return Ok(Outcome::HangUp),
-                Decision::Act(id, actions, last) => (id, actions, None, last),
-                Decision::Confirm(id, action, request) => (id, vec![action], Some(request), false),
+                decision => decision,
             };
             if streamed {
                 let cleared = self.worker.tx.send(Event::ClearText);
                 cleared.map_err(|_| STOP)?;
             }
             require_front(pid)?;
+            let (id, actions, request, last) = match decision {
+                Decision::Plan(id, steps, last) => {
+                    let before_last = self.follow_plan(&frame, &id, steps)?;
+                    self.finishing = before_last.filter(|_| last);
+                    continue;
+                }
+                Decision::Act(id, actions, last) => (id, actions, None, last),
+                Decision::Confirm(id, action, request) => (id, vec![action], Some(request), false),
+                Decision::Done(_) | Decision::HangUp => unreachable!("answered above"),
+            };
             let proposal = Proposal {
                 id,
                 actions,
@@ -168,7 +177,7 @@ impl<'a> Task<'a> {
 
     // A Dock click or window close may switch apps asynchronously.
     // Resolve the next foreground from the post-input frame itself.
-    fn after_last_input(&mut self) -> Result<Option<Arc<Frame>>> {
+    pub fn after_last_input(&mut self) -> Result<Option<Arc<Frame>>> {
         let wait = self.dispatched.take();
         let Some(wait) = wait.filter(|_| self.expected.is_none()) else {
             return Ok(None);
@@ -232,22 +241,19 @@ impl<'a> Task<'a> {
 
     // Whether the gestures the model marked as its last end the request,
     // without another model call. See `progress::finished`.
-    fn finished(&mut self, frame: &Frame) -> Result<bool> {
+    fn finished(&mut self, frame: &Frame) -> bool {
         let Some(planned) = self.finishing.take() else {
-            return Ok(false);
+            return false;
         };
+        // Only typed requests get here, and a follow-up to one is the next
+        // request, with or without `last`.
         if !progress::finished(&planned, frame) {
-            return Ok(false);
-        }
-        // A follow-up typed meanwhile belongs to this request, as without `last`.
-        if self.worker.incorporate(self.model)? {
-            self.progress.new_instruction();
-            return Ok(false);
+            return false;
         }
         self.telemetry.mark("job.finish");
         self.log
             .trace(format_args!("finish frame={}", frame.number));
-        Ok(true)
+        true
     }
 
     fn accept_follow_up(&mut self, pid: i32) -> Result<()> {
@@ -338,7 +344,7 @@ impl<'a> Task<'a> {
     }
 
     // False after a wrong argument that the model can correct.
-    fn check_arguments(&mut self, frame: &Frame, proposal: &Proposal) -> Result<bool> {
+    pub fn check_arguments(&mut self, frame: &Frame, proposal: &Proposal) -> Result<bool> {
         let size = frame.screen.pixels.dimensions();
         for action in &proposal.actions {
             if let Action::Scroll { x, y, lines } = action {
@@ -370,7 +376,7 @@ impl<'a> Task<'a> {
 
     // False if the gestures repeat what was already tried. Keeps the step to
     // record once they are sent.
-    fn check_progress(&mut self, frame: &Frame, actions: &[Action]) -> Result<bool> {
+    pub fn check_progress(&mut self, frame: &Frame, actions: &[Action]) -> Result<bool> {
         self.step = None;
         if actions == [Action::Observe] {
             return Ok(true);

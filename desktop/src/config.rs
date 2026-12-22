@@ -172,12 +172,19 @@ pub struct Preferences {
     /// model can mark a gesture as its last. No setting shows it yet.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub finish: bool,
+    /// The `plan` variants: the most steps of a plan, 0 for none. Typed
+    /// commands only. No setting shows it either.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub plan: u8,
     // Older OSKV builds rewrite preferences.json and drop fields they
     // don't know. Read the original inline format but save profiles separately.
     #[serde(flatten, skip_serializing)]
     pub connections: Connections,
     #[serde(flatten)]
     pub(crate) extra: serde_json::Map<String, serde_json::Value>,
+}
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -188,6 +195,7 @@ impl Default for Preferences {
             effort: Effort::default(),
             telemetry: false,
             finish: false,
+            plan: 0,
             connections: Connections::default(),
             extra: Default::default(),
         }
@@ -305,14 +313,18 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn the_finish_variant_is_off_unless_written_and_leaves_other_files_alone() {
+    fn the_planner_variants_are_off_unless_written_and_leave_other_files_alone() {
         let off = serde_json::to_value(Preferences::default()).unwrap();
-        assert!(off.get("finish").is_none());
-        let on: Preferences = serde_json::from_str(r#"{"finish":true}"#).unwrap();
-        assert!(on.finish);
-        assert_eq!(serde_json::to_value(&on).unwrap()["finish"], true);
+        assert!(off.get("finish").is_none() && off.get("plan").is_none());
+        let on: Preferences = serde_json::from_str(r#"{"finish":true,"plan":3}"#).unwrap();
+        assert!(on.finish && on.plan == 3);
+        let saved = serde_json::to_value(&on).unwrap();
+        assert_eq!(
+            (&saved["finish"], &saved["plan"]),
+            (&true.into(), &3.into())
+        );
         let old: Preferences = serde_json::from_str(r#"{"instructions":"Concise"}"#).unwrap();
-        assert!(!old.finish);
+        assert!(!old.finish && old.plan == 0);
     }
     #[test]
     fn older_preferences_default_to_the_same_model_and_reject_keys_in_model_ids() {

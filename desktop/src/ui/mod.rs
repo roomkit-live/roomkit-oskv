@@ -200,6 +200,7 @@ impl App {
         crate::telemetry::Config {
             review: self.review,
             finish: self.preferences.finish,
+            plan: self.preferences.plan,
         }
     }
     fn command_trace(&self) -> crate::telemetry::Trace {

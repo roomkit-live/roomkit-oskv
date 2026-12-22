@@ -15,7 +15,7 @@ use roomkit_ai::{
     ProviderStream, StreamEvent, StreamToolCall,
 };
 use roomkit_tools_foreground::gestures::catalog;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,9 +45,24 @@ pub enum Decision {
     /// last of the request. Only a request that offered `last` can set it.
     Act(String, Vec<Action>, bool),
     Confirm(String, Action, Confirmation),
+    /// The call ID, the steps, and whether the last one completes the request.
+    Plan(String, Vec<PlanStep>, bool),
+}
+/// One gesture of a plan. Each step is checked and approved on its own.
+pub struct PlanStep {
+    pub action: Action,
+    pub request: Option<Confirmation>,
 }
 
 const HANG_UP: &str = "end_voice_session";
+const PLAN: &str = "plan";
+/// The most steps a plan can have, whatever the preferences say.
+const PLAN_MAX: u8 = 12;
+// Gestures whose result can be checked on the next image without a new plan.
+// A scroll moves every later target, and a menu must be read first.
+const PLAN_STEPS: [&str; 4] = ["click", "double_click", "press", "type"];
+const ONE_STEP: &str = "Take one step at a time.";
+const SEVERAL_STEPS: &str = "Use plan when the next steps are already clear and every target is visible now, such as filling the fields of one form and pressing its button. Put a step that depends on something you have not seen yet in a later call. Otherwise take one step at a time.";
 const BAD: &str = "Unexpected response. Command stopped.";
 const INTERRUPTED: &str = "Response interrupted. Check the result on screen.";
 /// Shown when a turn ends after a gesture the model marked as its last. The
@@ -77,6 +92,8 @@ pub struct Planner {
     full: bool,
     // Offer `last`, the `finish` variant of docs/benchmark.md.
     finish: bool,
+    // The most steps of a `plan`, 0 when it is not offered.
+    plan: u8,
 }
 impl Planner {
     pub fn new(client: providers::Client, command: Command) -> Self {
@@ -100,6 +117,7 @@ impl Planner {
             preferences: String::new(),
             full: false,
             finish: false,
+            plan: 0,
         }
     }
     pub fn configured(command: Command, session: &providers::Session) -> Result<Self> {
@@ -112,7 +130,8 @@ impl Planner {
         );
         Ok(Self::new(client, command)
             .with_preferences(preferences.instructions.clone())
-            .with_finish(preferences.finish))
+            .with_finish(preferences.finish)
+            .with_plan(preferences.plan))
     }
     pub fn with_preferences(mut self, preferences: String) -> Self {
         self.preferences = preferences;
@@ -122,6 +141,12 @@ impl Planner {
     /// gesture runs, and only another request would read it.
     pub fn with_finish(mut self, finish: bool) -> Self {
         self.finish = finish && !self.voice;
+        self
+    }
+    /// Typed commands only, until the voice variants are measured: a preview
+    /// may start one step of a plan at most.
+    pub fn with_plan(mut self, steps: u8) -> Self {
+        self.plan = if self.voice { 0 } else { steps.min(PLAN_MAX) };
         self
     }
     pub fn follow_up(&mut self, text: &str) -> bool {
@@ -157,6 +182,9 @@ impl Planner {
     }
     pub fn record_scroll_reversal(&mut self) {
         self.history.push("Another scroll reversal was withheld. No input sent. Check the current image. Do not reverse again in this pane without a new instruction. Use the visible target, finish if done, or ask the user which way to scroll.".into());
+    }
+    pub fn record_plan_stop(&mut self, sent: usize, steps: usize, why: &str) {
+        self.history.push(format!("Plan stopped after step {sent} of {steps}: {why} The later steps were not sent. Plan again from the current image."));
     }
     pub fn record_confirmation(&mut self, label: &str) {
         self.history.push(format!("User approved {label:?}. Input sent once. Never repeat it. If this opened a new confirmation dialog for the requested action, propose that step separately for approval. Report only the action and visible effect. A click alone cannot prove permanent deletion or delivery."));
@@ -277,8 +305,13 @@ impl Planner {
                 ))),
             ],
         ));
+        let rules = if self.plan > 0 {
+            PROMPT.replace(ONE_STEP, SEVERAL_STEPS)
+        } else {
+            PROMPT.to_owned()
+        };
         let mut prompt = format!(
-            "{PROMPT}\nResponse language code is {}.{DESKTOP_HINT}",
+            "{rules}\nResponse language code is {}.{DESKTOP_HINT}",
             crate::i18n::language()
         );
         if partial {
@@ -287,7 +320,7 @@ impl Planner {
         Ok(AiContext {
             messages,
             system_prompt: Some(prompt),
-            tools: tools(self.voice && !partial, self.finish),
+            tools: tools(self.voice && !partial, self.finish, self.plan),
             max_tokens: partial.then_some(384),
             ..Default::default()
         })
@@ -351,7 +384,7 @@ impl Planner {
             self.client.effort(),
         );
         trace.mark(match &result {
-            Ok(Decision::Act(..) | Decision::Confirm(..)) => "llm.proposal",
+            Ok(Decision::Act(..) | Decision::Confirm(..) | Decision::Plan(..)) => "llm.proposal",
             Ok(Decision::Done(_)) => "llm.reply",
             Ok(Decision::HangUp) => "llm.hang_up",
             Err(_) => "llm.error",
@@ -394,8 +427,7 @@ async fn read_decision(
                 if action.is_some() {
                     return Err(BAD);
                 }
-                let offers_last = tool.parameters["properties"].get("last").is_some();
-                action = Some(proposal(call, offers_last)?);
+                action = Some(proposal(call, &tool.parameters["properties"])?);
             }
             StreamEvent::Usage(update) => counts.counters = update.usage,
             StreamEvent::Done(done) => {
@@ -429,7 +461,8 @@ fn interrupted(trace: &crate::telemetry::Trace, cause: impl std::fmt::Display) -
     }
 }
 
-fn proposal(call: StreamToolCall, offers_last: bool) -> Result<Decision> {
+// `offered` are the properties of the tool as this request described it.
+fn proposal(call: StreamToolCall, offered: &Value) -> Result<Decision> {
     if call.id.trim().is_empty()
         || call.partial
         || call.garbled
@@ -447,18 +480,67 @@ fn proposal(call: StreamToolCall, offers_last: bool) -> Result<Decision> {
             Err(BAD)
         };
     }
-    let tool = catalog()
-        .iter()
-        .find(|t| t.definition().name == call.name)
-        .ok_or(BAD)?;
     // A sensitive action always plans again after its approval, so `last`
     // only ends a turn after ordinary gestures.
     let last = match fields.remove("last") {
         None => false,
-        Some(Value::Bool(last)) if offers_last => last,
+        Some(Value::Bool(last)) if offered.get("last").is_some() => last,
         Some(_) => return Err(BAD),
     };
-    let confirmation = if classified(&call.name) {
+    if call.name == PLAN {
+        return plan(id, fields, last, &offered["steps"]["maxItems"]);
+    }
+    let (gestures, confirmation) = gestures(&call.name, fields)?;
+    Ok(match confirmation {
+        None => Decision::Act(id, gestures, last),
+        Some(request) => {
+            let [gesture] = gestures.as_slice() else {
+                return Err(BAD);
+            };
+            Decision::Confirm(id, gesture.clone(), request)
+        }
+    })
+}
+
+fn plan(id: String, mut fields: Map<String, Value>, last: bool, most: &Value) -> Result<Decision> {
+    let Some(Value::Array(mut calls)) = fields.remove("steps") else {
+        return Err(BAD);
+    };
+    if calls.is_empty() || !fields.is_empty() {
+        return Err(BAD);
+    }
+    // Not every provider enforces the limit. The model plans what is left
+    // from a fresh image, so nothing is lost and `last` no longer holds.
+    let most = most.as_u64().ok_or(BAD)? as usize;
+    let last = last && calls.len() <= most;
+    calls.truncate(most);
+    let steps = calls.into_iter().map(|step| {
+        let Value::Object(mut fields) = step else {
+            return Err(BAD);
+        };
+        let Some(Value::String(name)) = fields.remove("tool") else {
+            return Err(BAD);
+        };
+        if !PLAN_STEPS.contains(&name.as_str()) {
+            return Err(BAD);
+        }
+        let (mut gestures, request) = gestures(&name, fields)?;
+        let action = gestures.pop().filter(|_| gestures.is_empty()).ok_or(BAD)?;
+        Ok(PlanStep { action, request })
+    });
+    Ok(Decision::Plan(id, steps.collect::<Result<_>>()?, last))
+}
+
+// The gestures of one call or step, and the approval it needs.
+fn gestures(
+    name: &str,
+    mut fields: Map<String, Value>,
+) -> Result<(Vec<Action>, Option<Confirmation>)> {
+    let tool = catalog()
+        .iter()
+        .find(|t| t.definition().name == name)
+        .ok_or(BAD)?;
+    let confirmation = if classified(name) {
         let effect: Effect =
             serde_json::from_value(fields.remove("effect").ok_or(BAD)?).map_err(|_| BAD)?;
         let target = fields.remove("target").ok_or(BAD)?;
@@ -467,16 +549,15 @@ fn proposal(call: StreamToolCall, offers_last: bool) -> Result<Decision> {
         None
     };
     let gestures = tool.decode(Value::Object(fields)).map_err(|_| BAD)?;
-    Ok(match confirmation {
-        None => Decision::Act(id, gestures, last),
-        Some(request) => {
-            let [gesture @ (Action::Click { .. } | Action::Press { .. })] = gestures.as_slice()
-            else {
-                return Err(BAD);
-            };
-            Decision::Confirm(id, gesture.clone(), request)
-        }
-    })
+    if confirmation.is_some()
+        && !matches!(
+            gestures.as_slice(),
+            [Action::Click { .. } | Action::Press { .. }]
+        )
+    {
+        return Err(BAD);
+    }
+    Ok((gestures, confirmation))
 }
 // Require explicit consequences for all inputs except passive operations.
 fn classified(name: &str) -> bool {
@@ -490,7 +571,44 @@ fn hang_up_tool() -> AiTool {
     tool
 }
 
-fn tools(voice: bool, finish: bool) -> Vec<AiTool> {
+// The steps have the schemas of the gestures they stand for, with the name of
+// the gesture in `tool`.
+fn plan_tool(gestures: &[AiTool], finish: bool, most: u8) -> AiTool {
+    let mut tool = AiTool::new(PLAN, "Several ordered steps on targets that are all visible in the current image. OSKV checks the screen after each one. It stops the plan and asks you again if nothing changed, if a dialog, a menu or another page appeared, if a later target moved, or after an approval. Propose a deletion, a discard or a message on its own, not in a plan.").expect("static tool name");
+    let steps: Vec<_> = PLAN_STEPS
+        .iter()
+        .map(|name| {
+            let gesture = gestures.iter().find(|tool| tool.name == *name);
+            let mut schema = gesture.expect("catalogue gesture").parameters.clone();
+            let properties = schema["properties"].as_object_mut().expect("arguments");
+            properties.remove("last");
+            properties.insert("tool".into(), json!({"type":"string","enum":[name]}));
+            let required: Vec<_> = properties.keys().cloned().collect();
+            json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+        })
+        .collect();
+    let mut schema = json!({"type":"object","additionalProperties":false,"required":["steps"],"properties":{
+        "steps":{"type":"array","minItems":2,"maxItems":most,"items":{"anyOf":steps}}
+    }});
+    if finish {
+        offer_last(&mut schema, "the last step of this plan");
+    }
+    tool.parameters = schema;
+    tool
+}
+
+fn offer_last(schema: &mut Value, what: &str) {
+    schema["properties"]["last"] = json!({
+        "type":"boolean",
+        "description":format!("True only if {what} completes the whole request and its effect shows at once. OSKV then ends the turn without asking you again, unless the screen stays the same or a dialog opens. Otherwise false.")
+    });
+    schema["required"]
+        .as_array_mut()
+        .expect("gesture arguments")
+        .push(json!("last"));
+}
+
+fn tools(voice: bool, finish: bool, plan: u8) -> Vec<AiTool> {
     let mut tools = Vec::new();
     for gesture in catalog() {
         let def = gesture.definition();
@@ -514,18 +632,14 @@ fn tools(voice: bool, finish: bool) -> Vec<AiTool> {
                 .expect("gesture arguments")
                 .extend([json!("effect"), json!("target")]);
             if finish {
-                schema["properties"]["last"] = json!({
-                    "type":"boolean",
-                    "description":"True only if this gesture completes the whole request and its effect shows at once. OSKV then ends the turn without asking you again, unless the screen stays the same or a dialog opens. Otherwise false."
-                });
-                schema["required"]
-                    .as_array_mut()
-                    .expect("gesture arguments")
-                    .push(json!("last"));
+                offer_last(&mut schema, "this gesture");
             }
         }
         tool.parameters = schema;
         tools.push(tool);
+    }
+    if plan > 1 {
+        tools.push(plan_tool(&tools, finish, plan));
     }
     if voice {
         tools.push(hang_up_tool());
@@ -544,10 +658,10 @@ mod tests {
         call
     }
     fn proposal(name: &str, args: Value) -> Result<Decision> {
-        super::proposal(call(name, args), false)
+        super::proposal(call(name, args), &json!({}))
     }
     fn read(events: Vec<StreamEvent>, voice: bool) -> Result<Decision> {
-        read_with(events, &tools(voice, false))
+        read_with(events, &tools(voice, false, 0))
     }
     fn read_with(events: Vec<StreamEvent>, allowed: &[AiTool]) -> Result<Decision> {
         crate::runtime().block_on(read_decision(
@@ -626,10 +740,10 @@ mod tests {
         }
         let mut bad = click;
         bad.partial = true;
-        assert!(super::proposal(bad.clone(), false).is_err());
+        assert!(super::proposal(bad.clone(), &json!({})).is_err());
         bad.partial = false;
         bad.garbled = true;
-        assert!(super::proposal(bad, false).is_err());
+        assert!(super::proposal(bad, &json!({})).is_err());
         assert!(
             matches!(read(vec![event,end],false),Ok(Decision::Act(_,a,false)) if a==vec![Action::Click{x:12,y:20}])
         );
@@ -864,7 +978,7 @@ mod tests {
     }
     #[test]
     fn strict_gesture_schemas_add_local_consent_without_changing_the_catalog() {
-        for tool in [tools(true, false), tools(true, true)].concat() {
+        for tool in [tools(true, false, 0), tools(true, true, 0)].concat() {
             let schema = &tool.parameters;
             assert_eq!(schema["additionalProperties"], false);
             let fields = schema["properties"].as_object().unwrap();
@@ -877,10 +991,10 @@ mod tests {
                 assert_eq!(fields.contains_key(key), classified(&tool.name));
             }
         }
-        for (finish, tool) in tools(true, false)
+        for (finish, tool) in tools(true, false, 0)
             .iter()
             .map(|t| (false, t))
-            .chain(tools(true, true).iter().map(|t| (true, t)))
+            .chain(tools(true, true, 0).iter().map(|t| (true, t)))
         {
             let offers = tool.parameters["properties"].get("last").is_some();
             assert_eq!(offers, finish && classified(&tool.name), "{}", tool.name);
@@ -905,7 +1019,7 @@ mod tests {
             };
             vec![StreamEvent::ToolCall(call), done(FinishReason::ToolCalls)]
         };
-        let offered = tools(false, true);
+        let offered = tools(false, true, 0);
         assert!(matches!(
             read_with(click(json!(true)), &offered),
             Ok(Decision::Act(_, _, true))
@@ -921,7 +1035,7 @@ mod tests {
         ));
         assert!(read_with(click(json!("yes")), &offered).is_err());
         // Without the variant, a model cannot end the turn by itself.
-        assert!(read_with(click(json!(true)), &tools(false, false)).is_err());
+        assert!(read_with(click(json!(true)), &tools(false, false, 0)).is_err());
         // A sensitive action plans again after its approval.
         let mut delete = json!({"x":12,"y":20,"effect":"delete","target":"Old draft","last":true});
         let call = StreamToolCall {
@@ -945,14 +1059,103 @@ mod tests {
             dialogue: String::new(),
             trace: Default::default(),
         };
-        assert!(!Planner::new(client(), spoken).with_finish(true).finish);
+        let spoken = Planner::new(client(), spoken)
+            .with_finish(true)
+            .with_plan(3);
+        assert_eq!((spoken.finish, spoken.plan), (false, 0));
         let typed = Command::Text("click".into(), Default::default());
-        assert!(Planner::new(client(), typed).with_finish(true).finish);
+        let typed = Planner::new(client(), typed)
+            .with_finish(true)
+            .with_plan(99);
+        assert_eq!((typed.finish, typed.plan), (true, PLAN_MAX));
+        let context = typed.context(&RgbImage::new(20, 20), false).unwrap();
+        let prompt = context.system_prompt.unwrap();
+        assert!(prompt.contains(SEVERAL_STEPS) && !prompt.contains(ONE_STEP));
+        assert!(context.tools.iter().any(|tool| tool.name == PLAN));
+    }
+
+    #[test]
+    fn a_plan_decodes_each_step_as_its_own_gesture() {
+        let click = |x: u32| json!({"tool":"click","x":x,"y":20,"effect":"normal","target":""});
+        let text = json!({"tool":"type","text":"Ada","effect":"normal","target":""});
+        let delete = json!({"tool":"click","x":9,"y":20,"effect":"delete","target":"Draft"});
+        let send = |args: Value, offered: &[AiTool]| {
+            let events = vec![
+                StreamEvent::ToolCall(call(PLAN, args)),
+                done(FinishReason::ToolCalls),
+            ];
+            read_with(events, offered)
+        };
+        let offered = tools(false, false, 3);
+        let Ok(Decision::Plan(_, steps, false)) =
+            send(json!({"steps":[click(1), text, delete]}), &offered)
+        else {
+            panic!("expected a plan")
+        };
+        let kinds: Vec<_> = steps.iter().map(|step| step.action.kind()).collect();
+        assert_eq!(kinds, ["click", "type", "click"]);
+        let asks: Vec<_> = steps.iter().map(|step| step.request.is_some()).collect();
+        assert_eq!(asks, [false, false, true]);
+
+        // The steps past the limit wait for the next plan.
+        let long = json!({"steps":[click(1), click(2), click(3), click(4)],"last":true});
+        let Ok(Decision::Plan(_, steps, last)) = send(long, &tools(false, true, 3)) else {
+            panic!("expected a plan")
+        };
+        assert_eq!((steps.len(), last), (3, false));
+        let short = json!({"steps":[click(1), click(2)],"last":true});
+        assert!(matches!(
+            send(short.clone(), &tools(false, true, 3)),
+            Ok(Decision::Plan(_, _, true))
+        ));
+        assert!(
+            send(short.clone(), &offered).is_err(),
+            "`last` was not offered"
+        );
+        assert!(
+            send(short, &tools(false, false, 0)).is_err(),
+            "no plan was offered"
+        );
+
+        for steps in [
+            json!([]),
+            json!([{"tool":"scroll","x":1,"y":1,"lines":3}]),
+            json!([{"tool":"plan","steps":[click(1)]}]),
+            json!([{"tool":"click","x":1,"y":1}]),
+            json!([{"tool":"type","text":"Ada","effect":"delete","target":"Draft"}]),
+            json!([[1, 2]]),
+        ] {
+            assert!(send(json!({ "steps": steps }), &offered).is_err());
+        }
+    }
+
+    #[test]
+    fn a_plan_describes_its_steps_strictly() {
+        for finish in [false, true] {
+            let tools = tools(false, finish, 3);
+            let schema = &tools
+                .iter()
+                .find(|tool| tool.name == PLAN)
+                .unwrap()
+                .parameters;
+            assert_eq!(schema["properties"]["steps"]["maxItems"], 3);
+            assert_eq!(schema["properties"].get("last").is_some(), finish);
+            let steps = schema["properties"]["steps"]["items"]["anyOf"]
+                .as_array()
+                .unwrap();
+            assert_eq!(steps.len(), PLAN_STEPS.len());
+            for step in steps {
+                assert_eq!(step["additionalProperties"], false);
+                let fields = step["properties"].as_object().unwrap();
+                assert_eq!(step["required"].as_array().unwrap().len(), fields.len());
+                assert!(fields.contains_key("effect") && !fields.contains_key("last"));
+            }
+        }
     }
 
     #[test]
     fn only_mouse_and_keyboard_can_act_on_the_desktop() {
-        let tools = tools(true, false);
+        let tools = tools(true, false, 0);
         let names: Vec<_> = tools.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,

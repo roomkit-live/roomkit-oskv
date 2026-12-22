@@ -8,7 +8,7 @@ pub use roomkit_tools_foreground::{
 pub(crate) const INVALID: &str = "This gesture is unsupported. No input sent.";
 pub const STALE: &str = "Target changed. Remaining gestures cancelled.";
 // Pixels that may differ in reviewed content, for a blinking caret.
-const REVIEW_TOLERANCE: u32 = 75;
+pub(crate) const REVIEW_TOLERANCE: u32 = 75;
 
 #[derive(Clone)]
 pub struct Screen {
@@ -157,15 +157,16 @@ impl Screen {
         matches!(&self.surfaces, Surfaces::Composited { own }
             if own.iter().any(|w| (w.left..w.right).contains(&x) && (w.top..w.bottom).contains(&y)))
     }
+    pub(crate) fn differs_outside_oskv(&self, now: &Self, x: u32, y: u32) -> bool {
+        self.differs(now, x, y) && !self.covered_by_oskv(x, y) && !now.covered_by_oskv(x, y)
+    }
     // Any application may hold the recipient or the draft. Without window
     // bounds, compare every pixel outside OSKV's own surfaces.
     fn display_changed(&self, now: &Self) -> bool {
         let (width, height) = self.pixels.dimensions();
         (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
-            .filter(|&(x, y)| {
-                self.differs(now, x, y) && !self.covered_by_oskv(x, y) && !now.covered_by_oskv(x, y)
-            })
+            .filter(|&(x, y)| self.differs_outside_oskv(now, x, y))
             .nth(REVIEW_TOLERANCE as usize)
             .is_some()
     }

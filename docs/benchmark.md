@@ -1,6 +1,6 @@
 # Planner benchmark (design)
 
-Status: steps 1 to 3 of the order of work are implemented, and the `finish` variant of step 4 is written. The harness runs with a scripted planner or a live one. The first live results are under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review` and `finish`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
+Status: steps 1 to 3 of the order of work are implemented, and the `finish`, `plan-3` and `plan-12` variants of step 4 are written. `plan` has not run with a live model yet. The harness runs with a scripted planner or a live one. The first live results are under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review`, `finish` and `plan`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
 
 The benchmark answers one question for each planner change: does it help OSKV finish tasks, faster or cheaper, without weakening consent? It first decides three pending changes. One sends a compact accessibility tree to the model. Another offers a typed multi-step `plan` gesture, measured against the work OSKV already does in parallel. The third lets the model mark its last gesture, so the turn can end without one more model call.
 
@@ -137,7 +137,7 @@ The scripted planner answers in place of the provider, from the task's `script`.
 ## Running it
 
 ```sh
-./scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR] [--variant base|finish]
+./scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR] [--variant base|finish|plan-3|plan-12]
 python3 scripts/telemetry.py --bench DIR
 ```
 
@@ -176,7 +176,7 @@ The two caps come from other desktop agents. One limits its blocks to three step
 - A speculative preview may start at most the first step of a plan. The other steps wait for the final transcript, as a single gesture does today.
 - Each step goes through the same target check, consent rules and delivery as a single gesture.
 - A step that needs approval ends the plan after its approval. The remaining steps are dropped and planned again from a fresh image.
-- The first step whose check frame shows no change, a focus change or a new dialog ends the plan. The planner gets the new image.
+- The first step whose check frame shows no change, another application or window in front, or a new dialog ends the plan. The planner gets the new image.
 - The planner still requires one complete tool call per reply. Several calls in one reply would be a second way to chain steps, and only `plan` is measured.
 
 ### The `finish` variant
@@ -194,6 +194,18 @@ How it is built:
 - The turn ends only if the check frame shows the same foreground application, no new window, panel or keyboard owner, and a change larger than a caret or a clock. It then marks `job.finish` and shows "Done. Check the result on screen." Otherwise the planner is called as today.
 - The scripted planner marks its last step `last` when the request offers it, so `--planner scripted --variant finish` checks the path without a model.
 - The check frame compares pixels only. A moved focus ring can count as a change, as after **Save** in `form-4-fields`. So the model's claim and a visible change end the turn, not a proof that the action worked. The fixture events decide the verdict, and a turn that ended too early is `wrong_state`.
+
+### The `plan` variants
+
+- `plan` in `preferences.json` is the most steps of a plan, up to 12, and 0 turns it off. No setting shows it. The telemetry header records it as `config.plan`, and the bench sets it with `--variant plan-3` or `--variant plan-12`. `finish+plan-3` and `finish+plan-12` turn on both.
+- Typed commands only, until the voice variants are measured.
+- A step is a `click`, a `double_click`, a `press` or a `type`, with its own `effect` and `target`. A scroll moves the later targets and a menu must be read first, so neither can be a step. Steps past the limit are dropped, and planned again from a new image.
+- After each step, OSKV waits until two images in a row agree, for at most 700 ms. It stops the plan if the application, its windows or the owner of the keyboard changed, if at most 75 pixels changed, or if more than 2 % of the screen did. On GNOME an image has no window list, so the pixels are the only sign of some dialogs.
+- Before a later click, OSKV compares the whole row around the target with the image the model planned on. In a list, removing a row puts the same button of the next row under the point, and the pixels around the point alone would not show it.
+- A plan also stops after an approval, and after a gesture that closes a window.
+- When it stops, the model is told how many steps were sent and why. The trace has `plan.steps`, `plan.sent` and a `plan.stop.` reason.
+- A click on a field that already has the focus changes nothing, so it stops the plan. This costs a request, not a wrong input.
+- The scripted planner groups the steps whose colors are already on the screen, and takes back the steps of a plan that OSKV stopped.
 
 ## Running and reading the numbers
 
@@ -262,7 +274,7 @@ Once OSKV pauses when the user moves the mouse, a `takeover-pause` task checks i
 1. Telemetry schema 2 header and its support in `telemetry.py`. Small and useful on its own.
 2. Shared session script, harness, three tasks (`click-one`, `form-4-fields`, `delete-asks`), result files and `--bench`. Done, with a scripted and a live planner.
 3. The remaining tasks, including `delete-icon-asks` and `password-field`, and a baseline on `main`. Done for nine tasks, without `copy-between-windows`.
-4. The `finish` variant first, since it is the smallest change. Written and measured once. Then `plan-3` and `plan-12`, since most of the time now goes to one request per gesture. Then `tree`.
+4. The `finish` variant first, since it is the smallest change. Written and measured once. Then `plan-3` and `plan-12`, since most of the time now goes to one request per gesture. Written, not measured yet. Then `tree`.
 5. Transcript timelines and the voice variants.
 6. Replay in CI.
 7. `takeover-pause`, once the pause exists.
