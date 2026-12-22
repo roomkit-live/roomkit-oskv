@@ -11,6 +11,11 @@ ignore = [
     { id = "RUSTSEC-2026-0543", reason = "Unmaintained chrono via Cua's Regorus dependency. No maintained version." },
     { id = "RUSTSEC-2026-0555", reason = "Unmaintained chrono-tz via Cua's Regorus dependency. No maintained version." },
     { id = "RUSTSEC-2024-0449", reason = "Unmaintained unsafe-libyaml via Cua's serde_yaml_ng and Regorus. OSKV loads no Cua policy files." },
+    # Cua 0.82.0 also builds its run_script tool, with QuickJS, through
+    # platform-macos. OSKV never calls it, and its gesture catalogue offers no
+    # script tool. Cua 0.84.1 still pins rquickjs 0.14: remove this entry once
+    # Cua moves to rquickjs 0.15 or OSKV can leave the script feature out.
+    { id = "RUSTSEC-2026-0709", reason = "QuickJS use-after-free in rquickjs-sys 0.14 via Cua's run_script tool, which OSKV never calls. No Cua release with rquickjs 0.15 yet." },
     # Linux only. zbus 6 absorbs these crates. AccessKit and atspi still need
     # zbus 5. Remove the three entries once eframe and atspi migrate.
     { id = "RUSTSEC-2026-0370", reason = "Unmaintained zvariant via zbus 5. No maintained version." },
