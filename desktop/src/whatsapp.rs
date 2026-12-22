@@ -3,6 +3,7 @@
 //! RoomKit Providers owns the protocol, the device keys and the media. This
 //! module decides which session has to run, one at a time since the session
 //! holds a lock on the device, and names its failures for the user.
+mod camera;
 mod line;
 mod picture;
 

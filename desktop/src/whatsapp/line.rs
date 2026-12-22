@@ -1,5 +1,8 @@
 //! One call: the caller's voice as a microphone, the screen as a camera.
-use super::picture::{Encoder, compose};
+use super::{
+    camera::Camera,
+    picture::{Encoder, compose},
+};
 use crate::{
     cause::{Cause, note},
     frames::{Frame, Reader},
@@ -48,6 +51,8 @@ struct State {
     phase: Phase,
     screen: Option<Reader>,
     view: View,
+    /// How the phone is held.
+    sideways: bool,
 }
 
 struct Shared {
@@ -64,6 +69,7 @@ impl Shared {
                 phase: Phase::Ringing,
                 screen: None,
                 view: View::default(),
+                sideways: false,
             }),
             hang_up: AtomicBool::new(false),
         }
@@ -148,6 +154,7 @@ fn phase(state: &str) -> Phase {
 fn listen(line: &Shared, session: &Session, mut dial: Option<String>) {
     let mut heard = Instant::now();
     let mut quiet = Instant::now();
+    let mut camera = Camera::default();
     loop {
         if line.hang_up.load(Ordering::Acquire) {
             session.close();
@@ -174,6 +181,12 @@ fn listen(line: &Shared, session: &Session, mut dial: Option<String>) {
         while let Some(pcm) = session.read() {
             heard = Instant::now();
             line.ear.hear(pcm);
+        }
+        while let Some(picture) = session.read_video() {
+            match camera.sideways(&picture.data, picture.orientation) {
+                Some(sideways) => line.state().sideways = sideways,
+                None => session.request_video_keyframe(),
+            }
         }
         // WhatsApp sends nothing while the phone is muted. The end of a
         // sentence and the health of the microphone both need the silence.
@@ -208,9 +221,10 @@ fn send_pictures(line: &Shared, session: &Session, text: &TextOverlayRenderer) -
     let mut last = None;
     loop {
         let began = Instant::now();
-        let (phase, screen, view) = {
+        let (phase, screen, view, sideways) = {
             let state = line.state();
-            (state.phase, state.screen.clone(), state.view.clone())
+            let (screen, view) = (state.screen.clone(), state.view.clone());
+            (state.phase, screen, view, state.sideways)
         };
         if phase == Phase::Ended {
             return Ok(());
@@ -220,7 +234,7 @@ fn send_pictures(line: &Shared, session: &Session, text: &TextOverlayRenderer) -
             if session.take_video_keyframe_request() {
                 film.restart();
             }
-            if let Some(data) = film.next(last.as_ref(), view, began)? {
+            if let Some(data) = film.next(last.as_ref(), view, sideways, began)? {
                 // 90 kHz, wrapping as the protocol expects.
                 let time = (start.elapsed().as_micros() * 9 / 100) as u32;
                 let sent = session.write_video(&data, time, 0).unwrap_or_else(|error| {
@@ -248,6 +262,7 @@ struct Film<'a> {
 struct Shown {
     frame: Option<Arc<Frame>>,
     view: View,
+    sideways: bool,
     at: Instant,
     /// The encoder needs a second pass to make a large change sharp.
     rough: bool,
@@ -273,21 +288,26 @@ impl<'a> Film<'a> {
         &mut self,
         frame: Option<&Arc<Frame>>,
         view: View,
+        sideways: bool,
         now: Instant,
     ) -> Result<Option<Vec<u8>>, ()> {
         let screen = frame.map(|frame| &frame.screen.pixels);
         let same = self.shown.as_ref().filter(|shown| {
-            shown.view == view && shown.frame.as_ref().map(|frame| &frame.screen.pixels) == screen
+            shown.view == view
+                && shown.sideways == sideways
+                && shown.frame.as_ref().map(|frame| &frame.screen.pixels) == screen
         });
         if same.is_some_and(|shown| !shown.rough && now < shown.at + STILL) {
             return Ok(None);
         }
         let rough = same.is_none();
-        let data = self.encoder.encode(&compose(self.text, screen, &view)?)?;
+        let picture = compose(self.text, screen, &view, sideways)?;
+        let data = self.encoder.encode(&picture)?;
         // The encoder can skip a picture to keep its bit rate. Try again.
         self.shown = (!data.is_empty()).then(|| Shown {
             frame: frame.cloned(),
             view,
+            sideways,
             at: now,
             rough,
         });
@@ -417,7 +437,7 @@ mod tests {
                 text: text.into(),
                 target: None,
             };
-            let picture = film.next(frame.as_ref(), view, start + PICTURE * tick);
+            let picture = film.next(frame.as_ref(), view, tick >= 18, start + PICTURE * tick);
             picture.unwrap().is_some()
         };
         let still: Vec<_> = (0..12).filter(|&tick| sent(tick, frame(90), "")).collect();
@@ -426,6 +446,9 @@ mod tests {
         assert!(sent(12, frame(91), "") && sent(13, frame(91), "") && !sent(14, frame(91), ""));
         assert!(sent(15, frame(91), "Yes") && sent(16, frame(91), "Yes"));
         assert!(!sent(17, frame(91), "Yes"));
+        // Turning the phone changes the picture too.
+        assert!(sent(18, frame(91), "Yes") && sent(19, frame(91), "Yes"));
+        assert!(!sent(20, frame(91), "Yes"));
     }
 
     #[test]
@@ -433,12 +456,13 @@ mod tests {
         let text = TextOverlayRenderer::new().unwrap();
         let mut film = Film::new(&text).unwrap();
         let now = Instant::now();
-        let first = film.next(None, View::default(), now).unwrap().unwrap();
-        let second = film.next(None, View::default(), now).unwrap().unwrap();
+        let next = |film: &mut Film| film.next(None, View::default(), false, now);
+        let first = next(&mut film).unwrap().unwrap();
+        let second = next(&mut film).unwrap().unwrap();
         assert!(second.len() < first.len() / 2, "only the changes");
-        assert!(film.next(None, View::default(), now).unwrap().is_none());
+        assert!(next(&mut film).unwrap().is_none());
         film.restart();
-        let again = film.next(None, View::default(), now).unwrap().unwrap();
+        let again = next(&mut film).unwrap().unwrap();
         assert!(again.len() > first.len() / 2, "a complete picture");
     }
 
