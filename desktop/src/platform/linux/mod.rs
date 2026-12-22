@@ -24,7 +24,7 @@ use std::{
 };
 pub use video::Capture;
 
-fn gnome() -> bool {
+pub(super) fn gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP")
         .is_ok_and(|s| s.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")))
 }

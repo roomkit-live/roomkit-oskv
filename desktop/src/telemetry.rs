@@ -28,6 +28,36 @@ pub fn directory() -> Result<PathBuf> {
         .ok_or(ERROR)
 }
 
+/// Settings that change planning or timing, as they were when the file
+/// opened. Each turn still marks `job.review` or `job.auto` on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Config {
+    pub review: bool,
+}
+
+// The header names the build and the platform, never the user or the host.
+#[derive(Serialize)]
+struct Header {
+    event: &'static str,
+    schema: u32,
+    version: &'static str,
+    unix_us: u128,
+    build: Option<&'static str>,
+    platform: &'static str,
+    config: Config,
+}
+
+// The source revision given to the compiler by the bundle and benchmark
+// scripts. Anything that is not a short revision label is left out.
+fn build_label(raw: Option<&str>) -> Option<&str> {
+    raw.filter(|label| {
+        (1..=48).contains(&label.len())
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+    })
+}
+
 // Deliberately no open-ended map, model output, tool arguments or error strings.
 #[derive(Serialize, Default)]
 struct Row {
@@ -87,14 +117,14 @@ pub struct Recording {
 }
 
 impl Recording {
-    pub fn open(enabled: bool) -> Result<Self> {
+    pub fn open(enabled: bool, config: Config) -> Result<Self> {
         if !enabled {
             return Ok(Self::default());
         }
-        Self::in_dir(&directory()?).map_err(|_| ERROR)
+        Self::in_dir(&directory()?, config).map_err(|_| ERROR)
     }
 
-    pub(crate) fn in_dir(dir: &Path) -> io::Result<Self> {
+    pub(crate) fn in_dir(dir: &Path, config: Config) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -106,12 +136,19 @@ impl Recording {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut out = BufWriter::new(options.open(path)?);
-        writeln!(
-            out,
-            "{}",
-            serde_json::json!({"event":"session","schema":1,
-            "version":env!("CARGO_PKG_VERSION"),"unix_us":stamp})
+        serde_json::to_writer(
+            &mut out,
+            &Header {
+                event: "session",
+                schema: 2,
+                version: env!("CARGO_PKG_VERSION"),
+                unix_us: stamp,
+                build: build_label(option_env!("OSKV_BUILD")),
+                platform: crate::platform::telemetry_name(),
+                config,
+            },
         )?;
+        out.write_all(b"\n")?;
         out.flush()?;
 
         let (tx, rx) = mpsc::sync_channel(2048);
@@ -393,7 +430,7 @@ mod tests {
 
     #[test]
     fn off_does_not_bind_a_provider_or_start_a_writer() {
-        let off = Recording::open(false).unwrap();
+        let off = Recording::open(false, Config::default()).unwrap();
         assert!(!off.active());
         assert!(off.writer.is_none());
         let turn = off.trace.turn("voice");
@@ -406,7 +443,7 @@ mod tests {
     #[test]
     fn concurrent_roomkit_contexts_export_only_allowed_fields_and_stop_together() {
         let dir = tempfile::tempdir().unwrap();
-        let recording = Recording::in_dir(dir.path()).unwrap();
+        let recording = Recording::in_dir(dir.path(), Config::default()).unwrap();
         let turn = recording.trace.turn("voice");
         let a = turn.request("llm.preview");
         let b = turn.request("llm.full");
@@ -432,7 +469,7 @@ mod tests {
         drop(recording);
         b.mark("late");
         let rows = read_test_session(dir.path());
-        assert_eq!(rows[0]["schema"], 1);
+        assert_eq!(rows[0]["schema"], 2);
         assert_eq!(rows.last().unwrap(), &json!({"event":"closed","dropped":0}));
         assert!(!format!("{rows:?}").contains("PRIVATE"));
         assert!(rows.iter().all(|r| r["event"] != "late"));
@@ -449,6 +486,55 @@ mod tests {
             assert_eq!(has("roomkit.llm.ttfb_ms")["value"], ms);
             assert_eq!(has("llm")["turn"], turn.turn);
             assert!(has("llm")["duration_us"].is_u64());
+        }
+    }
+
+    #[test]
+    fn header_names_the_build_platform_and_review_only() {
+        for review in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            drop(Recording::in_dir(dir.path(), Config { review }).unwrap());
+            let rows = read_test_session(dir.path());
+            let header = rows[0].as_object().unwrap();
+            let mut keys: Vec<_> = header.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                [
+                    "build", "config", "event", "platform", "schema", "unix_us", "version"
+                ]
+            );
+            assert_eq!(header["event"], "session");
+            assert_eq!(header["schema"], 2);
+            assert_eq!(header["version"], env!("CARGO_PKG_VERSION"));
+            assert!(header["unix_us"].is_u64());
+            assert_eq!(header["config"], json!({ "review": review }));
+            let expected = if cfg!(target_os = "macos") {
+                &["macos"][..]
+            } else {
+                &["linux", "linux-gnome"][..]
+            };
+            assert!(expected.contains(&header["platform"].as_str().unwrap()));
+            assert_eq!(
+                header["build"].as_str(),
+                build_label(option_env!("OSKV_BUILD"))
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_short_revision_label_names_the_build() {
+        assert_eq!(build_label(None), None);
+        assert_eq!(build_label(Some("")), None);
+        assert_eq!(build_label(Some("850efa9c1d2e")), Some("850efa9c1d2e"));
+        assert_eq!(
+            build_label(Some("850efa9c1d2e-dirty")),
+            Some("850efa9c1d2e-dirty")
+        );
+        assert_eq!(build_label(Some("v0.2.0")), Some("v0.2.0"));
+        let long = "a".repeat(49);
+        for rejected in ["/Users/me/oskv", "a b", "main\n", "é", long.as_str()] {
+            assert_eq!(build_label(Some(rejected)), None, "{rejected:?}");
         }
     }
 }

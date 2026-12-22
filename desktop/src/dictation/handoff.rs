@@ -171,7 +171,8 @@ mod tests {
     #[test]
     fn pending_gesture_can_win_once_without_leaking_a_later_response() {
         let logs = tempfile::tempdir().unwrap();
-        let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+        let recording =
+            crate::telemetry::Recording::in_dir(logs.path(), Default::default()).unwrap();
         let turn = recording.trace.turn("voice");
         let preview = turn.request("llm.preview");
         let (prepared, deliver) = Prepared::new(Arc::new(frame(1)), preview);

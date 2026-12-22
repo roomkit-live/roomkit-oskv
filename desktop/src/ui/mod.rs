@@ -279,9 +279,15 @@ impl App {
     // What depends on the saved settings: the provider and local timings.
     fn start_services(&mut self) {
         self.reload();
-        match crate::telemetry::Recording::open(self.preferences.telemetry) {
+        match crate::telemetry::Recording::open(self.preferences.telemetry, self.telemetry_config())
+        {
             Ok(recording) => self.recording = recording,
             Err(error) => self.notice = Some(error),
+        }
+    }
+    fn telemetry_config(&self) -> crate::telemetry::Config {
+        crate::telemetry::Config {
+            review: self.review,
         }
     }
     fn command_trace(&self) -> crate::telemetry::Trace {

@@ -189,7 +189,7 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
         OpenAi::with_transport(config, transport.clone()).unwrap()
     };
     let logs = tempfile::tempdir().unwrap();
-    let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+    let recording = crate::telemetry::Recording::in_dir(logs.path(), Default::default()).unwrap();
     let planner = Planner::new(
         Client::new(Arc::new(client), Access::ChatGpt),
         Command::Text("Open the menu".into(), recording.trace.turn("text")),
@@ -417,7 +417,7 @@ fn check_chat_completions(mut profile: Connection, endpoint: &'static str) {
     assert_eq!(models[0].name, "Flash");
     use crate::action::Action;
     let logs = tempfile::tempdir().unwrap();
-    let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+    let recording = crate::telemetry::Recording::in_dir(logs.path(), Default::default()).unwrap();
     let mut planner = Planner::new(
         Adapter::Chat(client).into_client(),
         Command::Transcript {

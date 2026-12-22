@@ -12,6 +12,20 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+/// The platform named in local telemetry: no version, host or user detail.
+#[cfg(target_os = "linux")]
+pub fn telemetry_name() -> &'static str {
+    if linux::gnome() {
+        "linux-gnome"
+    } else {
+        "linux"
+    }
+}
+#[cfg(not(target_os = "linux"))]
+pub fn telemetry_name() -> &'static str {
+    std::env::consts::OS
+}
+
 #[cfg(target_os = "linux")]
 pub fn local_x11() -> bool {
     std::env::var("DISPLAY").is_ok_and(|display| display.starts_with(':'))

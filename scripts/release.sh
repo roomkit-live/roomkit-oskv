@@ -41,7 +41,8 @@ if [[ $mode == prepare ]]; then
   mkdir -p "$build"
   if [[ -z ${OSKV_SUBMISSION_ID:-} ]]; then
     git archive "$sha" | tar -x -C "$build"
-    PATH="$PWD/.build/tools/bin:$PATH" "$build/scripts/bundle.sh"
+    # The archive has no Git metadata, so name the tagged revision here.
+    OSKV_BUILD="${sha:0:12}" PATH="$PWD/.build/tools/bin:$PATH" "$build/scripts/bundle.sh"
   fi
   "$build/scripts/notarize.sh" "$APPLE_NOTARY_PROFILE" "${OSKV_SUBMISSION_ID:-}"
   echo "Review $build/dist/$zip before running $0 tag $tag"

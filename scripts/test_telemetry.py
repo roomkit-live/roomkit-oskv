@@ -1,8 +1,11 @@
 """Regression checks for the offline session reader."""
 
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from telemetry import overlap, phase_times, summarize, usage_summary
+from telemetry import describe, load, overlap, phase_times, summarize, usage_summary
 
 
 def row(event, at, **fields):
@@ -74,3 +77,41 @@ class SessionTests(unittest.TestCase):
         self.assertIn("uncached 100  cached 900  output 10", line)
         self.assertIn("API equivalent USD $0.00019500 (1/2 priced)", line)
         self.assertIn("previews incl. $0.00019500 (1/1 priced)", line)
+
+
+def header(schema=2, **fields):
+    base = {"event": "session", "schema": schema, "version": "0.2.0", "unix_us": 1}
+    if schema == 2:
+        base |= {"build": "850efa9c1d2e", "platform": "linux-gnome", "config": {"review": False}}
+    return base | fields
+
+
+class HeaderTests(unittest.TestCase):
+    def read(self, first):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "oskv-1.jsonl"
+            lines = [first, row("job.auto", 5, turn=1), {"event": "closed", "dropped": 0}]
+            path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            return load(path)
+
+    def test_both_schemas_load_and_a_newer_one_is_refused(self):
+        for schema in (1, 2):
+            first, rows = self.read(header(schema))
+            self.assertEqual(first["schema"], schema)
+            self.assertEqual([r["event"] for r in rows], ["job.auto"])
+        with self.assertRaises(ValueError):
+            self.read(header(3))
+
+    def test_schema_1_has_no_build_or_settings(self):
+        self.assertEqual(describe(header(1), []), "Build, platform and settings unknown (schema 1).")
+
+    def test_schema_2_names_build_platform_and_review(self):
+        line = describe(header(), [row("job.auto", 5)])
+        self.assertEqual(line, "Build 850efa9c1d2e  ·  linux-gnome  ·  review off when the file opened")
+        self.assertIn("Build unknown", describe(header(build=None), []))
+
+    def test_a_review_change_after_opening_is_reported(self):
+        rows = [row("job.auto", 5), row("job.review", 9, turn=2)]
+        self.assertTrue(describe(header(), rows).endswith(", changed during the session"))
+        on = header(config={"review": True})
+        self.assertNotIn("changed", describe(on, [row("job.review", 5)]))

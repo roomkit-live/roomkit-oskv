@@ -11,6 +11,11 @@ export OSKV_BUILD_NUMBER=${OSKV_BUILD_NUMBER:-46}
 case "$OSKV_BUILD_NUMBER" in
   0*|*[!0-9]*) echo "Use a positive decimal OSKV_BUILD_NUMBER." >&2; exit 2 ;;
 esac
+# Name the source revision in local telemetry. Changes to tracked files add -dirty.
+if [ -z "${OSKV_BUILD-}" ] && OSKV_BUILD=$(git rev-parse --short=12 HEAD 2>/dev/null); then
+  git diff --quiet HEAD -- 2>/dev/null || OSKV_BUILD="$OSKV_BUILD-dirty"
+fi
+export OSKV_BUILD="${OSKV_BUILD-}"
 if [ "$#" -eq 0 ] && [ "${OSKV_SIGN_IDENTITY:--}" = - ]; then
   echo "Set OSKV_SIGN_IDENTITY for distribution or use --local." >&2
   exit 2

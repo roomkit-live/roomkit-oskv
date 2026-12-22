@@ -10,11 +10,15 @@ from statistics import median
 import sys
 
 
+SCHEMAS = (1, 2)
+
+
 def load(path):
+    """Return the session header and its rows in time order."""
     with path.open("rb") as source:
         header = json.loads(source.readline())
-        if header.get("event") != "session" or header.get("schema") != 1:
-            raise ValueError("Expected OSKV telemetry schema 1")
+        if header.get("event") != "session" or header.get("schema") not in SCHEMAS:
+            raise ValueError("Expected OSKV telemetry schema 1 or 2")
         closed = None
         rows = []
         for line in source:
@@ -29,7 +33,21 @@ def load(path):
         print("Open or interrupted session. Results may be incomplete.", file=sys.stderr)
     elif closed["dropped"]:
         print(f"Incomplete trace. {closed['dropped']} events dropped.", file=sys.stderr)
-    return sorted(rows, key=lambda r: r["at_us"])
+    return header, sorted(rows, key=lambda r: r["at_us"])
+
+
+def describe(header, rows):
+    """Name the build, platform and review setting the trace was recorded with."""
+    if header["schema"] == 1:
+        return "Build, platform and settings unknown (schema 1)."
+    review = header["config"]["review"]
+    line = (f"Build {header['build'] or 'unknown'}  ·  {header['platform']}  ·  "
+            f"review {'on' if review else 'off'} when the file opened")
+    # Each command marks the review mode it actually ran with.
+    marks = {r["event"] for r in rows if r["event"] in ("job.review", "job.auto")}
+    if marks - {"job.review" if review else "job.auto"}:
+        line += ", changed during the session"
+    return line
 
 
 def interval(row):
@@ -226,8 +244,9 @@ if __name__ == "__main__":
     if not path:
         parser.error("No local sessions found. Enable Local telemetry in General first.")
     try:
-        data = load(path)
+        header, data = load(path)
         print(path)
+        print(describe(header, data))
         report(data, args.timeline)
         if args.timeline:
             timeline(data)

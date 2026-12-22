@@ -55,7 +55,7 @@ fn discarded_final_cannot_become_the_next_command() {
         .map(i16::from_le_bytes)
         .collect();
     let logs = tempfile::tempdir().unwrap();
-    let recording = crate::telemetry::Recording::in_dir(logs.path()).unwrap();
+    let recording = crate::telemetry::Recording::in_dir(logs.path(), Default::default()).unwrap();
     let mut session = Conversation::start(recording.trace.clone(), Default::default()).unwrap();
     let child = session.decoder.task.as_ref().unwrap().id();
     session.feed(&pcm[..pcm.len() / 2], None, Some(1)).unwrap();

@@ -42,7 +42,7 @@ impl App {
         let Some(profile) = &self.profile else {
             return Ok(());
         };
-        let recording = crate::telemetry::Recording::open(enabled)?;
+        let recording = crate::telemetry::Recording::open(enabled, self.telemetry_config())?;
         let mut prefs = self.preferences.clone();
         prefs.telemetry = enabled;
         profile.save_preferences(&prefs)?;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Local telemetry files now name the build, the platform and whether gesture review was on, so traces from two builds can be compared. `scripts/telemetry.py` still reads older files.
 - The bar stays the same size while OSKV listens and works. The microphone and hang-up controls stay in place.
 - Click the logo on the bar to open Settings on the first try. Drag it to move the bar.
 - Choose Anthropic, Google or OpenRouter alongside OpenAI in **Providers and keys**. Existing OpenAI-compatible profiles remain under **Advanced**. The Cohere row opens local voice setup and shows where audio and transcripts go.
