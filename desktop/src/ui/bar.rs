@@ -1,5 +1,8 @@
 use super::*;
 
+// Where the command starts when nothing has to be said before it.
+const COMMAND_LEFT: f32 = 60.;
+
 enum Controller {
     WhatsApp,
     Agent,
@@ -252,10 +255,7 @@ impl App {
                 line(ui, pos2(101., y - 9.), pos2(101., y + 9.), LINE);
                 Some(112.)
             }
-            Readiness::Ready => Some(match self.preferences.selected() {
-                Ok(Some(profile)) => provider_badge(ui, y, profile),
-                _ => 60.,
-            }),
+            Readiness::Ready => Some(COMMAND_LEFT),
             Readiness::DamagedSettings
             | Readiness::MissingAccess
             | Readiness::MissingCredentials => self.setup_badge(ui, y, state),
@@ -350,25 +350,24 @@ impl App {
     }
 }
 
-fn provider_badge(ui: &mut Ui, y: f32, profile: &crate::config::Connection) -> f32 {
-    let badge = shorten(&profile.name, 12);
-    let bounds = ui
-        .painter()
-        .text(pos2(56., y), Align2::LEFT_CENTER, badge, strong(12.), LIGHT);
-    ui.interact(bounds, ui.id().with("active-provider"), Sense::hover())
-        .on_hover_text(format!(
-            "{} · {}\n{}",
-            profile.name, profile.model, profile.url
-        ));
-    let end = bounds.right() + 10.;
-    line(ui, pos2(end, y - 9.), pos2(end, y + 9.), LINE);
-    end + 11.
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use eframe::egui::Event;
+
+    #[test]
+    fn the_invitation_to_type_is_shown_whole() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            for invitation in ["Control your desktop", "Ask a question…"] {
+                let text = ctx
+                    .fonts_mut(|fonts| fonts.layout_no_wrap(tr(invitation).into(), body(15.), INK));
+                let room = App::tool_bounds().left() - COMMAND_LEFT - 6.;
+                assert!(text.size().x <= room, "{} in {room}", text.size().x);
+            }
+        });
+    }
 
     fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) -> Vec<ViewportCommand> {
         let screen = Rect::from_min_size(Pos2::ZERO, size(Page::Bar));

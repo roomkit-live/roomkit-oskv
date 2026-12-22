@@ -17,6 +17,7 @@
 - Local telemetry files now name the build, the platform and whether gesture review was on, so traces from two builds can be compared. `scripts/telemetry.py` still reads older files.
 - Windows preview, built from source: typed and spoken requests with desktop control of the primary monitor, gesture approvals and local speech through transcribe.cpp. OSKV stays out of screen captures while a request reads the screen and refuses windows that run as administrator.
 - The bar stays the same size while OSKV listens and works. The microphone and hang-up controls stay in place.
+- The bar no longer shows the name of the provider, so the command has more room. The provider in use is in **Providers and keys**.
 - Click the logo on the bar to open Settings on the first try. Drag it to move the bar.
 - Choose Anthropic, Google or OpenRouter alongside OpenAI in **Providers and keys**. Existing OpenAI-compatible profiles remain under **Advanced**. The Cohere row opens local voice setup and shows where audio and transcripts go.
 - Search model lists by name or ID. OSKV hides known media generators and lets you set reasoning effort for each connection. **Low** remains the default.
