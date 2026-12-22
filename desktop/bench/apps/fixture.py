@@ -41,6 +41,22 @@ def paint(widget, name, color):
     widget.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
+def outcome(content):
+    """Put a result page behind the content, as a real app moves on after its
+    last step. Returns the pages and a function that shows the result."""
+    pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
+    result = Gtk.Label(label="", xalign=0, yalign=0)
+    result.get_style_context().add_class("title")
+    pages.add_named(content, "content")
+    pages.add_named(result, "result")
+
+    def show(text):
+        result.set_label(text)
+        pages.set_visible_child_name("result")
+
+    return pages, show
+
+
 def run(title, content):
     window = Gtk.Window(title=title)
     window.connect("destroy", Gtk.main_quit)

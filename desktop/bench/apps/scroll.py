@@ -3,7 +3,7 @@
 Open shows the contact in place of the list, as a real address book would, so
 the model can see that it worked.
 """
-from fixture import Gtk, paint, record, run, seeded
+from fixture import Gtk, outcome, paint, record, run, seeded
 
 FIRST = ["Alice", "Bruno", "Chloé", "David", "Emma", "Félix", "Gaëlle", "Hugo", "Inès", "Jules",
          "Karim", "Léa", "Marc", "Nina", "Omar"]
@@ -12,15 +12,11 @@ TARGET = "Zoé Martin"
 
 names = [f"{f} {l}" for l in LAST for f in FIRST]
 names.insert(seeded().randrange(35, 56), TARGET)
-pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
-detail = Gtk.Label(label="", xalign=0, yalign=0)
-detail.get_style_context().add_class("title")
 
 
 def open_contact(_, name):
     record(f"opened {name}")
-    detail.set_label(f"Contact: {name}")
-    pages.set_visible_child_name("detail")
+    show(f"Contact: {name}")
 
 
 rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
@@ -38,6 +34,5 @@ for name in names:
     rows.add(item)
 scrolled = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
 scrolled.add(rows)
-pages.add_named(scrolled, "list")
-pages.add_named(detail, "detail")
+pages, show = outcome(scrolled)
 run("Contacts", pages)

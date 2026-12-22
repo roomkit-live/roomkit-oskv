@@ -1,5 +1,8 @@
-"""keypad: a code entered on an on-screen keypad, then OK."""
-from fixture import Gtk, paint, record, run
+"""keypad: a code entered on an on-screen keypad, then OK.
+
+OK shows the code it took in place of the keypad.
+"""
+from fixture import Gtk, outcome, paint, record, run
 
 COLORS = {"1": "#1a237e", "2": "#1b5e20", "3": "#e65100", "4": "#4a148c", "5": "#006064",
           "6": "#f9a825", "7": "#3e2723", "8": "#880e4f", "9": "#01579b", "0": "#b71c1c",
@@ -13,6 +16,8 @@ code = []
 def press(_, key):
     if key == "OK":
         record(f"entered {''.join(code)}")
+        show(f"Code entered: {''.join(code)}")
+        return
     elif key == "Clear":
         code.clear()
     else:
@@ -29,4 +34,5 @@ for i, key in enumerate(["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "
 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
 box.pack_start(display, False, False, 0)
 box.pack_start(pad, True, True, 0)
-run("Keypad", box)
+pages, show = outcome(box)
+run("Keypad", pages)
