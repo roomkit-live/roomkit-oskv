@@ -10,8 +10,18 @@ fn effect(Labels { names, answered }: &Labels) -> Option<Observed> {
         .or((!answered).then_some(Observed::Unread))
 }
 
-pub fn button_effect(point: (u32, u32)) -> Option<Observed> {
-    effect(&DESKTOP.labels_at(point))
+// The label that decided the effect, or else the innermost one. A container can
+// answer before the control inside it: that name would be a wrong one.
+fn name(Labels { names, answered }: Labels) -> Option<String> {
+    let decisive = names.iter().position(|s| Observed::from_label(s).is_some());
+    let shown = decisive.or(answered.then_some(0))?;
+    names.into_iter().nth(shown)
+}
+
+/// The effect of the button at a point, and its name.
+pub fn button(point: (u32, u32)) -> (Option<Observed>, Option<String>) {
+    let labels = DESKTOP.labels_at(point);
+    (effect(&labels), name(labels))
 }
 
 pub fn focused_effect() -> Option<Observed> {
@@ -21,6 +31,19 @@ pub fn focused_effect() -> Option<Observed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_is_named_by_its_effect_or_its_innermost_label() {
+        let name = |names: &[&str], answered| {
+            let names = names.iter().map(|s| (*s).to_owned()).collect();
+            name(Labels { names, answered })
+        };
+        assert_eq!(name(&["Save", "Toolbar"], true).as_deref(), Some("Save"));
+        assert_eq!(name(&["Trash", "Delete"], true).as_deref(), Some("Delete"));
+        assert_eq!(name(&["Trash", "Delete"], false).as_deref(), Some("Delete"));
+        assert_eq!(name(&["Toolbar"], false), None);
+        assert_eq!(name(&[], true), None);
+    }
 
     #[test]
     fn only_an_application_that_stays_silent_leaves_a_control_unread() {

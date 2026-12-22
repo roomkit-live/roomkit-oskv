@@ -176,26 +176,41 @@ impl Observed {
 
     /// Ask again while the application is busy, typically just after a click.
     pub fn settle(action: &Action) -> Option<Self> {
+        Self::settle_named(action).0
+    }
+
+    /// Like `settle`, with the name of the button under a click.
+    pub fn settle_named(action: &Action) -> (Option<Self>, Option<String>) {
         const PATIENCE: Duration = Duration::from_millis(250);
         let deadline = Instant::now() + PATIENCE;
         loop {
-            let observed = Self::detect(action);
+            let (observed, name) = Self::detect_named(action);
             if observed != Some(Self::Unread) {
-                return observed;
+                return (observed, name);
             }
             if Instant::now() >= deadline {
                 timing!("OSKV control · not identified kind={}", action.kind());
-                return observed;
+                return (observed, name);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
     pub fn detect(action: &Action) -> Option<Self> {
+        Self::detect_named(action).0
+    }
+
+    fn detect_named(action: &Action) -> (Option<Self>, Option<String>) {
         match action {
             Action::Click { x, y } | Action::DoubleClick { x, y } | Action::LongPress { x, y } => {
-                platform::button_effect((*x, *y))
+                platform::button((*x, *y))
             }
+            _ => (Self::detect_key(action), None),
+        }
+    }
+
+    fn detect_key(action: &Action) -> Option<Self> {
+        match action {
             Action::Press { key } => {
                 let key = key.to_ascii_lowercase();
                 let cmd = key.split('+').any(|k| k == "cmd");

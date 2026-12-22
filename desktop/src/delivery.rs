@@ -37,6 +37,8 @@ pub struct Request {
     pub action: Action,
     pub control: Option<Control>,
     pub observed: Option<Observed>,
+    /// The button under a click, as the application names it.
+    pub name: Option<String>,
     pub pid: i32,
     pub first_in_call: bool,
     pub created: Instant,

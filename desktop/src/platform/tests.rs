@@ -53,6 +53,7 @@ fn start(
         action: action.clone(),
         control,
         observed,
+        name: None,
         pid,
         first_in_call: true,
         created: Instant::now(),

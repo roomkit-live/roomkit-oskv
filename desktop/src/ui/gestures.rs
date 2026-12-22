@@ -97,7 +97,7 @@ impl App {
                     call.dialogue.refresh(&mut self.turn.queued);
                     call.desktop_changed();
                 }
-                self.tell_agent(describe(&request.action));
+                self.tell_agent(describe(&request));
                 let _ = reply.send(Ok(receipt));
             }
         }

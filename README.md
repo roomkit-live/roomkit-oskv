@@ -98,7 +98,7 @@ Source builds can answer a WhatsApp video call from your phone. This is experime
 
 ## Let an agent use OSKV
 
-This is experimental and built from source. `oskv mcp` is an [MCP](https://modelcontextprotocol.io/) server on stdio with one tool, `control_desktop`. An agent sends a command in plain words, such as “Open TextEdit and write a two-line welcome note”. OSKV carries it out like a command typed in the bar. It returns its reply and a journal of the gestures it sent, also when it stops before the end. The journal gives the length of a typed text, not the text. If you allow it, a second tool, `screen_capture`, shows the agent the window in front.
+This is experimental and built from source. `oskv mcp` is an [MCP](https://modelcontextprotocol.io/) server on stdio with one tool, `control_desktop`. An agent sends a command in plain words, such as “Open TextEdit and write a two-line welcome note”. OSKV carries it out like a command typed in the bar. It returns its reply and a journal of the gestures it sent, also when it stops before the end. The journal names the button or link under a click when OSKV could read its name. It gives the length of a typed text, not the text. If you allow it, a second tool, `screen_capture`, shows the agent the window in front.
 
 Set up a provider and desktop access in OSKV first. On macOS, build the local app with `./scripts/bundle.sh --local`. On Linux and Windows, run `cargo build --release --locked` so the first start is quick. Then add the server to your agent, for example Claude Code:
 

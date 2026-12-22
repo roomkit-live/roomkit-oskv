@@ -19,7 +19,7 @@ mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-pub use labels::{button_effect, focused_effect};
+pub use labels::{button, focused_effect};
 pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use tests::bar_window;

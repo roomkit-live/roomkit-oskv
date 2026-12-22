@@ -308,6 +308,7 @@ impl Turn {
             action,
             control: target,
             observed: None,
+            name: None,
             pid,
             first_in_call: first,
             created: Instant::now(),

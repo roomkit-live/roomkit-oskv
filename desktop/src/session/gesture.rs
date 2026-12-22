@@ -30,6 +30,8 @@ pub(super) struct Gesture<'a> {
     // It belongs to a sequence.
     multi: bool,
     observed: Option<Observed>,
+    // The button under a click.
+    name: Option<String>,
     // What the approval prompt says, for a gesture that needs one.
     label: Option<String>,
     sensitive: bool,
@@ -89,7 +91,7 @@ impl Task<'_> {
         let request = proposal.request.as_ref();
         let action = &proposal.actions[index];
         let multi = proposal.actions.len() > 1;
-        let observed = Observed::settle(action);
+        let (observed, name) = Observed::settle_named(action);
         let sensitive = request.is_some() || observed.is_some();
         // An unread control needs an approval for the exact screen it
         // was read on. It is otherwise an ordinary gesture that the
@@ -128,6 +130,7 @@ impl Task<'_> {
             index,
             multi,
             observed,
+            name,
             label,
             sensitive,
             consequential,
@@ -308,6 +311,7 @@ impl Task<'_> {
             action: gesture.action.clone(),
             control: gesture.control,
             observed: gesture.observed,
+            name: gesture.name.clone(),
             pid: gesture.frame.pid,
             first_in_call: gesture.index == 0,
             created: Instant::now(),
