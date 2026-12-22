@@ -6,6 +6,7 @@
 - Experimental: `oskv mcp` lets an agent send commands in plain words over MCP on stdio. It is off by default: turn it on in **Settings → Experimental**. The bar opens at the first command and shows **Controlled by MCP** while one runs. The agent receives the reply and a journal of the gestures sent, with the names of the applications and of the controls clicked when they are known. With `--screenshots`, it can also look at the window in front. Gesture approvals stay on screen, for you only.
 - On a Mac, the check for deletions and messages also reads check boxes, tabs, pop-ups, text fields, menu titles and Dock icons, as on Linux and Windows.
 - When something fails, OSKV now writes the technical cause on its error output, for example a refused screen share or a timeout, even without the debug launcher. The lines start with `OSKV failure` and hold no private content.
+- On macOS, stopping a long text with a click on the bar no longer reports a keyboard failure or asks you to release keys.
 - On macOS, **Repair** now reinstalls the private voice runtime when the voice test fails with complete files. **Retry** kept the damaged runtime and failed again.
 - The macOS microphone and screen recording prompts now say that data goes to the provider selected in Settings. They named OpenAI only.
 - `scripts/install-gnome-pointer.sh` now updates an installed GNOME extension. It stopped with an error and kept the old path.

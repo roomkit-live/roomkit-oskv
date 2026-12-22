@@ -5957,7 +5957,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-computer-use"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=fb0ec7929ddf9b7ee45194129c82ac89559a8ab4#fb0ec7929ddf9b7ee45194129c82ac89559a8ab4"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b3a96c33c0f7bc69ff164322eeee22ce929330a8#b3a96c33c0f7bc69ff164322eeee22ce929330a8"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -5982,7 +5982,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-core"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=fb0ec7929ddf9b7ee45194129c82ac89559a8ab4#fb0ec7929ddf9b7ee45194129c82ac89559a8ab4"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b3a96c33c0f7bc69ff164322eeee22ce929330a8#b3a96c33c0f7bc69ff164322eeee22ce929330a8"
 dependencies = [
  "schemars",
  "serde",
@@ -5993,7 +5993,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-cua"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=fb0ec7929ddf9b7ee45194129c82ac89559a8ab4#fb0ec7929ddf9b7ee45194129c82ac89559a8ab4"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b3a96c33c0f7bc69ff164322eeee22ce929330a8#b3a96c33c0f7bc69ff164322eeee22ce929330a8"
 dependencies = [
  "cua-driver-core",
  "platform-macos",
@@ -6007,7 +6007,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-desktop"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=fb0ec7929ddf9b7ee45194129c82ac89559a8ab4#fb0ec7929ddf9b7ee45194129c82ac89559a8ab4"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b3a96c33c0f7bc69ff164322eeee22ce929330a8#b3a96c33c0f7bc69ff164322eeee22ce929330a8"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -6036,7 +6036,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-foreground"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=fb0ec7929ddf9b7ee45194129c82ac89559a8ab4#fb0ec7929ddf9b7ee45194129c82ac89559a8ab4"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b3a96c33c0f7bc69ff164322eeee22ce929330a8#b3a96c33c0f7bc69ff164322eeee22ce929330a8"
 dependencies = [
  "atspi-connection",
  "futures-util",
@@ -6063,7 +6063,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-image"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=fb0ec7929ddf9b7ee45194129c82ac89559a8ab4#fb0ec7929ddf9b7ee45194129c82ac89559a8ab4"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b3a96c33c0f7bc69ff164322eeee22ce929330a8#b3a96c33c0f7bc69ff164322eeee22ce929330a8"
 dependencies = [
  "base64 0.23.1",
  "image",
