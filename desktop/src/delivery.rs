@@ -98,10 +98,11 @@ impl Delivery {
         if around.covered {
             return Ok(Step::Wait(Duration::ZERO));
         }
-        if let Some(point) = self.request.action.point()
-            && !Travel::advance(&mut self.travel, point)?
-        {
-            return Ok(Step::Wait(PAUSE));
+        if let Some(point) = self.request.action.point() {
+            let travel = self.travel.get_or_insert_with(|| Travel::to(point));
+            if !travel.advance()? {
+                return Ok(Step::Wait(PAUSE));
+            }
         }
         if around.aiming {
             return Ok(Step::Wait(Duration::ZERO));

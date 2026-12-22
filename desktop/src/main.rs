@@ -140,9 +140,8 @@ fn main() -> ExitCode {
         }
     };
     timing!("OSKV desktop · started · demo={demo}");
-    #[cfg(target_os = "macos")]
     if !demo {
-        timing!("OSKV input · driver={}", roomkit_tools_cua::DRIVER);
+        timing!("OSKV input · driver={}", platform::driver());
     }
     timing!(
         "OSKV speech · local transcription · {} · selected provider · desktop control={}",

@@ -81,13 +81,7 @@ impl LiveScreen {
             let mut last_report = Instant::now();
             while !slot.stopped.load(Ordering::Acquire) {
                 let started = Instant::now();
-                // AppKit and ScreenCaptureKit use autoreleased objects on this
-                // long-lived worker. Never retain a pool across captures.
-                #[cfg(target_os = "macos")]
-                let result = objc2::rc::autoreleasepool(|_| capture());
-                #[cfg(not(target_os = "macos"))]
-                let result = capture();
-                let frame = result.transpose().map(|result| {
+                let frame = capture().transpose().map(|result| {
                     result.map(|(pid, screen)| {
                         number += 1;
                         Arc::new(Frame {

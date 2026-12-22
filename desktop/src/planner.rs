@@ -14,7 +14,7 @@ use roomkit_ai::{
     AiContentPart, AiContext, AiImagePart, AiMessage, AiRole, AiTextPart, AiTool, FinishReason,
     ProviderStream, StreamEvent, StreamToolCall,
 };
-use roomkit_tools_cua::gestures::catalog;
+use roomkit_tools_foreground::gestures::catalog;
 use serde_json::{Value, json};
 use std::time::Duration;
 

@@ -54,31 +54,6 @@ impl Binding {
         Self::register(key, current)
     }
 
-    pub fn held(code: Code) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            use objc2_core_graphics::{CGEventSource, CGEventSourceStateID};
-            mac::scan_code(code).is_some_and(|key| {
-                CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, key as u16)
-            })
-        }
-        #[cfg(target_os = "linux")]
-        {
-            const TAB: u32 = 0xff09;
-            code == Code::Tab && super::key_held(TAB) == Some(true)
-        }
-        #[cfg(target_os = "windows")]
-        {
-            const TAB: u16 = 0x09;
-            code == Code::Tab && super::key_held(TAB)
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        {
-            let _ = code;
-            false
-        }
-    }
-
     pub fn register(key: HotKey, current: Option<&Self>) -> Option<Self> {
         // The Linux implementation uses X11 even when the window runs on Wayland.
         #[cfg(target_os = "linux")]
@@ -136,7 +111,7 @@ mod mac {
     }
 
     // HIToolbox/Events.h virtual keys in A-Z, 0-9 and F1-F12 order.
-    pub(super) fn scan_code(key: Code) -> Option<u32> {
+    fn scan_code(key: Code) -> Option<u32> {
         let name = key.to_string();
         match name.as_bytes() {
             b"Tab" => Some(48),

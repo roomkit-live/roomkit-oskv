@@ -1,45 +1,273 @@
-pub const DESKTOP_CONTROL: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows"
-));
+//! The desktop as OSKV uses it. `roomkit-tools-foreground` captures, inspects
+//! and controls it on each system. This module gives it OSKV's name, labels
+//! and log, and turns its errors into messages for the user.
+use crate::{
+    action::{Action, STALE, Screen, Window},
+    cause::note,
+    config::{Profile, Result},
+    confirmation::Observed,
+};
+use eframe::egui::{Rect, pos2, vec2};
+use roomkit_tools_foreground::{
+    Capability, Error, ForegroundBackend, Host, LocalForeground, Log, NextKey, Permit,
+    raw_window_handle::HasWindowHandle,
+};
+use std::{cell::Cell, path::PathBuf, sync::LazyLock, time::Duration};
+
+mod labels;
+mod shortcut;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+
+pub use labels::{button_effect, focused_effect};
+pub use shortcut::{Binding, VoiceKey, shortcut_matches};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use tests::bar_window;
+
+pub const DESKTOP_CONTROL: bool = roomkit_tools_foreground::SUPPORTED;
 
 pub const INTERRUPTED: &str = "Gesture interrupted by desktop activity.";
 
-// macOS types a whole text in one call.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-mod typing;
+// Shared by the overlay, live predictions and regular dispatch. A fresh
+// screen and the input checks are still required even if this time elapsed.
+pub const AIM_TIME: Duration = Duration::from_millis(120);
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use linux::bar_window;
-#[cfg(target_os = "linux")]
-pub use linux::*;
+static DESKTOP: LazyLock<LocalForeground> =
+    LazyLock::new(|| LocalForeground::new(host()).expect("desktop runtime"));
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::*;
-
-#[cfg(target_os = "windows")]
-mod windows;
-// `self::` keeps the module distinct from the `windows` crate.
-#[cfg(target_os = "windows")]
-pub use self::windows::*;
-
-/// The platform named in local telemetry: no version, host or user detail.
-#[cfg(target_os = "linux")]
-pub fn telemetry_name() -> &'static str {
-    if linux::gnome() {
-        "linux-gnome"
-    } else {
-        "linux"
+fn host() -> Host {
+    Host {
+        name: "OSKV",
+        reviewed: |label| Observed::from_label(label).is_some(),
+        grant: saved_grant(),
+        log: |line| match line {
+            Log::Trace(line) => timing!("OSKV {line}"),
+            Log::Failure { step, cause } => note(step, cause),
+        },
     }
 }
-#[cfg(not(target_os = "linux"))]
+
+/// Lets the Linux portal share the same screen again without a dialog.
+fn saved_grant() -> Option<PathBuf> {
+    Some(Profile::directory().ok()?.join("desktop.restore"))
+}
+
+/// What the user can do about a failure. Its technical cause is in the log.
+fn message(error: Error) -> &'static str {
+    const MAC: bool = cfg!(target_os = "macos");
+    match error {
+        Error::Unsupported => "Desktop control is unavailable on this system.",
+        Error::SharingUnavailable => {
+            "Desktop sharing is unavailable. Check the Linux desktop portal."
+        }
+        Error::AccessDenied if MAC => "Allow OSKV to control the Mac in Accessibility settings.",
+        Error::AccessDenied => "Allow screen sharing, keyboard and pointer access to continue.",
+        Error::AccessTimeout => "Desktop sharing timed out.",
+        Error::HostWindow => "Desktop control requires a local X11 or XWayland bar.",
+        Error::Capture if MAC => "Cannot capture the screen. Check Screen Recording permission.",
+        Error::Capture => "No recent image. Check screen access.",
+        Error::Keyboard => {
+            "Keyboard input interrupted. Release any held keys and check the active field."
+        }
+        Error::PointerMoved => "Pointer movement interrupted.",
+        Error::LocalInput => "Local input is active. Gesture stopped.",
+        Error::Interrupted => INTERRUPTED,
+        Error::Elevated => "This window runs as administrator. OSKV cannot control it.",
+        Error::TextLayout => "This text cannot be typed with the active keyboard layout.",
+        Error::ShortcutLayout => "This shortcut is not available with the active keyboard layout.",
+        Error::Refused | Error::Unidentified => STALE,
+        // The driver can add errors. All of them stop the gesture.
+        _ => "Input interrupted. Check desktop access.",
+    }
+}
+
+/// The input driver, named in the debug log.
+pub fn driver() -> &'static str {
+    DESKTOP.driver()
+}
+
+/// The platform named in local telemetry: no version, host or user detail.
 pub fn telemetry_name() -> &'static str {
-    std::env::consts::OS
+    DESKTOP.platform()
+}
+
+/// Whether the screen can be read, and whether input can be sent.
+pub fn access() -> (bool, bool) {
+    let access = DESKTOP.access();
+    (access.screen, access.input)
+}
+
+/// What to do in the dialog that shares the screen on Linux.
+#[cfg(target_os = "linux")]
+pub fn access_hint() -> &'static str {
+    let access = DESKTOP.access();
+    match access.failure {
+        _ if access.pending => "Confirm sharing in the system dialog.",
+        Some(error) => message(error),
+        None => "Turn on Allow Remote Interaction before sharing the screen.",
+    }
+}
+
+pub fn request(screen: bool) {
+    DESKTOP.request_access(if screen {
+        Capability::Screen
+    } else {
+        Capability::Input
+    });
+}
+
+/// Use the access granted in an earlier run, without a dialog.
+pub fn resume() {
+    DESKTOP.resume_access();
+}
+
+/// Tell the desktop which window is OSKV's. The bar opens without taking the
+/// keyboard, so the first click needs no handoff.
+pub fn register(window: &impl HasWindowHandle, bar: bool) {
+    if let Ok(window) = window.window_handle() {
+        DESKTOP.attach_window(window.as_raw(), bar);
+    }
+}
+
+/// Leave the keyboard to the application while the user clicks on the bar.
+pub fn voice_panel(enabled: bool) {
+    DESKTOP.set_passive(enabled);
+}
+
+/// Ask the window manager for the keyboard. False if eframe has to do it.
+pub fn take_focus() -> bool {
+    DESKTOP.take_keyboard()
+}
+
+/// None if eframe knows whether OSKV has the keyboard.
+pub fn has_keyboard() -> Option<bool> {
+    DESKTOP.has_keyboard()
+}
+
+/// Whether Tab is physically down, even if OSKV did not see it go down.
+pub fn tab_held() -> bool {
+    DESKTOP.tab_held()
+}
+
+pub fn front() -> Option<i32> {
+    DESKTOP.foreground()
+}
+
+pub fn focused_pid() -> Option<i32> {
+    DESKTOP.keyboard_owner()
+}
+
+pub fn restore(target: Option<i32>) {
+    DESKTOP.restore(target);
+}
+
+pub fn restore_desktop() -> bool {
+    DESKTOP.restore_desktop()
+}
+
+pub fn application_exited(pid: i32) -> bool {
+    DESKTOP.exited(pid)
+}
+
+pub fn has_modal_dialog(pid: i32) -> bool {
+    DESKTOP.has_modal_dialog(pid)
+}
+
+pub fn system_item(point: (u32, u32)) -> Option<u64> {
+    DESKTOP.system_item(point)
+}
+
+pub fn panel_hit(point: (u32, u32)) -> Option<(i32, Option<u64>)> {
+    DESKTOP.panel_hit(point)
+}
+
+pub fn close_owner(point: (u32, u32)) -> Option<i32> {
+    DESKTOP.close_owner(point)
+}
+
+pub fn sheet_button(point: (u32, u32), windows: &[Window]) -> Option<(Window, u64)> {
+    DESKTOP.sheet_button(point, windows)
+}
+
+pub fn quit_menu_item(pid: i32, point: (u32, u32)) -> bool {
+    DESKTOP.quit_menu_item(pid, point)
+}
+
+pub fn reduce_motion() -> bool {
+    DESKTOP.reduced_motion()
+}
+
+/// Bounds of the controlled monitor on the desktop that holds OSKV's windows,
+/// and the size of one screenshot pixel there. None for the main monitor.
+pub fn shared_display() -> Option<(Rect, f32)> {
+    let area = DESKTOP.display()?;
+    let size = vec2(area.width as f32, area.height as f32);
+    let origin = pos2(area.left as f32, area.top as f32);
+    Some((Rect::from_min_size(origin, size), area.scale as f32))
+}
+
+/// Construct the reader on the frame thread and keep it there. On Windows it
+/// hides OSKV from captures until the request ends.
+pub fn capture_source() -> impl FnMut(i32) -> Result<Screen> {
+    let mut reader = DESKTOP.reader();
+    move |pid| reader.capture(pid).map(Screen::from).map_err(message)
+}
+
+/// The real pointer on its way to a target.
+pub struct Travel(Box<dyn roomkit_tools_foreground::Travel>);
+
+impl Travel {
+    pub fn to(point: (u32, u32)) -> Self {
+        Self(DESKTOP.travel(point))
+    }
+
+    /// Move for one frame. True when the gesture can begin.
+    pub fn advance(&mut self) -> Result<bool> {
+        self.0.advance().map_err(message)
+    }
+}
+
+/// A long press or a text on its way.
+pub struct Ongoing(Box<dyn roomkit_tools_foreground::Ongoing>);
+
+impl Ongoing {
+    /// True when it is complete. `ready` tells whether the next key of a text
+    /// can be sent, and whether it can activate a control.
+    pub fn poll(&mut self, ready: impl Fn(bool) -> Result<bool>) -> Result<bool> {
+        let refusal = Cell::new(None);
+        let permit = |key| match ready(key == NextKey::Activating) {
+            Ok(true) => Permit::Send,
+            Ok(false) => Permit::Wait,
+            Err(reason) => {
+                refusal.set(Some(reason));
+                Permit::Stop
+            }
+        };
+        self.0
+            .poll(&permit)
+            .map_err(|error| explain(error, refusal.get()))
+    }
+}
+
+/// Start an input. `check` tells whether the target is still the right one.
+pub fn send(action: &Action, pid: i32, check: impl Fn() -> Result<()>) -> Result<Option<Ongoing>> {
+    let refusal = Cell::new(None);
+    let still_target = || {
+        refusal.set(check().err());
+        refusal.get().is_none()
+    };
+    let started = DESKTOP.begin(action, pid, &still_target);
+    started
+        .map(|input| input.map(Ongoing))
+        .map_err(|error| explain(error, refusal.get()))
+}
+
+// OSKV's own check has the more useful reason.
+fn explain(error: Error, refusal: Option<&'static str>) -> &'static str {
+    match (error, refusal) {
+        (Error::Refused, Some(reason)) => reason,
+        _ => message(error),
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -52,175 +280,14 @@ pub fn configure_window_backend(builder: &mut eframe::EventLoopBuilder<eframe::U
     use winit::platform::x11::EventLoopBuilderExtX11;
 
     // Native Wayland ignores both outer position and window level. Prefer a
-    // local X display for the UI without changing the desktop seen by Cua.
+    // local X display for the UI without changing the desktop under control.
     if local_x11() {
         builder.with_x11();
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-mod preview {
-    use crate::config::Result;
-
-    const UNAVAILABLE: &str = "Desktop control is unavailable on this system.";
-
-    pub struct Ongoing;
-    impl Ongoing {
-        pub fn poll(&mut self, _: impl Fn(bool) -> Result<bool>) -> Result<bool> {
-            Err(UNAVAILABLE)
-        }
-    }
-    pub struct Travel;
-    impl Travel {
-        pub fn advance(_: &mut Option<Self>, _: (u32, u32)) -> Result<bool> {
-            Err(UNAVAILABLE)
-        }
-    }
-    pub fn send(
-        _: &crate::action::Action,
-        _: i32,
-        check: impl Fn() -> Result<()>,
-    ) -> Result<Option<Ongoing>> {
-        check().and(Err(UNAVAILABLE))
-    }
-    pub fn access() -> (bool, bool) {
-        (false, false)
-    }
-    pub fn request(_: bool) {}
-    pub fn front() -> Option<i32> {
-        None
-    }
-    pub fn restore(_: Option<i32>) {}
-    pub fn restore_desktop() -> bool {
-        false
-    }
-    pub fn capture(_: i32) -> Result<crate::action::Screen> {
-        Err(UNAVAILABLE)
-    }
-    pub(super) fn button_labels(_: (u32, u32)) -> Option<Vec<String>> {
-        None
-    }
-    pub(super) fn focused_labels() -> Option<Vec<String>> {
-        None
-    }
-}
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub use preview::*;
-
-#[cfg(target_os = "macos")]
-pub fn reduce_motion() -> bool {
-    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
-#[cfg(target_os = "linux")]
-pub fn reduce_motion() -> bool {
-    // Query the session preference once. Missing schemas or tools use the
-    // default cadence, including on minimal X11 desktops.
-    static REDUCED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
-            .output()
-            .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii() == b"false")
-    });
-    *REDUCED
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn reduce_motion() -> bool {
-    true
-}
-
-// Shared by the overlay, live predictions and regular dispatch. A fresh
-// screen and the input checks are still required even if this time elapsed.
-pub const AIM_TIME: std::time::Duration = std::time::Duration::from_millis(120);
-
-mod hit_test;
-pub use hit_test::{button_effect, focused_effect};
-
-#[cfg(target_os = "macos")]
-pub use hit_test::{
-    application_exited, close_owner, focused_pid, has_modal_dialog, menu_bar_item as system_item,
-    quit_menu_item, sheet_button,
-};
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn system_item(_: (u32, u32)) -> Option<u64> {
-    None
-}
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn focused_pid() -> Option<i32> {
-    None
-}
-/// Ask the window manager for the keyboard. False if eframe has to do it.
-#[cfg(not(target_os = "linux"))]
-pub fn take_focus() -> bool {
-    false
-}
-/// None if eframe knows whether OSKV has the keyboard.
-#[cfg(not(target_os = "linux"))]
-pub fn has_keyboard() -> Option<bool> {
-    None
-}
-/// Bounds of the controlled monitor on the desktop that holds OSKV's windows,
-/// and the size of one screenshot pixel there. None for the main monitor.
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-pub fn shared_display() -> Option<(eframe::egui::Rect, f32)> {
-    None
-}
-#[cfg(not(target_os = "macos"))]
-pub fn sheet_button(
-    _: (u32, u32),
-    _: &[crate::action::Window],
-) -> Option<(crate::action::Window, u64)> {
-    None
-}
-#[cfg(not(target_os = "macos"))]
-pub fn quit_menu_item(_: i32, _: (u32, u32)) -> bool {
-    false
-}
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn application_exited(_: i32) -> bool {
-    false
-}
-#[cfg(not(target_os = "macos"))]
-pub fn has_modal_dialog(_: i32) -> bool {
-    false
-}
-#[cfg(not(target_os = "macos"))]
-pub fn close_owner(_: (u32, u32)) -> Option<i32> {
-    None
-}
 pub fn shortcuts_require_focus() -> bool {
     cfg!(target_os = "linux")
         && (std::env::var_os("WAYLAND_DISPLAY").is_some()
             || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"))
-}
-
-mod shortcut;
-pub use shortcut::{Binding, VoiceKey, shortcut_matches};
-
-#[cfg(target_os = "macos")]
-pub use hit_test::panel_hit;
-#[cfg(not(target_os = "macos"))]
-pub fn panel_hit(_: (u32, u32)) -> Option<(i32, Option<u64>)> {
-    None
-}
-
-/// Construct the reader on the frame thread. PipeWire callbacks and their
-/// event loop must stay on that thread for the duration of the request. On
-/// Windows the reader hides OSKV from captures until the request ends.
-pub fn capture_source() -> impl FnMut(i32) -> crate::config::Result<crate::action::Screen> {
-    #[cfg(target_os = "linux")]
-    {
-        let mut reader = linux::Capture::default();
-        move |pid| reader.capture(pid)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let mut reader = self::windows::Capture::default();
-        move |pid| reader.capture(pid)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        capture
-    }
 }

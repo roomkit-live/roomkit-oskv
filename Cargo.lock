@@ -1289,16 +1289,16 @@ dependencies = [
 
 [[package]]
 name = "cua-cursor-motion"
-version = "0.82.0"
-source = "git+https://github.com/trycua/cua?rev=e0fc37eb884a8f5ed1ff3ca57db334976dbdd453#e0fc37eb884a8f5ed1ff3ca57db334976dbdd453"
+version = "0.84.1"
+source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "cua-driver-contract"
-version = "0.82.0"
-source = "git+https://github.com/trycua/cua?rev=e0fc37eb884a8f5ed1ff3ca57db334976dbdd453#e0fc37eb884a8f5ed1ff3ca57db334976dbdd453"
+version = "0.84.1"
+source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
 dependencies = [
  "schemars",
  "serde",
@@ -1308,8 +1308,8 @@ dependencies = [
 
 [[package]]
 name = "cua-driver-core"
-version = "0.82.0"
-source = "git+https://github.com/trycua/cua?rev=e0fc37eb884a8f5ed1ff3ca57db334976dbdd453#e0fc37eb884a8f5ed1ff3ca57db334976dbdd453"
+version = "0.84.1"
+source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1351,8 +1351,8 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "cursor-overlay"
-version = "0.82.0"
-source = "git+https://github.com/trycua/cua?rev=e0fc37eb884a8f5ed1ff3ca57db334976dbdd453#e0fc37eb884a8f5ed1ff3ca57db334976dbdd453"
+version = "0.84.1"
+source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
 dependencies = [
  "anyhow",
  "cua-cursor-motion",
@@ -4006,7 +4006,6 @@ dependencies = [
 name = "oskv"
 version = "0.2.0"
 dependencies = [
- "atspi-connection",
  "base64 0.22.1",
  "chrono",
  "directories",
@@ -4021,9 +4020,7 @@ dependencies = [
  "keyring",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
- "objc2-core-graphics",
  "objc2-foundation 0.3.2",
- "pipewire",
  "pulldown-cmark",
  "reqwest",
  "roomkit",
@@ -4036,8 +4033,7 @@ dependencies = [
  "roomkit-providers-mlx-audio",
  "roomkit-providers-openai",
  "roomkit-providers-transcribe-cpp",
- "roomkit-tools-computer-use",
- "roomkit-tools-cua",
+ "roomkit-tools-foreground",
  "security-framework 3.7.0",
  "serde",
  "serde_json",
@@ -4052,8 +4048,6 @@ dependencies = [
  "windows 0.62.2",
  "winit",
  "x11rb",
- "xkeysym",
- "zbus 5.19.0",
  "zeroize",
 ]
 
@@ -4211,8 +4205,8 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform-macos"
-version = "0.82.0"
-source = "git+https://github.com/trycua/cua?rev=e0fc37eb884a8f5ed1ff3ca57db334976dbdd453#e0fc37eb884a8f5ed1ff3ca57db334976dbdd453"
+version = "0.84.1"
+source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4925,7 +4919,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-computer-use"
 version = "0.6.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=c49194bd2781dcd0840ad0a0c8d256550f0eb81f#c49194bd2781dcd0840ad0a0c8d256550f0eb81f"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=a16caa66775d5240e5b7f388dd892ae7e3b5f1b9#a16caa66775d5240e5b7f388dd892ae7e3b5f1b9"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -4950,7 +4944,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-core"
 version = "0.6.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=c49194bd2781dcd0840ad0a0c8d256550f0eb81f#c49194bd2781dcd0840ad0a0c8d256550f0eb81f"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=a16caa66775d5240e5b7f388dd892ae7e3b5f1b9#a16caa66775d5240e5b7f388dd892ae7e3b5f1b9"
 dependencies = [
  "schemars",
  "serde",
@@ -4961,7 +4955,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-cua"
 version = "0.6.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=c49194bd2781dcd0840ad0a0c8d256550f0eb81f#c49194bd2781dcd0840ad0a0c8d256550f0eb81f"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=a16caa66775d5240e5b7f388dd892ae7e3b5f1b9#a16caa66775d5240e5b7f388dd892ae7e3b5f1b9"
 dependencies = [
  "cua-driver-core",
  "platform-macos",
@@ -4973,9 +4967,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "roomkit-tools-foreground"
+version = "0.6.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=a16caa66775d5240e5b7f388dd892ae7e3b5f1b9#a16caa66775d5240e5b7f388dd892ae7e3b5f1b9"
+dependencies = [
+ "atspi-connection",
+ "futures-util",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "pipewire",
+ "raw-window-handle",
+ "roomkit-tools-computer-use",
+ "roomkit-tools-core",
+ "roomkit-tools-cua",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "windows 0.62.2",
+ "x11rb",
+ "xkeysym",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "roomkit-tools-image"
 version = "0.6.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=c49194bd2781dcd0840ad0a0c8d256550f0eb81f#c49194bd2781dcd0840ad0a0c8d256550f0eb81f"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=a16caa66775d5240e5b7f388dd892ae7e3b5f1b9#a16caa66775d5240e5b7f388dd892ae7e3b5f1b9"
 dependencies = [
  "base64 0.23.1",
  "image",

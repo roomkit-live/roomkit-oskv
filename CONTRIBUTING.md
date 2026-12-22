@@ -27,7 +27,7 @@ The default checks cover both languages with simulated input. Follow the [valida
 - OSKV owns the interaction, task lifecycle, review policy, app settings and onboarding. Keep planner policy consistent across models.
 - Add reusable model transport or voice capabilities to [RoomKit Providers](https://github.com/roomkit-live/roomkit-providers). Add reusable desktop capabilities to [RoomKit Tools](https://github.com/roomkit-live/roomkit-tools).
 - Pin reviewed upstream commits with full revision IDs and update `Cargo.lock`. Keep the Core and AI revision aligned with the providers. Test from a clean checkout.
-- Keep code for one operating system in `desktop/src/platform/`, `speech_setup/` and `ui/overlay/`. Share a rule about consent or delivery between systems.
+- Desktop capture, inspection, focus and input belong to the RoomKit Tools foreground adapter, for every system. Keep the other code for one operating system in `desktop/src/platform/`, `speech_setup/` and `ui/overlay/`. Share a rule about consent or delivery between systems.
 - Use English for source, tests and documentation. Put French interface text, control vocabulary and translated test cases in `desktop/i18n/`. Translate only known application strings.
 
 ## Updating local speech

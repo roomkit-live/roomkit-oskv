@@ -112,7 +112,7 @@ From a source checkout, run `python3 scripts/telemetry.py` for the latest sessio
 
 Install [Rust via rustup](https://rustup.rs/) and, on macOS, Xcode Command Line Tools. For Windows, see [the prerequisites](#windows-desktop-control). Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
 
-On macOS, RoomKit Tools runs [Cua Driver 0.82.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.82.0) inside OSKV for mouse and keyboard input. There is no separate driver installation or service to start. The optional local speech runtime has its own setup.
+On macOS, RoomKit Tools runs [Cua Driver 0.84.1](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.84.1) inside OSKV for mouse and keyboard input. There is no separate driver installation or service to start. The optional local speech runtime has its own setup.
 
 ```sh
 git clone https://github.com/roomkit-live/roomkit-oskv.git

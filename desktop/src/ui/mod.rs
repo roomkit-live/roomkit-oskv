@@ -114,10 +114,8 @@ impl App {
         setup(&cc.egui_ctx);
         let mut app = Self::initialize(profile, page, front, None);
         app.cursor = overlay::Cursor::new(cc);
-        #[cfg(target_os = "linux")]
         platform::register(cc, app.page == Page::Bar);
         if !app.demo() {
-            #[cfg(target_os = "linux")]
             platform::resume();
             if app.damaged.is_none() {
                 app.hotkey = Binding::register(app.preferences.shortcut, None);
@@ -398,7 +396,6 @@ impl eframe::App for App {
             self.escape();
         }
         self.tick(ctx);
-        #[cfg(target_os = "linux")]
         platform::voice_panel(self.voice_panel(ctx));
         let reduced = platform::reduce_motion();
         self.caption.advance(Instant::now(), reduced);

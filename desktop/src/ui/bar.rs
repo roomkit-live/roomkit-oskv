@@ -21,7 +21,7 @@ impl App {
         (pos2(56., y), pos2(tool.left() - 65., y))
     }
 
-    #[cfg(target_os = "linux")]
+    /// Whether a click on the bar has to leave the keyboard to the application.
     pub(super) fn voice_panel(&self, ctx: &Context) -> bool {
         if self.in_call() {
             return matches!(self.page, Page::Bar | Page::Confirm);

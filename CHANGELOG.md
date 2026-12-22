@@ -20,7 +20,7 @@
 - On Linux, a click on a control that the application does not name in time now needs your approval.
 - On GNOME, OSKV now reads the button that is really under a click, whatever the place of the window. A **Send** or **Delete** button or menu item could be clicked without approval when the model did not announce it.
 - On Linux, **Enter** or **Space** on a **Send** or **Delete** button that has the keyboard now needs your approval, also in the middle of a text. OSKV did not know which button that was. It asks too when the application does not answer.
-- On Linux, you can stop OSKV while it types a long text, and the bar keeps responding. What was already typed stays.
+- You can stop OSKV while it types a long text, and the bar keeps responding. What was already typed stays.
 - A click made while you are still speaking now passes the same checks as the others. The bar moves off the target instead of cancelling the click, and your next words can take it back until it is sent.
 - With several monitors on Linux, the bar and the approval prompt stay on the shared one, next to the target.
 - Keep the GNOME voice bar visible when muting or unmuting the microphone. The previous window keeps keyboard focus.
@@ -41,7 +41,7 @@
 - Linux desktop control uses the same typed and spoken requests and gesture approvals as macOS. Grant access in General settings through the system portal.
 - On GNOME, a changing window no longer cancels clicks on a dock button that OSKV can verify through accessibility.
 - The optional OSKV Pointer extension for GNOME Shell 50 keeps the halo aligned over native Wayland windows.
-- Route macOS mouse and keyboard input through the embedded Rust Cua Driver 0.82.0 adapter in RoomKit Tools. Voice and typed commands share the same gesture definitions, bounds and delivery path.
+- Route macOS mouse and keyboard input through the embedded Rust Cua Driver 0.84.1 adapter in RoomKit Tools. Voice and typed commands share the same gesture definitions, bounds and delivery path.
 - Fixed hovering over context menus such as **Options** in the Dock when the window behind the menu is scrolling.
 - Linux now supports typed and spoken questions with streamed replies. RoomKit transcribes speech locally using Cohere Transcribe 2.0 Nano.
 - With X11 or XWayland, the Linux bar opens at the top center of the screen and stays above other windows.

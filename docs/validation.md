@@ -45,7 +45,7 @@ To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` t
 
 ## Windows desktop control
 
-Two automated tests need a live desktop with a taskbar. `cargo test --locked -- --ignored under_the_halo` checks that OSKV can read a control under its own halo. `cargo test --locked -- --ignored the_model_does_not` checks that the pointer is visible but absent from OSKV’s captures. Use an isolated Windows 10 2004 or Windows 11 account and run `.\oskv.cmd debug` in PowerShell or `./oskv debug` in Git Bash so the timing log records each step. Minimize that terminal before a request.
+Two automated tests need a live desktop with a taskbar. In a RoomKit Tools checkout, `cargo test --locked --manifest-path adapters/foreground/Cargo.toml -- --ignored under_an_overlay` checks that a control can be read under the halo of its host. Here, `cargo test --locked -- --ignored the_model_does_not` checks that the pointer is visible but absent from OSKV’s captures. Use an isolated Windows 10 2004 or Windows 11 account and run `.\oskv.cmd debug` in PowerShell or `./oskv debug` in Git Bash so the timing log records each step. Minimize that terminal before a request.
 
 - Open `./oskv settings` with a test account. **General → Windows permissions** should show both rows as **Allowed**. The offline demo must still send no input.
 - Ask OSKV to click a button and type accented text in Notepad. Repeat by voice with the [Windows model](models.md#speech-on-windows). Check the pointer lands on the target at 100%, 150% and 200% display scale.
@@ -79,10 +79,11 @@ On a clean Apple silicon Mac without uv, start [voice setup](models.md) from **P
 
 Use a disposable document and a local mock form. Real sessions send screenshots to the configured provider and can operate the desktop.
 
-- Launch the local bundle with `./oskv debug`. Check for `OSKV input · driver=cua-driver-rs/0.82.0` and verify that no separate driver process is required.
+- Launch the local bundle with `./oskv debug`. Check for `OSKV input · driver=cua-driver-rs/0.84.1` and verify that no separate driver process is required.
 - Scroll down and up on a long page. Check that the signed line count is positive for down and negative for up. An invalid scroll may trigger one fresh plan before dispatch. Verify that rejected proposals never move the pointer.
 - Ask for a target farther down the page. Allow a correction after an overshoot. A second reversal in the same window should log `replan reason=ScrollReversal` without moving the pointer. A fresh spoken instruction can change direction.
 - With Finder active and no Finder windows, leave a scrolling log visible in the background. Ask OSKV to open Spotlight and search for Calculator. Once the panel settles, check for `keyboard_panel=true` and confirm the query appears only in Spotlight. With gesture review enabled, dismiss the panel while a keystroke awaits approval. A change of keyboard owner must invalidate the gesture.
+- Ask for a text of several hundred characters in the disposable document and stop the task in the middle. Check that the typing ends at once, that what was typed stays and that no key is held.
 - Open a disposable browser tab with a shortcut, then enter a test query. Confirm the query appears once and all modifiers are released. If input is interrupted, check `OSKV input · failed` for the rejection reason. The log should omit the typed text.
 - Ask for a right-click on an identifiable Dock icon. Check the menu opens without launching the application. With a window scrolling behind the menu, hover over Options. Check that the move logs `panel=true` and the next image shows the submenu. Dismiss it without changing the Dock. Repeat with an explicit long press. Check that a stop during the hold releases the button and sends no further selection. Confirm that neither gesture executes on partial speech.
 - Target a menu bar item while a background window scrolls. For `system_item=true`, background motion alone should allow the click. Changing the item under the pointer must invalidate it.

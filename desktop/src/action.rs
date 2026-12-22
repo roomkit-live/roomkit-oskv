@@ -1,38 +1,14 @@
 //! What a proposed gesture targets, and whether the desktop still matches it.
 use image::RgbImage;
-pub use roomkit_tools_cua::gestures::Gesture as Action;
+use roomkit_tools_foreground::Frame;
+pub use roomkit_tools_foreground::{
+    DesktopWindow as Window, Surfaces, gestures::Gesture as Action,
+};
 
 pub(crate) const INVALID: &str = "This gesture is unsupported. No input sent.";
 pub const STALE: &str = "Target changed. Remaining gestures cancelled.";
 // Pixels that may differ in reviewed content, for a blinking caret.
 const REVIEW_TOLERANCE: u32 = 75;
-
-#[cfg(target_os = "macos")]
-pub use roomkit_tools_computer_use::DesktopWindow as Window;
-
-// Geometry for portable checks and tests. The native type belongs to
-// RoomKit's macOS capture API and is unavailable on other platforms.
-#[cfg(not(target_os = "macos"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Window {
-    pub owner: i32,
-    pub id: u32,
-    pub left: u32,
-    pub top: u32,
-    pub right: u32,
-    pub bottom: u32,
-}
-
-/// What the capture backend can tell about the surfaces in the image.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Each platform builds one of them. Tests use both.
-pub enum Surfaces {
-    /// `windows`, `background` and `panels` describe them.
-    Listed,
-    /// A single composited image. Only OSKV's own surfaces have known bounds.
-    /// `windows`, `background` and `panels` are empty and prove nothing.
-    Composited { own: Vec<Window> },
-}
 
 #[derive(Clone)]
 pub struct Screen {
@@ -42,6 +18,27 @@ pub struct Screen {
     pub windows: Vec<Window>,
     pub background: Vec<Window>,
     pub panels: Vec<Window>,
+}
+
+impl From<Frame> for Screen {
+    fn from(frame: Frame) -> Self {
+        let Frame {
+            keyboard_owner,
+            pixels,
+            surfaces,
+            windows,
+            background,
+            panels,
+        } = frame;
+        Self {
+            keyboard_owner,
+            pixels,
+            surfaces,
+            windows,
+            background,
+            panels,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

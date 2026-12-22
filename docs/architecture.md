@@ -11,17 +11,17 @@ The desktop application owns the user experience, the current task and consent. 
 | Browser sign-in, token rotation, plan catalog and revocation | RoomKit Auth `ChatGpt` via `desktop/src/chatgpt.rs` |
 | HTTP, API credentials, streaming events and function schemas on the wire | RoomKit Providers `Anthropic`, `Gemini` and `OpenAi` via `DynAiProvider` |
 | Instructions, streaming checks, consent fields and evidence | OSKV `planner.rs` and `prompt.txt` |
-| macOS main display pixels, window geometry and read-only control inspection | RoomKit Tools `desktop` with the `macos-desktop` feature |
-| Gesture definitions, argument decoding, display bounds and shortcut validation | RoomKit Tools `roomkit_tools_cua::gestures` |
-| macOS foreground checks, pointer travel and hold cancellation | RoomKit Tools `ForegroundInput::check_ready`, `PointerTravel` and `PointerHold` |
-| Linux permissions, monitor stream, focus and input | OSKV `platform/linux/` with the XDG desktop portal, PipeWire, XWayland and AT-SPI |
-| Windows capture, focus, control names and input | OSKV `platform/windows/` with GDI, UI Automation and `SendInput` |
-| Typing a text in short steps on Linux and Windows | OSKV `platform/typing.rs` |
-| macOS mouse and keyboard delivery | RoomKit Tools `roomkit_tools_cua::begin` with embedded Cua Driver 0.82.0 |
+| Capture, control names, focus, permissions, pointer travel and input on the visible desktop | RoomKit Tools `ForegroundBackend` in `adapters/foreground` |
+| Its macOS backend | `CuaForeground` with embedded Cua Driver 0.84.1, ScreenCaptureKit and Accessibility |
+| Its Linux backend | `PortalForeground` with the XDG desktop portal, PipeWire, XWayland and AT-SPI |
+| Its Windows backend | `Win32Foreground` with GDI, UI Automation and `SendInput` |
+| Gesture definitions, argument decoding, display bounds and shortcut validation | RoomKit Tools `gestures`, re-exported by `roomkit_tools_foreground` |
+| Typing a text in short steps that can be stopped | RoomKit Tools `Ongoing`, returned by `ForegroundBackend::begin` |
+| Which labels need approval, messages for the user and global shortcuts | OSKV `platform/` |
 | Gesture policy, progress tracking, consent and cancellation | OSKV `action.rs`, `session/` and `confirmation.rs` |
 | [Local timings](telemetry.md) and RoomKit telemetry export | OSKV `telemetry.rs` and `scripts/telemetry.py` |
 | Technical cause of a failure, without private content | OSKV `cause.rs` |
-| Bar, captions, pointer overlay, focus restoration and permissions | OSKV `ui/`, `caption.rs` and `platform/` |
+| Bar, captions, pointer overlay and permission pages | OSKV `ui/` and `caption.rs` |
 
 ## Pointer and replies
 
@@ -33,7 +33,7 @@ The `Host` adapter reports the mouse position and manages separate nonactivating
 
 ## Linux desktop access
 
-Text and voice use the same planner, RoomKit Cua gesture catalogue, approval policy and writer as macOS. The portal replaces the platform-specific capture and input functions. GNOME Shell 50 does not support Cua Driver 0.82.0's WinRects extension. OSKV uses neither a shell extension for control nor a private compositor API.
+Text and voice use the same planner, RoomKit Cua gesture catalogue, approval policy and writer as macOS. `PortalForeground` in RoomKit Tools implements what this section describes and asks OSKV which labels need approval. Cua Driver's WinRects extension does not support GNOME Shell 50. OSKV uses neither a shell extension for control nor a private compositor API.
 
 The first **Allow** in Settings requests one RemoteDesktop session with keyboard, pointer and a ScreenCast monitor. Only a complete grant enables control. When available, a single-use restore token allows the portal to restore the grant at launch. The application keeps this session open. Each active `LiveScreen` opens its own restricted PipeWire connection and drops the reader at the end of the request. The offline demo opens neither.
 
@@ -55,7 +55,7 @@ After a verified GNOME launcher click, voice and typed commands wait up to 2.5 s
 
 ## Windows desktop access
 
-Windows uses the same planner, gesture catalogue, approval policy and writer as Linux and macOS. The native backend in `platform/windows` calls Win32 directly. No Cua driver, service or extra process is involved, and Windows needs no permission grant. The writer refuses an elevated window, because Windows drops input to it without reporting an error.
+Windows uses the same planner, gesture catalogue, approval policy and writer as Linux and macOS. `Win32Foreground` in RoomKit Tools calls Win32 directly. No Cua driver, service or extra process is involved, and Windows needs no permission grant. The writer refuses an elevated window, because Windows drops input to it without reporting an error.
 
 Each request captures the primary monitor with GDI at its logical size. The writer maps a screenshot pixel to the center of the matching physical pixel and moves the real pointer there before it sends the click with `SendInput`. Text is sent as Unicode characters, independent of the keyboard layout. The primary shortcut modifier maps to Control. The frame lists visible top-level windows front to back, and topmost windows count as panels. While a request reads frames, OSKV marks its own windows `WDA_EXCLUDEFROMCAPTURE` so the pixels match the macOS model without its windows. If Windows refuses, the frame falls back to the composited checks used on Linux.
 
@@ -73,11 +73,11 @@ The pointer and reply are layered Win32 windows that let clicks through, stay ou
 
 ## Desktop input
 
-Both voice and typed commands use the [RoomKit Tools Cua adapter](https://github.com/roomkit-live/roomkit-tools/tree/main/adapters/cua). Its portable catalogue pairs each schema with its decoder. OSKV adds the immediate effect and approval target where required and exposes a separate voice-only hang-up tool. The writer validates a complete sequence before sending its first click.
+Both voice and typed commands use the [RoomKit Tools foreground adapter](https://github.com/roomkit-live/roomkit-tools/tree/main/adapters/foreground). `ForegroundBackend` is its contract, with one implementation for each system. OSKV contains no capture, inspection or input code of its own: `platform/mod.rs` provides its name, the labels that need approval and its log, and turns the errors into messages. The portable catalogue pairs each schema with its decoder. OSKV adds the immediate effect and approval target where required and exposes a separate voice-only hang-up tool. The writer validates a complete sequence before sending its first click.
 
-Every gesture leaves through `delivery.rs`, on the UI thread, whether a task planned it or the user is still speaking. It waits up to 500 ms for the bar to move off the target and for the pointer to arrive. It then checks the foreground application, the control and its name, and sends the input. On Linux and Windows, a text is typed in steps of about 16 ms. The interface keeps responding between two steps. OSKV checks the foreground application before each character. Before a space, it leaves the application 10 ms to handle the previous character, then reads the control that has the keyboard. A busy application has two seconds to answer, or the typing ends. Stopping the task, pressing a mouse button on the bar or changing application ends the typing. What was already typed stays, and no key is left down. On macOS, Cua types a whole text in one call, which cannot be stopped.
+Every gesture leaves through `delivery.rs`, on the UI thread, whether a task planned it or the user is still speaking. It waits up to 500 ms for the bar to move off the target and for the pointer to arrive. It then checks the foreground application, the control and its name, and sends the input. A text is typed in steps of about 16 ms. The interface keeps responding between two steps. OSKV checks the foreground application before each character, or on macOS before each part of at most 20 bytes, which Cua sends at once. A part never contains a space after another character. Before a space, OSKV leaves the application 10 ms to handle the previous character, then reads the control that has the keyboard. A busy application has two seconds to answer, or the typing ends. Stopping the task, pressing a mouse button on the bar or changing application ends the typing. What was already typed stays, and no key is left down.
 
-The adapter links the Rust driver into the macOS app. Cua posts foreground events in logical display coordinates. This supports system panels that have no regular window ID. The app starts no MCP process and never retries a rejected input through a second driver.
+On macOS, the adapter links the Rust driver of Cua into the app. Cua posts foreground events in logical display coordinates. This supports system panels that have no regular window ID. The app starts no MCP process and never retries a rejected input through a second driver.
 
 Context menus use a secondary click. A timed primary press reserves the writer until the RoomKit guard releases the button. The UI polls the guard between frames, so a cancellation drops the guard and releases early. Releasing can activate a control even after cancellation. Both gestures wait for the final transcript. Each subsequent menu selection requires a new image and a separate decision.
 

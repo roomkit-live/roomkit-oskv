@@ -1,12 +1,14 @@
+//! The whole path on a real GNOME session, from a gesture to the application.
 use super::*;
 use crate::{
-    action::{Action, ActionExt, Change, Control, STALE, Surfaces},
+    action::{ActionExt, Change, Control, Surfaces},
     confirmation::Observed,
     delivery::{Delivery, InputReceipt, Origin, Request, Step, Surroundings},
     frames::LiveScreen,
     session::FOCUS,
 };
-use std::{thread::sleep, time::Instant};
+use roomkit_tools_foreground::raw_window_handle::{RawWindowHandle, XcbWindowHandle};
+use std::{num::NonZeroU32, thread::sleep, time::Instant};
 use x11rb::{
     connection::Connection,
     properties::{WmHints, WmSizeHints, WmSizeHintsSpecification},
@@ -82,6 +84,11 @@ fn test_bar() -> (RustConnection, u32) {
     bar_window(200, 50)
 }
 
+fn attach(desktop: &LocalForeground, window: u32) -> bool {
+    let window = XcbWindowHandle::new(NonZeroU32::new(window).unwrap());
+    desktop.attach_window(RawWindowHandle::Xcb(window), false)
+}
+
 /// An unmapped bar window like OSKV's own, registered as the bar.
 pub(crate) fn bar_window(left: i16, top: i16) -> (RustConnection, u32) {
     let (x, screen) = x11rb::connect(None).unwrap();
@@ -137,7 +144,7 @@ pub(crate) fn bar_window(left: i16, top: i16) -> (RustConnection, u32) {
     .unwrap()
     .check()
     .unwrap();
-    focus::attach(window).unwrap();
+    assert!(attach(&DESKTOP, window));
     (x, window)
 }
 
@@ -435,7 +442,7 @@ fn exercise_floating_window(home: &std::path::Path) {
 fn exercise_focused_button() {
     for action in [press("return"), press("space"), text("Old notes")] {
         wait_for(|| Observed::settle(&action) == Some(Observed::Delete));
-        inspect::lose_focus_event();
+        DESKTOP.lose_focus_event();
         assert_eq!(Observed::settle(&action), Some(Observed::Delete));
     }
     for action in [press("tab"), press("escape"), text("Notes")] {
@@ -488,8 +495,8 @@ fn exercise_launcher(reader: &crate::frames::Reader, home: &std::path::Path) {
 }
 
 fn travel_to(point: (u32, u32)) {
-    let mut travel = None;
-    while !Travel::advance(&mut travel, point).unwrap() {
+    let mut travel = Travel::to(point);
+    while !travel.advance().unwrap() {
         sleep(Duration::from_millis(10));
     }
 }
@@ -536,6 +543,26 @@ fn exercise_chrome(reader: &crate::frames::Reader) {
     }
 }
 
+// An earlier run of OSKV, which asked for access and has ended.
+fn exercise_first_grant(window: u32) {
+    let earlier = LocalForeground::new(host()).unwrap();
+    assert!(attach(&earlier, window));
+    earlier.request_access(Capability::Screen);
+    assert!(earlier.access().pending);
+    let until = Instant::now() + Duration::from_secs(20);
+    while earlier.access().pending {
+        assert!(Instant::now() < until, "no answer from the portal");
+        sleep(Duration::from_millis(30));
+    }
+    assert_eq!(earlier.access().failure, None);
+    let area = earlier.display().unwrap();
+    assert_eq!((area.width / area.scale).round(), 1440.);
+    assert_eq!((area.height / area.scale).round(), 900.);
+    drop(earlier);
+    assert!(saved_grant().unwrap().is_file());
+    sleep(Duration::from_millis(350));
+}
+
 #[test]
 #[ignore = "requires the private desktop created by scripts/test-linux-desktop.sh"]
 fn isolated_portal() {
@@ -549,15 +576,11 @@ fn isolated_portal() {
     );
     let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
     assert!(home.join("fixture").is_file());
-    let (portal, closed) = crate::runtime().block_on(Portal::connect(None)).unwrap();
-    assert_eq!(portal.monitor.size, (1440, 900));
-    assert!(portal::saved_token().is_some());
-    drop((portal, closed));
-    sleep(Duration::from_millis(350));
+    let (x, window) = test_bar();
+    exercise_first_grant(window);
 
     // The fixture handles just one consent dialog. The next session has
     // to restore the grant without prompting again.
-    let (x, window) = test_bar();
     resume();
     wait_for(|| access() == (true, true));
     let video = LiveScreen::start(Default::default());
@@ -602,17 +625,6 @@ fn isolated_portal() {
         exercise_launcher(&reader, &home);
     }
     drop(video);
-    let active = current().unwrap();
-    crate::runtime().block_on(async {
-        let session = zbus::Proxy::new(
-            active.remote.connection(),
-            "org.freedesktop.portal.Desktop",
-            active.path.as_str(),
-            "org.freedesktop.portal.Session",
-        )
-        .await
-        .unwrap();
-        session.call::<_, _, ()>("Close", &()).await.unwrap();
-    });
-    assert!(active.motion((1, 1)).is_err());
+    assert!(DESKTOP.close_session());
+    assert!(send(&Action::Move { x: 1, y: 1 }, 0, || Ok(())).is_err());
 }

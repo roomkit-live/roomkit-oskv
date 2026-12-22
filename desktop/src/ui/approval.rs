@@ -148,7 +148,7 @@ impl Prompt {
             return;
         }
         if self.tab == Tab::HeldBeforePrompt {
-            let held = input.key_down(Key::Tab) || Binding::held(Code::Tab);
+            let held = input.key_down(Key::Tab) || platform::tab_held();
             self.tab
                 .settle(held, &mut self.tab_up_since, Instant::now());
         }

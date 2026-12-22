@@ -130,5 +130,5 @@ Gtk.main()
 PY
 sleep 1
 fixture_consent &
-"$1" --ignored --exact platform::linux::tests::isolated_portal --nocapture
+"$1" --ignored --exact platform::tests::isolated_portal --nocapture
 SESSION

@@ -130,33 +130,6 @@ impl Cause for roomkit_auth::Error {
     }
 }
 
-#[cfg(target_os = "linux")]
-impl Cause for zbus::Error {
-    fn cause(&self) -> String {
-        match self {
-            // The description that follows the name comes from the other side.
-            Self::MethodError(name, ..) => name.to_string(),
-            Self::FDO(error) => zbus::DBusError::name(&**error).to_string(),
-            Self::InputOutput(error) | Self::Connection(error, _) => error.cause(),
-            other => variant(other),
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Cause for pipewire::stream::StreamState {
-    fn cause(&self) -> String {
-        format!("stream {}", variant(self))
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Cause for pipewire::Error {
-    fn cause(&self) -> String {
-        self.to_string()
-    }
-}
-
 // The text includes the address.
 #[cfg(not(target_os = "macos"))]
 impl Cause for reqwest::Error {
@@ -240,23 +213,5 @@ mod tests {
         };
         assert_eq!(failure(Some(503)), "openai · HTTP 503");
         assert_eq!(failure(None), "openai · no HTTP status");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_desktop_refusal_keeps_its_name_only() {
-        let refused = zbus::Error::from(zbus::fdo::Error::AccessDenied("private-text".into()));
-        assert_eq!(refused.cause(), "org.freedesktop.DBus.Error.AccessDenied");
-        assert_eq!(
-            zbus::Error::Handshake("private-text".into()).cause(),
-            "Handshake"
-        );
-        let address = "unix:path=/private-name".try_into().unwrap();
-        let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
-        let unreachable = zbus::Error::Connection(refused.into(), address);
-        assert!(unreachable.to_string().contains("private-name"));
-        assert_eq!(unreachable.cause(), "ConnectionRefused");
-        let lost = pipewire::stream::StreamState::Error("private-text".into());
-        assert_eq!(lost.cause(), "stream Error");
     }
 }
