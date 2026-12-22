@@ -44,19 +44,25 @@ impl App {
                 tr("Connect an agent"),
                 tr("Copy the configuration, then paste it into its MCP settings."),
             );
-            let [toggle, connect] = rows(ui, [(name, state), connect]);
-            let right = connect.right_center() - vec2(20., 17.);
-            let copy = rect(right.x - 96., right.y, 96., 34.);
+            let code = (
+                tr("Access code"),
+                tr("A new code turns away every agent that has the old one."),
+            );
+            let [toggle, connect, code] = rows(ui, [(name, state), connect, code]);
+            let last = |row: Rect| {
+                let right = row.right_center() - vec2(20., 17.);
+                rect(right.x - 128., right.y, 128., 34.)
+            };
             let word = if self.copied {
                 tr("Copied")
             } else {
                 tr("Copy")
             };
-            if button(ui, copy, word, Kind::Normal)
-                && let Some(settings) = crate::mcp::client_settings()
-            {
-                ui.ctx().copy_text(settings);
-                self.copied = true;
+            if button(ui, last(connect), word, Kind::Normal) {
+                self.notice = self.copy_agent_settings(ui.ctx()).err();
+            }
+            if button(ui, last(code), tr("New code"), Kind::Normal) {
+                self.notice = Some(self.renew_agent_code());
             }
             toggle
         } else {
@@ -71,17 +77,38 @@ impl App {
         ui.add_space(4.);
         paragraph(
             ui,
-            tr("The agent connects by itself. You have no command to run, and OSKV can stay open."),
+            tr(
+                "The agent connects by itself, with the access code of its configuration. OSKV refuses any other.",
+            ),
             SECONDARY,
         );
         ui.add_space(8.);
         paragraph(
             ui,
             tr(
-                "Any program on this computer can then send commands, and what an agent reads can mislead it. Keep Review every gesture on.",
+                "Keep the configuration private: any program that has its code can send commands. What an agent reads can mislead it, so keep Review every gesture on.",
             ),
             WARNING,
         );
+    }
+
+    fn copy_agent_settings(&mut self, ctx: &Context) -> Result<()> {
+        let code = match &self.profile {
+            Some(profile) => profile.agent_code()?,
+            None => crate::config::Secret::new("demo".into()),
+        };
+        let settings = crate::mcp::client_settings(&code);
+        ctx.copy_text(settings.ok_or("Cannot find where OSKV is installed.")?);
+        self.copied = true;
+        Ok(())
+    }
+
+    fn renew_agent_code(&mut self) -> &'static str {
+        self.copied = false;
+        match self.profile.as_ref().map(Profile::new_agent_code) {
+            Some(Err(error)) => error,
+            _ => "New code ready. Copy the configuration into your agents again.",
+        }
     }
 
     // The process of the agent reads the saved option before each command.

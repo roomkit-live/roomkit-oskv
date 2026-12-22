@@ -1,4 +1,5 @@
 //! Secrets never enter the preferences file, CLI arguments or diagnostics.
+mod agents;
 mod connections;
 mod store;
 mod whatsapp;

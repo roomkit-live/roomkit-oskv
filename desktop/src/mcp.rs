@@ -45,6 +45,9 @@ const LOOK_DESCRIPTION: &str = "Take a picture of the window in front on the use
     it stopped. The picture can show private information, so take one only when you need it.";
 const BAD_COMMAND: &str = "Give `command` a text within the length set by the schema.";
 const CANCELLED: &str = "Command cancelled.";
+/// Where an agent gives its access code. An argument would show up in the list
+/// of processes.
+const CODE: &str = "OSKV_MCP_CODE";
 const OFF: &str = "OSKV does not take commands from agents. Ask the user to open OSKV, turn on MCP in \
     its experimental settings and return to the bar. Then try again.";
 const CLOSED: &str = "OSKV is closed.";
@@ -118,7 +121,10 @@ impl Inbox {
     /// `poll` never reports that an agent has left.
     pub fn listen(profile: &Profile) -> Result<Self> {
         let (calls, mut inbox) = Self::new();
-        inbox._listener = Some(local::listen(&profile.path(local::FILE), calls)?);
+        // The user can copy the code as soon as OSKV listens.
+        profile.agent_code()?;
+        let path = profile.path(local::FILE);
+        inbox._listener = Some(local::listen(&path, profile.agent_check(), calls)?);
         Ok(inbox)
     }
 
@@ -160,9 +166,9 @@ impl Inbox {
 
 /// The block that most MCP clients take in their settings file. The agent then
 /// starts this executable by itself.
-pub fn client_settings() -> Option<String> {
+pub fn client_settings(code: &str) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    let server = json!({"command": exe.to_str()?, "args": ["mcp"]});
+    let server = json!({"command": exe.to_str()?, "args": ["mcp"], "env": {CODE: code}});
     serde_json::to_string_pretty(&json!({"mcpServers": {"oskv": server}})).ok()
 }
 
@@ -171,16 +177,22 @@ pub fn forward(call: Call) {
     match Profile::directory() {
         Ok(dir) => {
             crate::runtime().spawn(async move {
-                local::forward(&dir.join(local::FILE), call).await;
+                local::forward(&dir.join(local::FILE), given_code(), call).await;
             });
         }
         Err(reason) => call.finish(Err(reason)),
     }
 }
 
-// The user can turn the option on or off while the agent stays connected.
+fn given_code() -> String {
+    std::env::var(CODE).unwrap_or_default()
+}
+
+// The user can turn the option on or off, or change the code, while the agent
+// stays connected.
 fn allowed() -> Result<()> {
-    permission(&Profile::saved_preferences()?)
+    permission(&Profile::saved_preferences()?)?;
+    Profile::check_agent(&given_code())
 }
 
 fn permission(preferences: &Preferences) -> Result<()> {
@@ -522,6 +534,15 @@ mod tests {
         assert_eq!(refused.is_error, Some(true));
         assert!(text(&refused).contains("does not support"));
         drop(inbox);
+    }
+
+    #[test]
+    fn the_settings_to_copy_give_the_code_outside_the_arguments() {
+        let settings: Value = serde_json::from_str(&client_settings("secret").unwrap()).unwrap();
+        let server = &settings["mcpServers"]["oskv"];
+        assert_eq!(server["args"], json!(["mcp"]));
+        assert_eq!(server["env"], json!({CODE: "secret"}));
+        assert!(std::path::Path::new(server["command"].as_str().unwrap()).is_absolute());
     }
 
     #[tokio::test]

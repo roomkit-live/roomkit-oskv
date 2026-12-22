@@ -8,36 +8,39 @@ This feature is experimental and off by default.
 
 1. Set up a provider and desktop access in OSKV.
 2. Open **Settings → Experimental** and turn on **Control from an agent (MCP)**.
-3. Choose **Copy** next to **Connect an agent** and add the configuration to your agent, as below. You do this once.
+3. Choose **Copy** next to **Connect an agent** and add the configuration to your agent, as below. You do this once. It holds an access code, and OSKV refuses an agent without it.
 4. Choose **Done** to return to the bar. OSKV refuses commands while its settings are open.
 
 You have no command to run. The agent starts a small OSKV process by itself, and that process passes each command to the OSKV you have open. If OSKV is closed, the first command opens it, and it closes with the agent.
 
-Turn the option off to refuse every command. The agent can stay connected.
+Turn the option off to refuse every command. The agent can stay connected, and its code works again when you turn the option back on.
+
+To turn away every agent, for example after a code leaked, choose **New code**. Then copy the configuration again into the agents that you want to keep.
 
 ## Add it to your agent
 
-The configuration that you copy looks like this, with the path of your own copy of OSKV:
+The configuration that you copy looks like this, with the path of your own copy of OSKV and your own code:
 
 ```json
 {
   "mcpServers": {
     "oskv": {
       "command": "/Applications/OSKV.app/Contents/MacOS/OSKV",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": { "OSKV_MCP_CODE": "your code" }
     }
   }
 }
 ```
 
-If the file of your agent already has `mcpServers`, add only the `oskv` entry to it. Restart the agent, or reconnect its MCP servers.
+If the file of your agent already has `mcpServers`, add only the `oskv` entry to it. Restart the agent, or reconnect its MCP servers. Do not put this code in a file that you share or commit, such as the `.mcp.json` of a project.
 
 **Claude Desktop.** Paste it into `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, or `%APPDATA%\Claude\claude_desktop_config.json` on Windows.
 
-**Claude Code.** Paste it into `.mcp.json` at the root of a project, or add OSKV to all your projects from a terminal:
+**Claude Code.** Add OSKV to all your projects from a terminal:
 
 ```sh
-claude mcp add --scope user oskv -- /Applications/OSKV.app/Contents/MacOS/OSKV mcp
+claude mcp add --env OSKV_MCP_CODE="your code" --scope user oskv -- /Applications/OSKV.app/Contents/MacOS/OSKV mcp
 ```
 
 **Codex CLI.** Add this to `~/.codex/config.toml`. Its default limit is one minute, which is short for a command:
@@ -46,10 +49,11 @@ claude mcp add --scope user oskv -- /Applications/OSKV.app/Contents/MacOS/OSKV m
 [mcp_servers.oskv]
 command = "/Applications/OSKV.app/Contents/MacOS/OSKV"
 args = ["mcp"]
+env = { OSKV_MCP_CODE = "your code" }
 tool_timeout_sec = 600
 ```
 
-Another client needs the same two values: the path of OSKV as the command and `mcp` as its only argument. From a source checkout, the path is the one of the `oskv` launcher.
+Another client needs the same three values: the path of OSKV as the command, `mcp` as its only argument and the code in the environment variable `OSKV_MCP_CODE`. From a source checkout, the path is the one of the `oskv` launcher.
 
 ## What the agent receives
 
@@ -66,4 +70,4 @@ Another client needs the same two values: the path of OSKV as the command and `m
 
 ## Risks
 
-While the option is on and OSKV is open, any program that runs under your account can send commands, and OSKV carries them out with its own permissions. An agent can also be misled by what it reads. Keep **Review every gesture** on. See [Security](../SECURITY.md).
+Whoever has the access code and runs under your account can send commands, and OSKV carries them out with its own permissions. The code keeps out programs that you did not connect. It does not stop malicious software on your account, which can read the configuration of your agent. An agent can also be misled by what it reads. Keep **Review every gesture** on. See [Security](../SECURITY.md).

@@ -119,7 +119,10 @@ fn report_file(name: &str) -> impl FnOnce(std::io::Error) -> &'static str {
     logged(format!("settings · {name}"), FILE_ERROR)
 }
 
-fn read<T: DeserializeOwned>(dir: &Path, name: &str) -> std::result::Result<Option<T>, ()> {
+pub(super) fn read<T: DeserializeOwned>(
+    dir: &Path,
+    name: &str,
+) -> std::result::Result<Option<T>, ()> {
     match fs::read(dir.join(name)) {
         Ok(bytes) => serde_json::from_slice::<T>(&bytes)
             .map(Some)
@@ -132,7 +135,7 @@ fn read<T: DeserializeOwned>(dir: &Path, name: &str) -> std::result::Result<Opti
     }
 }
 
-fn write(dir: &Path, name: &str, settings: &impl Serialize) -> Result<()> {
+pub(super) fn write(dir: &Path, name: &str, settings: &impl Serialize) -> Result<()> {
     let tmp = dir.join(name).with_extension("tmp");
     let bytes = serde_json::to_vec(settings)
         .map_err(logged(format_args!("settings · {name}"), FILE_ERROR))?;

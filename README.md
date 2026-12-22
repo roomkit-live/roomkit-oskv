@@ -98,7 +98,7 @@ Source builds can answer a WhatsApp video call from your phone. This is experime
 
 ## Let an agent use OSKV
 
-Source builds can take commands in plain words from an AI agent such as Claude Code, through [MCP](https://modelcontextprotocol.io/). This is experimental and off by default. Turn on **Control from an agent (MCP)** in **Settings → Experimental**, copy the configuration shown there and add it to your agent once. The agent then connects by itself while OSKV stays open. The bar shows **Controlled by MCP** while a command runs, and only you can approve a gesture. See [how to add OSKV to your agent](docs/mcp.md) before you turn it on.
+Source builds can take commands in plain words from an AI agent such as Claude Code, through [MCP](https://modelcontextprotocol.io/). This is experimental and off by default. Turn on **Control from an agent (MCP)** in **Settings → Experimental**, copy the configuration and add it to your agent once. It holds an access code, and OSKV refuses an agent without it. The agent then connects by itself while OSKV stays open. The bar shows **Controlled by MCP** while a command runs, and only you can approve a gesture. See [how to add OSKV to your agent](docs/mcp.md) before you turn it on.
 
 ## Check model usage and cost
 

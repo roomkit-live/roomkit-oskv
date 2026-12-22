@@ -28,6 +28,9 @@ const PAUSE: Duration = Duration::from_millis(100);
 #[derive(Serialize, Deserialize)]
 struct Question {
     command: String,
+    /// The access code of the agent.
+    #[serde(default)]
+    code: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,8 +49,12 @@ impl Drop for Listener {
 }
 
 /// Take the commands that arrive at this path, in the profile that this process
-/// holds.
-pub(super) fn listen(path: &Path, calls: Sender<Call>) -> Result<Listener> {
+/// holds. `check` tells whether an agent gives the right code.
+pub(super) fn listen(
+    path: &Path,
+    check: impl Fn(&str) -> Result<()> + Clone + Send + Sync + 'static,
+    calls: Sender<Call>,
+) -> Result<Listener> {
     let _runtime = crate::runtime().enter();
     let mut door = Door::open(path).map_err(logged("mcp · listen", FAILED))?;
     Ok(Listener(tokio::spawn(async move {
@@ -55,7 +62,7 @@ pub(super) fn listen(path: &Path, calls: Sender<Call>) -> Result<Listener> {
         loop {
             match door.next().await {
                 Ok(stream) => {
-                    agents.spawn(serve(stream, calls.clone()));
+                    agents.spawn(serve(stream, check.clone(), calls.clone()));
                 }
                 Err(error) => {
                     note("mcp · accept", error.cause());
@@ -67,14 +74,26 @@ pub(super) fn listen(path: &Path, calls: Sender<Call>) -> Result<Listener> {
     })))
 }
 
-async fn serve(stream: impl AsyncRead + AsyncWrite, calls: Sender<Call>) {
+async fn serve(
+    stream: impl AsyncRead + AsyncWrite,
+    check: impl Fn(&str) -> Result<()>,
+    calls: Sender<Call>,
+) {
     let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read.take(MOST)).lines();
     let Ok(Some(line)) = lines.next_line().await else {
         return;
     };
-    let question = serde_json::from_str::<Question>(&line).ok();
-    let Some(command) = question.and_then(|question| accepted(&question.command)) else {
+    let Ok(Question { command, code }) = serde_json::from_str(&line) else {
+        return;
+    };
+    if let Err(reason) = check(&code) {
+        let outcome = Err(reason.into());
+        let journal = vec![];
+        let _ = send(&mut write, &Answer { outcome, journal }).await;
+        return;
+    }
+    let Some(command) = accepted(&command) else {
         return;
     };
     let (call, Pending { outcome, journal }) = Call::new(command);
@@ -91,9 +110,13 @@ async fn serve(stream: impl AsyncRead + AsyncWrite, calls: Sender<Call>) {
 }
 
 /// Let the OSKV that is open run this command.
-pub(super) async fn forward(path: &Path, mut call: Call) {
+pub(super) async fn forward(path: &Path, code: String, mut call: Call) {
+    let question = Question {
+        command: call.command.clone(),
+        code,
+    };
     let answer = tokio::select! {
-        answer = ask(path, &call.command) => answer,
+        answer = ask(path, &question) => answer,
         () = call.reply.closed() => return,
     };
     let Answer { outcome, journal } = answer.unwrap_or_else(|reason| Answer {
@@ -106,7 +129,7 @@ pub(super) async fn forward(path: &Path, mut call: Call) {
     let _ = call.reply.send(outcome);
 }
 
-async fn ask(path: &Path, command: &str) -> Result<Answer> {
+async fn ask(path: &Path, question: &Question) -> Result<Answer> {
     let mut attempts = 1;
     let stream = loop {
         match connect(path).await {
@@ -117,8 +140,7 @@ async fn ask(path: &Path, command: &str) -> Result<Answer> {
         sleep(PAUSE).await;
     };
     let (read, mut write) = tokio::io::split(stream);
-    let command = command.to_owned();
-    send(&mut write, &Question { command })
+    send(&mut write, question)
         .await
         .map_err(logged("mcp · send", SILENT))?;
     // OSKV closes the connection without an answer when it quits.
@@ -227,7 +249,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(FILE);
             let (calls, mut inbox) = Inbox::new();
-            inbox._listener = Some(listen(&path, calls).unwrap());
+            inbox._listener = Some(listen(&path, check, calls).unwrap());
             Self {
                 path,
                 inbox,
@@ -246,10 +268,18 @@ mod tests {
         }
     }
 
+    fn check(code: &str) -> Result<()> {
+        (code == "right").then_some(()).ok_or("Wrong code.")
+    }
+
     fn send_to(path: &Path, command: &str) -> Pending {
+        send_with("right", path, command)
+    }
+
+    fn send_with(code: &str, path: &Path, command: &str) -> Pending {
         let (call, pending) = Call::new(command.into());
-        let path = path.to_owned();
-        crate::runtime().spawn(async move { forward(&path, call).await });
+        let (path, code) = (path.to_owned(), code.to_owned());
+        crate::runtime().spawn(async move { forward(&path, code, call).await });
         pending
     }
 
@@ -299,14 +329,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_whole_command_reaches_the_window() {
+    fn only_a_whole_command_with_the_right_code_reaches_the_window() {
         crate::runtime().block_on(async {
             let mut desk = Desk::open();
+            for code in ["", "wrong"] {
+                let refused = send_with(code, &desk.path, "Open the note");
+                assert_eq!(refused.outcome.await, Ok(Err("Wrong code.".into())));
+            }
             let long = "é".repeat(crate::planner::COMMAND_LIMIT + 1);
             for line in [
                 "hello".to_owned(),
-                r#"{"command":" "}"#.to_owned(),
-                format!(r#"{{"command":"{long}"}}"#),
+                r#"{"command":" ","code":"right"}"#.to_owned(),
+                format!(r#"{{"command":"{long}","code":"right"}}"#),
                 "x".repeat(MOST as usize + 1),
             ] {
                 let mut stream = connect(&desk.path).await.unwrap();
@@ -331,7 +365,7 @@ mod tests {
             drop(inbox);
             sleep(PAUSE).await;
             let (calls, mut again) = Inbox::new();
-            again._listener = Some(listen(&path, calls).unwrap());
+            again._listener = Some(listen(&path, check, calls).unwrap());
             assert!(connect(&path).await.is_ok());
             #[cfg(unix)]
             {
