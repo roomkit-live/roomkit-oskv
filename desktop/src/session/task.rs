@@ -4,6 +4,7 @@ use super::{
     Event, FOCUS, Outcome, PostInput, Progress, STOP, Step, Worker, foreground,
     pending::PendingInput,
     progress::{self, Stuck},
+    reaction::Reaction,
     require_front,
 };
 use crate::{
@@ -24,8 +25,12 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc::Receiver,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+// How long an application can take to react. A plan on the image from before its
+// reaction would cost a whole request.
+const REACTION: Duration = Duration::from_millis(600);
 
 pub(super) struct Task<'a> {
     pub worker: &'a Worker,
@@ -48,6 +53,10 @@ pub(super) struct Task<'a> {
     pub expected: Option<i32>,
     pub fence: Option<Instant>,
     pub dispatched: Option<PostInput>,
+    // The last gesture, until the model hears that nothing changed after it.
+    pub reaction: Option<Reaction>,
+    // How often in a row a wait ended on the same screen.
+    pub waits: usize,
     pub after_quit: bool,
     // The image before the gesture that the model marked as the last of the
     // request.
@@ -113,6 +122,8 @@ impl<'a> Task<'a> {
             expected: None,
             fence: None,
             dispatched: None,
+            reaction: None,
+            waits: 0,
             after_quit: false,
             finishing: None,
         }
@@ -137,6 +148,7 @@ impl<'a> Task<'a> {
             if self.finished(&frame) {
                 return Ok(Outcome::Reply(crate::i18n::tr(FINISHED).to_owned()));
             }
+            self.record_reaction(&frame);
             self.accept_follow_up(pid)?;
             let (frame, decision, streamed) = self.decide(frame, prepared.take())?;
             if self.log.round == 1 {
@@ -198,7 +210,15 @@ impl<'a> Task<'a> {
             return Ok(None);
         };
         let Some(watch) = self.sheet_watch.take() else {
-            return self.worker.post_input(self.video, wait).map(Some);
+            let mut frame = self.worker.post_input(self.video, wait)?;
+            let until = Instant::now() + REACTION;
+            let quiet = |frame: &Frame| self.reaction.as_ref().is_some_and(|r| r.missing(frame));
+            while quiet(&frame) && Instant::now() < until {
+                self.worker.check()?;
+                let after = frame.started + Duration::from_millis(1);
+                frame = self.video.after_input(after)?;
+            }
+            return Ok(Some(frame));
         };
         let (frame, result) = self.worker.verify_sheet(self.video, watch, wait.after)?;
         self.model.record_sheet_result(result);
@@ -254,6 +274,17 @@ impl<'a> Task<'a> {
             self.telemetry.mark("close.observed");
             self.log.trace(format_args!("close_observed"));
         }
+    }
+
+    // The model sees one image at a time, so it cannot tell by itself that a
+    // gesture changed nothing. It would send it again, or wait for its effect.
+    fn record_reaction(&mut self, frame: &Frame) {
+        let Some(last) = self.reaction.take().filter(|last| last.missing(frame)) else {
+            return;
+        };
+        self.model.record_no_reaction(&last.action);
+        self.telemetry.mark("input.no_reaction");
+        self.log.trace(format_args!("no_reaction"));
     }
 
     // Whether the gestures the model marked as its last end the request,
@@ -341,7 +372,7 @@ impl<'a> Task<'a> {
 
     // Returns early when the model must plan again. True when every gesture
     // was sent and none asked for approval.
-    fn act(&mut self, frame: &Frame, proposal: Proposal) -> Result<bool> {
+    fn act(&mut self, frame: &Arc<Frame>, proposal: Proposal) -> Result<bool> {
         let actions = proposal.actions.as_slice();
         // A spoken correction may have arrived during inference. Discard
         // the old scroll before moving the pointer or requesting approval.

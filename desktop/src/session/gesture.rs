@@ -5,6 +5,7 @@ use super::{
     effects::QuitState,
     foreground,
     pending::PendingInput,
+    reaction::{self, Reaction},
     require_front,
     task::{Proposal, Task},
 };
@@ -17,13 +18,13 @@ use crate::{
     platform,
 };
 use std::{
-    sync::mpsc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
 pub(super) struct Gesture<'a> {
     // The image that the model planned on.
-    frame: &'a Frame,
+    frame: &'a Arc<Frame>,
     action: &'a Action,
     id: &'a str,
     index: usize,
@@ -84,7 +85,7 @@ impl Gesture<'_> {
 impl Task<'_> {
     pub fn classify<'a>(
         &self,
-        frame: &'a Frame,
+        frame: &'a Arc<Frame>,
         proposal: &'a Proposal,
         index: usize,
     ) -> Result<Gesture<'a>> {
@@ -189,21 +190,27 @@ impl Task<'_> {
         self.progress.observe(frame)?;
         let until = Instant::now() + Duration::from_millis(1500);
         let mut after = frame.started;
-        loop {
+        let shown = loop {
             self.worker.check()?;
             require_front(frame.pid)?;
             let fence = after + Duration::from_millis(1);
             let next = self.video.latest(frame.pid, Some(fence))?;
             after = next.started;
             if self.progress.observe(&next)? || Instant::now() >= until {
-                break;
+                break next;
             }
-        }
+        };
         self.telemetry.mark("observed");
         let sent = self.sent;
         self.log.trace(format_args!("observed sent={sent}"));
         self.replan(frame.pid, after);
-        self.model.record(action);
+        if reaction::unchanged(frame, &shown, action) {
+            self.waits += 1;
+            self.model.record_wait(self.waits);
+        } else {
+            self.waits = 0;
+            self.model.record(action);
+        }
         Ok(())
     }
 
@@ -332,6 +339,7 @@ impl Task<'_> {
         // Retry budgets belong to a proposed input. A later, different
         // target must not inherit stale observations from this one.
         self.pending = PendingInput::default();
+        self.waits = 0;
         Ok(receipt)
     }
 
@@ -366,6 +374,11 @@ impl Task<'_> {
             self.closing = Some((frame.pid, window.map(|w| w.id)));
         }
         self.model.record(action);
+        // After an approval, never suggest another way to the same effect.
+        self.reaction = (!gesture.sensitive).then(|| Reaction {
+            before: frame.clone(),
+            action: action.clone(),
+        });
         if let Some(label) = gesture.label.as_ref().filter(|_| gesture.sensitive) {
             self.model.record_confirmation(label);
             if let Some(Control::Sheet { window, .. }) = gesture.control {

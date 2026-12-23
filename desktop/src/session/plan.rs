@@ -27,7 +27,7 @@ const ROW: u32 = 20;
 // The most columns of a row that focus borders can change.
 const SIDES: usize = 16;
 // Enough for a caret, as in a review.
-const TOLERANCE: usize = REVIEW_TOLERANCE as usize;
+pub(super) const TOLERANCE: usize = REVIEW_TOLERANCE as usize;
 
 /// Why the later steps of a plan are not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl Stop {
 
 // Pixels in this area that differ outside OSKV's own windows. Both images have
 // the same size. Most lines are identical, so compare their bytes first.
-fn changes<'a>(
+pub(super) fn changes<'a>(
     before: &'a Screen,
     now: &'a Screen,
     columns: Range<u32>,
@@ -207,6 +207,7 @@ impl Task<'_> {
             .trace(format_args!("plan_stop sent={sent} of={total} why={why:?}"));
         // Nothing to say about a plan that was sent in full.
         if sent < total {
+            self.reaction = None;
             self.model.record_plan_stop(sent, total, why.reason());
         }
         Ok(None)
