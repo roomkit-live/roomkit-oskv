@@ -9,6 +9,7 @@
 - When something fails, OSKV now writes the technical cause on its error output, for example a refused screen share or a timeout, even without the debug launcher. The lines start with `OSKV failure` and hold no private content.
 - A model reply that OSKV cannot use no longer stops the task at once with “Unexpected response”. OSKV tells the model what was wrong and asks again, twice at most. If that fails, the message says that nothing more was sent and what to try. A reply that marks a deletion, a discard or a message in an unclear way still stops.
 - OSKV now tells the model when a gesture or a wait changed nothing on the screen. A model could press the same key or look at the same screen until OSKV paused, for example when Spotlight opened with an earlier search and no results.
+- When a model goes round in circles, OSKV still withholds the repeated gesture, but it now lets the model try another way or say what blocks it before it pauses with “Repeated gestures return to the same screen”.
 - Asking OSKV to hang up while an approval is on screen could be missed with Claude Haiku 5.5, because its answer was cut before the end. OSKV now leaves it enough room.
 - When a model proposes several gestures in one reply, a typed command now follows up to three of them and checks the screen in between. A voice command takes the first one.
 - After you approve a closure or a deletion, OSKV no longer asks the model to doubt a result that the screen shows.

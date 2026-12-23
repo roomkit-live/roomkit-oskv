@@ -168,7 +168,8 @@ impl Task<'_> {
             }
         }
         // The plan as a whole is one attempt, like a sequence of clicks.
-        if !self.check_progress(planned, &actions)? {
+        let sensitive = proposals.iter().any(|p| p.request.is_some());
+        if !self.check_progress(planned, &actions, sensitive)? {
             self.replan(planned.pid, Instant::now());
             return Ok(None);
         }

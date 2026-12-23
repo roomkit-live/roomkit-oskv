@@ -383,7 +383,10 @@ impl<'a> Task<'a> {
             return Ok(false);
         }
         // Both record a refusal for the model, so the order matters.
-        if !self.check_arguments(frame, &proposal)? || !self.check_progress(frame, actions)? {
+        let sensitive = proposal.request.is_some();
+        if !self.check_arguments(frame, &proposal)?
+            || !self.check_progress(frame, actions, sensitive)?
+        {
             self.replan(frame.pid, Instant::now());
             return Ok(false);
         }
@@ -444,7 +447,12 @@ impl<'a> Task<'a> {
 
     // False if the gestures repeat what was already tried. Keeps the step to
     // record once they are sent.
-    pub fn check_progress(&mut self, frame: &Frame, actions: &[Action]) -> Result<bool> {
+    pub fn check_progress(
+        &mut self,
+        frame: &Frame,
+        actions: &[Action],
+        sensitive: bool,
+    ) -> Result<bool> {
         self.step = None;
         if actions == [Action::Observe] {
             return Ok(true);
@@ -455,6 +463,12 @@ impl<'a> Task<'a> {
                 self.pending.refreshes += 1;
                 self.log.trace(format_args!("replan reason=ScrollReversal"));
                 self.model.record_scroll_reversal();
+                return Ok(false);
+            }
+            Err(stuck) if self.progress.withhold(stuck, sensitive) => {
+                self.log.trace(format_args!("replan reason={stuck:?}"));
+                self.telemetry.mark("input.withheld");
+                self.model.record_repetition();
                 return Ok(false);
             }
             Err(stuck) => {

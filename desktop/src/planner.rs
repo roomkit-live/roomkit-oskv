@@ -193,6 +193,10 @@ impl Planner {
             self.history.push(entry);
         }
     }
+    /// The proposal repeats inputs that led back to the same screen.
+    pub fn record_repetition(&mut self) {
+        self.history.push("Your last proposal was not sent: it repeats inputs that led back to this same screen. Do not propose it again. Try another way, or stop and tell the user what you see and what blocks you.".into());
+    }
     /// Nothing visible changed after a gesture that was sent.
     pub fn record_no_reaction(&mut self, action: &Action) {
         let expected = match action {
@@ -1168,6 +1172,7 @@ mod tests {
         model.record_scroll_reversal();
         model.record_refusal(Refusal::Effect);
         model.record_left_out(2);
+        model.record_repetition();
         let screen = RgbImage::new(16, 16);
         for partial in [false, true] {
             let request = model.context(&screen, partial).unwrap();
@@ -1186,6 +1191,7 @@ mod tests {
                 "Another scroll reversal was withheld. No input sent.",
                 "Your last reply was refused. None of it was sent. effect and target",
                 "The last 2 of them were not sent.",
+                "Your last proposal was not sent: it repeats",
                 "still open with a modal dialog",
                 "Discard game",
                 "separately for approval",

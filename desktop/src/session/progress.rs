@@ -10,6 +10,8 @@ use std::{
 const HISTORY: usize = 16;
 const IDLE: &str = "Paused. No visible change for 30 seconds.";
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often in one task the model can look for another way after a repetition.
+const OTHER_WAYS: u8 = 2;
 
 /// Why the next gestures would not make progress.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +126,7 @@ impl Step {
 pub(crate) struct Progress {
     steps: VecDeque<Step>,
     waiting: VecDeque<(View, Instant)>,
+    withheld: u8,
 }
 
 impl Progress {
@@ -132,6 +135,18 @@ impl Progress {
         if let Some(last) = self.steps.back_mut() {
             last.scroll = None;
         }
+        self.withheld = 0;
+    }
+
+    /// Whether the model can choose something else instead of a repetition,
+    /// which is never sent. It may know what blocks it, and say so. A new answer
+    /// to a sensitive proposal could lose its approval.
+    pub(crate) fn withhold(&mut self, stuck: Stuck, sensitive: bool) -> bool {
+        let another = matches!(stuck, Stuck::Loop | Stuck::Stalled)
+            && !sensitive
+            && self.withheld < OTHER_WAYS;
+        self.withheld += u8::from(another);
+        another
     }
 
     fn next_scroll(&self, frame: &Frame, actions: &[Action]) -> Result<Option<Scroll>, Stuck> {
@@ -397,6 +412,22 @@ mod tests {
             track.input(&frame(0), &[click(x)]).unwrap();
         }
         assert_eq!(track.input(&frame(0), &[click(80)]), Err(Stuck::Stalled));
+    }
+
+    #[test]
+    fn the_model_can_choose_another_way_twice_but_never_for_a_sensitive_gesture() {
+        let mut track = Progress::default();
+        for stuck in [Stuck::Loop, Stuck::Stalled] {
+            assert!(!track.withhold(stuck, true));
+            assert!(!track.withhold(Stuck::ScrollReversal, false));
+            assert!(track.withhold(stuck, false));
+        }
+        assert!(!track.withhold(Stuck::Loop, false));
+        // Gestures in between do not give more tries, but the person does.
+        track.input(&frame(1), &[click(50)]).unwrap();
+        assert!(!track.withhold(Stuck::Loop, false));
+        track.new_instruction();
+        assert!(track.withhold(Stuck::Loop, false));
     }
 
     #[test]
