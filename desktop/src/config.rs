@@ -182,14 +182,18 @@ pub struct Preferences {
     pub model: String,
     pub effort: Effort,
     pub telemetry: bool,
-    /// The `finish` variant of docs/benchmark.md, for typed commands: the
-    /// model can mark a gesture as its last. No setting shows it yet.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// The `finish` variant of docs/benchmark.md: the model can mark a gesture
+    /// as its last. No setting shows it. Like `plan`, it is only written to the
+    /// file when it differs from the default.
+    #[serde(skip_serializing_if = "is_on")]
     pub finish: bool,
-    /// The `plan` variants: the most steps of a plan, 0 for none. Typed
-    /// commands only. No setting shows it either.
-    #[serde(skip_serializing_if = "is_zero")]
+    /// The most steps of a plan, 0 for none. No setting shows it either.
+    #[serde(skip_serializing_if = "is_default_plan")]
     pub plan: u8,
+    /// `finish` and `plan` apply to spoken commands too. Turned on in the
+    /// experimental settings.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quick_voice: bool,
     #[serde(skip_serializing_if = "WhatsApp::is_unused")]
     pub whatsapp: WhatsApp,
     /// Turned on in the experimental settings. Off, `oskv mcp` refuses every
@@ -203,8 +207,12 @@ pub struct Preferences {
     #[serde(flatten)]
     pub(crate) extra: serde_json::Map<String, serde_json::Value>,
 }
-fn is_zero(n: &u8) -> bool {
-    *n == 0
+const PLAN: u8 = 3;
+fn is_on(option: &bool) -> bool {
+    *option
+}
+fn is_default_plan(steps: &u8) -> bool {
+    *steps == PLAN
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -214,8 +222,9 @@ impl Default for Preferences {
             model: crate::providers::DEFAULT_MODEL.into(),
             effort: Effort::default(),
             telemetry: false,
-            finish: false,
-            plan: 0,
+            finish: true,
+            plan: PLAN,
+            quick_voice: false,
             whatsapp: WhatsApp::default(),
             mcp: false,
             connections: Connections::default(),
@@ -342,18 +351,21 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn the_planner_variants_are_off_unless_written_and_leave_other_files_alone() {
-        let off = serde_json::to_value(Preferences::default()).unwrap();
-        assert!(off.get("finish").is_none() && off.get("plan").is_none());
-        let on: Preferences = serde_json::from_str(r#"{"finish":true,"plan":3}"#).unwrap();
-        assert!(on.finish && on.plan == 3);
-        let saved = serde_json::to_value(&on).unwrap();
-        assert_eq!(
-            (&saved["finish"], &saved["plan"]),
-            (&true.into(), &3.into())
-        );
+    fn the_planner_variants_are_on_unless_the_file_says_otherwise() {
+        let on = serde_json::to_value(Preferences::default()).unwrap();
+        for name in ["finish", "plan", "quick_voice"] {
+            assert!(on.get(name).is_none(), "{name}");
+        }
         let old: Preferences = serde_json::from_str(r#"{"instructions":"Concise"}"#).unwrap();
-        assert!(!old.finish && old.plan == 0);
+        assert!(old.finish && old.plan == 3 && !old.quick_voice);
+        // A value that differs from the default survives the next save.
+        let file = serde_json::json!({ "finish": false, "plan": 0, "quick_voice": true });
+        let off: Preferences = serde_json::from_value(file.clone()).unwrap();
+        assert!(!off.finish && off.plan == 0 && off.quick_voice);
+        let saved = serde_json::to_value(&off).unwrap();
+        for name in ["finish", "plan", "quick_voice"] {
+            assert_eq!(saved[name], file[name], "{name}");
+        }
     }
     #[test]
     fn older_preferences_default_to_the_same_model_and_reject_keys_in_model_ids() {

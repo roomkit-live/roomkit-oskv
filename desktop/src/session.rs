@@ -65,6 +65,7 @@ pub struct Job {
     updates: Sender<String>,
     commit: Option<Sender<()>>,
     cancelled: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -76,10 +77,12 @@ impl Job {
         let (tx, events) = mpsc::channel();
         let (updates, incoming) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
+        let speaking = Arc::new(AtomicBool::new(false));
         let worker = Worker {
             tx,
             incoming,
             cancelled: cancelled.clone(),
+            speaking: speaking.clone(),
         };
         thread::spawn(move || {
             let result = run(&worker);
@@ -91,6 +94,7 @@ impl Job {
             events,
             updates,
             cancelled,
+            speaking,
             commit: None,
         }
     }
@@ -98,6 +102,13 @@ impl Job {
         // The UI retains the follow-up until this writer acknowledges it.
         // If it already finished, the ordinary next-turn path owns it.
         let _ = self.updates.send(text.to_owned());
+    }
+    /// Whether the person is saying something. A task that was typed does not
+    /// listen. Call it after `follow_up`, so that the worker that no longer
+    /// sees speech finds the words.
+    pub fn hear(&self, speaking: bool) {
+        self.speaking
+            .store(self.spoken && speaking, Ordering::Release);
     }
     pub fn check_hang_up(
         &self,
@@ -183,8 +194,12 @@ struct Worker {
     tx: Sender<Event>,
     incoming: Receiver<String>,
     cancelled: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
 }
 impl Worker {
+    fn speaking(&self) -> bool {
+        self.speaking.load(Ordering::Acquire)
+    }
     fn incorporate(&self, model: &mut Planner) -> Result<bool> {
         let mut updated = false;
         for text in self.incoming.try_iter() {
@@ -385,6 +400,19 @@ mod tests {
             assert!(matches!(job.events.recv(), Ok(Event::Incorporated(text)) if text == expected));
         }
         assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
+    }
+    // Speech stops the later gestures of a reply, until its words arrive.
+    #[test]
+    fn a_spoken_task_hears_the_person_and_a_typed_one_does_not() {
+        let mut job = Job::demo("Test".into());
+        let heard = |job: &Job| job.speaking.load(Ordering::Acquire);
+        job.hear(true);
+        assert!(!heard(&job));
+        job.spoken = true;
+        job.hear(true);
+        assert!(heard(&job));
+        job.hear(false);
+        assert!(!heard(&job));
     }
     // The UI keeps every unacknowledged segment for the next turn, in order.
     #[test]

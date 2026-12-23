@@ -65,7 +65,7 @@ impl App {
         }
         self.hold_call();
         let trace = self.command_trace().turn("text");
-        self.submit(Command::Text(call.command.clone(), trace));
+        self.submit(Command::Agent(call.command.clone(), trace));
         self.turn.caller = Some(call);
     }
 

@@ -14,6 +14,8 @@ impl App {
         if platform::DESKTOP_CONTROL {
             ui.add_space(24.);
             self.mcp_option(ui);
+            ui.add_space(24.);
+            self.voice_option(ui);
         }
     }
 
@@ -92,6 +94,24 @@ impl App {
         );
     }
 
+    fn voice_option(&mut self, ui: &mut Ui) {
+        let name = tr("Faster voice commands");
+        let on = self.preferences.quick_voice;
+        let state = tr("Several gestures per model reply, as for typed commands.");
+        let [toggle] = rows(ui, [(name, state)]);
+        if switch(ui, toggle, name, on) {
+            self.notice = self.set_quick_voice(!on).err();
+        }
+        ui.add_space(4.);
+        paragraph(
+            ui,
+            tr(
+                "OSKV stops a series of gestures when it hears you speak. It cannot take back a gesture that it already sent.",
+            ),
+            SECONDARY,
+        );
+    }
+
     fn copy_agent_settings(&mut self, ctx: &Context) -> Result<()> {
         let code = match &self.profile {
             Some(profile) => profile.agent_code()?,
@@ -109,6 +129,25 @@ impl App {
             Some(Err(error)) => error,
             _ => "New code ready. Copy the configuration into your agents again.",
         }
+    }
+
+    fn set_quick_voice(&mut self, on: bool) -> Result<()> {
+        let mut preferences = self.preferences.clone();
+        preferences.quick_voice = on;
+        if let Some(profile) = &self.profile {
+            profile.save_preferences(&preferences)?;
+        }
+        self.preferences = preferences;
+        // A call keeps the settings it started with, and a telemetry file names
+        // those it was opened with.
+        let session = crate::providers::Session::new(&self.preferences);
+        if let Some(call) = &mut self.call.dictation {
+            call.provider = session;
+        }
+        if self.recording.active() {
+            self.recording = crate::telemetry::Recording::open(true, self.telemetry_config())?;
+        }
+        Ok(())
     }
 
     // The process of the agent reads the saved option before each command.
@@ -163,6 +202,19 @@ mod tests {
         settings.opted_in = true;
         app.change_whatsapp(settings);
         assert!(menu(&mut app).contains(&whatsapp));
+    }
+
+    #[test]
+    fn faster_voice_is_off_by_default_and_applies_to_the_call_in_progress() {
+        let mut app = App::initialize(None, Page::Experimental, None, None);
+        let (dictation, _tx) = crate::dictation::Conversation::test_input(0);
+        app.call.dictation = Some(dictation);
+        assert!(!app.telemetry_config().quick_voice);
+        for on in [true, false] {
+            app.set_quick_voice(on).unwrap();
+            assert_eq!(app.telemetry_config().quick_voice, on);
+            assert_eq!(app.provider_session().preferences().quick_voice, on);
+        }
     }
 
     #[test]

@@ -227,6 +227,7 @@ impl App {
             review: self.review,
             finish: self.preferences.finish,
             plan: self.preferences.plan,
+            quick_voice: self.preferences.quick_voice,
         }
     }
     fn command_trace(&self) -> crate::telemetry::Trace {
@@ -321,6 +322,9 @@ impl App {
         self.poll_phone();
         self.resume_call();
         self.poll_mic(ctx);
+        if let Some(job) = &self.turn.job {
+            job.hear(self.speaking());
+        }
         if self.turn.job.is_none() && !self.speaking() && self.call.phone.is_none() {
             self.video = None;
         }

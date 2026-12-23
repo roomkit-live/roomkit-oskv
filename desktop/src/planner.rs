@@ -31,6 +31,8 @@ pub enum Command {
         trace: crate::telemetry::Trace,
     },
     Text(String, crate::telemetry::Trace),
+    /// Typed by an agent, which only gets the reply.
+    Agent(String, crate::telemetry::Trace),
 }
 impl Command {
     pub fn spoken(&self) -> bool {
@@ -38,7 +40,19 @@ impl Command {
     }
     pub fn trace(&self) -> crate::telemetry::Trace {
         match self {
-            Self::Transcript { trace, .. } | Self::Text(_, trace) => trace.clone(),
+            Self::Transcript { trace, .. } | Self::Text(_, trace) | Self::Agent(_, trace) => {
+                trace.clone()
+            }
+        }
+    }
+    // Whether the model can mark its last gesture, and the most steps it can
+    // plan. An agent needs a reply that says what the screen shows, so the
+    // model always looks at it once more.
+    fn shortcuts(&self, preferences: &crate::config::Preferences) -> (bool, u8) {
+        match self {
+            Self::Transcript { .. } if !preferences.quick_voice => (false, 0),
+            Self::Agent(..) => (false, preferences.plan),
+            _ => (preferences.finish, preferences.plan),
         }
     }
 }
@@ -130,7 +144,9 @@ impl Planner {
                 dialogue,
                 ..
             } => (true, text, receipts, dialogue),
-            Command::Text(text, _) => (false, text, vec![], String::new()),
+            Command::Text(text, _) | Command::Agent(text, _) => {
+                (false, text, vec![], String::new())
+            }
         };
         Self {
             trace,
@@ -149,6 +165,7 @@ impl Planner {
     pub fn configured(command: Command, session: &providers::Session) -> Result<Self> {
         let client = session.planner()?;
         let preferences = session.preferences();
+        let (finish, plan) = command.shortcuts(preferences);
         timing!(
             "OSKV planner · model={} provider={}",
             client.provider.dyn_model_name(),
@@ -156,24 +173,20 @@ impl Planner {
         );
         Ok(Self::new(client, command)
             .with_preferences(preferences.instructions.clone())
-            .with_finish(preferences.finish)
-            .with_plan(preferences.plan)
+            .with_finish(finish)
+            .with_plan(plan)
             .with_secrets(session.secrets()))
     }
     pub fn with_preferences(mut self, preferences: String) -> Self {
         self.preferences = preferences;
         self
     }
-    /// Typed commands only: a spoken correction can arrive while the last
-    /// gesture runs, and only another request would read it.
     pub fn with_finish(mut self, finish: bool) -> Self {
-        self.finish = finish && !self.voice;
+        self.finish = finish;
         self
     }
-    /// Typed commands only, until the voice variants are measured: a preview
-    /// may start one step of a plan at most.
     pub fn with_plan(mut self, steps: u8) -> Self {
-        self.plan = if self.voice { 0 } else { steps.min(PLAN_MAX) };
+        self.plan = steps.min(PLAN_MAX);
         self
     }
     /// The model learns the names of these secrets, where each one can be used,
@@ -390,12 +403,19 @@ impl Planner {
                 ))),
             ],
         ));
-        let mut rules = if self.plan > 0 {
+        // Words can still change the request, so a preview is one gesture, and
+        // never the last one.
+        let (finish, plan) = if partial {
+            (false, 0)
+        } else {
+            (self.finish, self.plan)
+        };
+        let mut rules = if plan > 0 {
             PROMPT.replace(ONE_STEP, SEVERAL_STEPS)
         } else {
             PROMPT.to_owned()
         };
-        let mut tools = tools(self.voice && !partial, self.finish, self.plan);
+        let mut tools = tools(self.voice && !partial, finish, plan);
         // A preview prepares nothing that needs an approval.
         if let Some(secrets) = self.secrets.as_ref().filter(|_| !partial) {
             rules = rules.replace(NO_SECRETS, SOME_SECRETS);
@@ -1595,28 +1615,49 @@ mod tests {
     }
 
     #[test]
-    fn voice_never_offers_last() {
-        let mock = Arc::new(MockAiProvider::new(MockAiProviderOptions::default()));
-        let client = || providers::Client::new(mock.clone(), crate::usage::Access::Api);
+    fn an_agent_gets_a_last_look_and_voice_needs_its_setting() {
+        let mut preferences = crate::config::Preferences::default();
         let spoken = Command::Transcript {
             text: "click".into(),
             receipts: vec![],
             dialogue: String::new(),
             trace: Default::default(),
         };
-        let spoken = Planner::new(client(), spoken)
-            .with_finish(true)
-            .with_plan(3);
-        assert_eq!((spoken.finish, spoken.plan), (false, 0));
         let typed = Command::Text("click".into(), Default::default());
-        let typed = Planner::new(client(), typed)
-            .with_finish(true)
-            .with_plan(99);
-        assert_eq!((typed.finish, typed.plan), (true, PLAN_MAX));
-        let context = typed.context(&RgbImage::new(20, 20), false).unwrap();
-        let prompt = context.system_prompt.unwrap();
-        assert!(prompt.contains(SEVERAL_STEPS) && !prompt.contains(ONE_STEP));
-        assert!(context.tools.iter().any(|tool| tool.name == PLAN));
+        let agent = Command::Agent("click".into(), Default::default());
+        assert_eq!(typed.shortcuts(&preferences), (true, 3));
+        assert_eq!(agent.shortcuts(&preferences), (false, 3));
+        assert_eq!(spoken.shortcuts(&preferences), (false, 0));
+        preferences.quick_voice = true;
+        assert_eq!(spoken.shortcuts(&preferences), (true, 3));
+        assert_eq!(agent.shortcuts(&preferences), (false, 3));
+        (preferences.finish, preferences.plan) = (false, 0);
+        assert_eq!(spoken.shortcuts(&preferences), (false, 0));
+        assert_eq!(typed.shortcuts(&preferences), (false, 0));
+    }
+
+    #[test]
+    fn a_preview_offers_one_gesture_that_ends_nothing() {
+        let mock = Arc::new(MockAiProvider::new(MockAiProviderOptions::default()));
+        let client = providers::Client::new(mock, crate::usage::Access::Api);
+        let spoken = Command::Transcript {
+            text: "click".into(),
+            receipts: vec![],
+            dialogue: String::new(),
+            trace: Default::default(),
+        };
+        let model = Planner::new(client, spoken).with_finish(true).with_plan(99);
+        assert_eq!((model.finish, model.plan), (true, PLAN_MAX));
+        for partial in [true, false] {
+            let context = model.context(&RgbImage::new(20, 20), partial).unwrap();
+            let prompt = context.system_prompt.unwrap();
+            assert_eq!(prompt.contains(SEVERAL_STEPS), !partial);
+            assert_eq!(prompt.contains(ONE_STEP), partial);
+            let offered = |name| context.tools.iter().find(|tool| tool.name == name);
+            assert_eq!(offered(PLAN).is_some(), !partial);
+            let click = &offered("click").unwrap().parameters["properties"];
+            assert_eq!(click.get("last").is_some(), !partial);
+        }
     }
 
     #[test]

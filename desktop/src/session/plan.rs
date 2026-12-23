@@ -42,6 +42,8 @@ enum Stop {
     Moving,
     /// A later target is no longer where the model saw it.
     Target,
+    /// What the person says can change the later steps.
+    Speech,
 }
 
 impl Stop {
@@ -53,6 +55,7 @@ impl Stop {
             Self::Layout => "plan.stop.layout",
             Self::Moving => "plan.stop.moving",
             Self::Target => "plan.stop.target",
+            Self::Speech => "plan.stop.speech",
         }
     }
     fn reason(self) -> &'static str {
@@ -63,6 +66,7 @@ impl Stop {
             Self::Layout => "a dialog or another page appeared.",
             Self::Moving => "the screen kept changing.",
             Self::Target => "the next target moved or changed.",
+            Self::Speech => "the user started speaking.",
         }
     }
 }
@@ -176,6 +180,9 @@ impl Task<'_> {
         let mut current = planned.clone();
         for (index, proposal) in proposals.iter().enumerate() {
             self.worker.check()?;
+            if index > 0 && self.interrupted()? {
+                return self.stop_plan(index, total, Stop::Speech);
+            }
             if index > 0 && target_moved(&planned.screen, &current.screen, &actions[index]) {
                 return self.stop_plan(index, total, Stop::Target);
             }

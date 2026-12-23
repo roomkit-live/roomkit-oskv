@@ -145,7 +145,7 @@ impl<'a> Task<'a> {
             self.record_closure(&frame);
             self.worker.check()?;
             require_front(pid)?;
-            if self.finished(&frame) {
+            if self.finished(&frame)? {
                 return Ok(Outcome::Reply(crate::i18n::tr(FINISHED).to_owned()));
             }
             self.record_reaction(&frame);
@@ -290,19 +290,31 @@ impl<'a> Task<'a> {
 
     // Whether the gestures the model marked as its last end the request,
     // without another model call. See `progress::finished`.
-    fn finished(&mut self, frame: &Frame) -> bool {
+    fn finished(&mut self, frame: &Frame) -> Result<bool> {
         let Some(planned) = self.finishing.take() else {
-            return false;
+            return Ok(false);
         };
-        // Only typed requests get here, and a follow-up to one is the next
-        // request, with or without `last`.
-        if !progress::finished(&planned, frame) {
-            return false;
+        if !progress::finished(&planned, frame) || self.interrupted()? {
+            return Ok(false);
         }
         self.telemetry.mark("job.finish");
         self.log
             .trace(format_args!("finish frame={}", frame.number));
-        true
+        Ok(true)
+    }
+
+    /// Whether the person spoke since the last reply of the model, which only
+    /// another request can take into account.
+    pub fn interrupted(&mut self) -> Result<bool> {
+        // In this order: the words arrive before the speech ends.
+        if self.worker.speaking() {
+            return Ok(true);
+        }
+        let heard = self.worker.incorporate(self.model)?;
+        if heard {
+            self.progress.new_instruction();
+        }
+        Ok(heard)
     }
 
     fn accept_follow_up(&mut self, pid: i32) -> Result<()> {
@@ -482,5 +494,46 @@ impl<'a> Task<'a> {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{frames::LiveScreen, planner::Command};
+    use std::sync::{atomic::AtomicBool, mpsc};
+
+    // What was said after the last reply of the model, by its end or not yet.
+    #[test]
+    fn speech_during_a_gesture_leaves_the_rest_to_another_request() {
+        let provider = Arc::new(roomkit_ai::MockAiProvider::new(Default::default()));
+        let client = crate::providers::Client::new(provider, crate::usage::Access::Api);
+        let command = Command::Transcript {
+            text: "Type Ada, then Paul".into(),
+            receipts: vec![],
+            dialogue: String::new(),
+            trace: Default::default(),
+        };
+        let mut model = Planner::new(client, command);
+        let video = LiveScreen::produce(|| Ok(None));
+        let (reader, telemetry) = (video.reader(), Trace::default());
+        let (tx, events) = mpsc::channel();
+        let (say, incoming) = mpsc::channel();
+        let speaking = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            tx,
+            incoming,
+            cancelled: Default::default(),
+            speaking: speaking.clone(),
+        };
+        let mut task = Task::new(&worker, &mut model, &reader, &telemetry, false);
+        assert_eq!(task.interrupted(), Ok(false));
+        speaking.store(true, Ordering::Release);
+        assert_eq!(task.interrupted(), Ok(true));
+        say.send("No, Pierre".to_owned()).unwrap();
+        speaking.store(false, Ordering::Release);
+        assert_eq!(task.interrupted(), Ok(true));
+        assert!(matches!(events.try_recv(), Ok(Event::Incorporated(text)) if text == "No, Pierre"));
+        assert_eq!(task.interrupted(), Ok(false));
     }
 }

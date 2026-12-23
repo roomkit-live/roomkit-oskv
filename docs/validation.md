@@ -43,6 +43,17 @@ Check the approval prompt on GNOME with a mock form that has a recipient, a draf
 
 To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` that holds an invalid `oskv/preferences.json`. The panel must show its path and the bar must refuse to send. Correct the file and choose **Read again**. Damage `providers.json` and choose **Reset**. Verify that a copy remains, the other file is unchanged and **Providers and keys** opens.
 
+## Faster voice commands
+
+Open a local form with a few text fields and a button that shows how often it was pressed. Turn on **Faster voice commands** in **Settings → Experimental**, turn off **Review every gesture** and turn on local telemetry.
+
+- Ask for two fields and the button in one sentence. Expect one press of the button.
+- Ask for three fields, and say another value for the last one while the first is being typed. The later gestures should wait, and the last field should hold the new value.
+- Say “stop” during a series. Nothing more should be sent.
+- Correct yourself before the end of a sentence. Only the corrected value should be typed.
+
+`python3 scripts/telemetry.py --timeline` shows `plan.stop.speech` when speech stopped a series. Repeat with the setting off to compare the times.
+
 ## WhatsApp calls
 
 `cargo test --locked whatsapp_offers -- --ignored` asks WhatsApp for a pairing code and links nothing. The other tests replace the phone and the network.

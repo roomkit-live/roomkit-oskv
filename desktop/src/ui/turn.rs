@@ -66,7 +66,7 @@ impl App {
         let spoken = command.spoken();
         let mut job = if self.demo() {
             Job::demo(match command {
-                Command::Text(label, _) => label,
+                Command::Text(label, _) | Command::Agent(label, _) => label,
                 _ => tr("Try approval").into(),
             })
         } else if !self.controls_desktop() {

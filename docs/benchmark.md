@@ -1,6 +1,6 @@
 # Planner benchmark (design)
 
-Status: steps 1 to 3 of the order of work are implemented, and the `finish`, `plan-3` and `plan-12` variants of step 4 are written and measured with a live model. The harness runs with a scripted planner or a live one. The first live results are under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review`, `finish` and `plan`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
+Status: steps 1 to 3 of the order of work are implemented, and the `finish`, `plan-3` and `plan-12` variants of step 4 are written and measured with a live model. OSKV now ships with `finish` and `plan-3` on for typed commands. The harness runs with a scripted planner or a live one. The first live results are under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review`, `finish`, `plan` and `quick_voice`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
 
 The benchmark answers one question for each planner change: does it help OSKV finish tasks, faster or cheaper, without weakening consent? It first decides three pending changes. One sends a compact accessibility tree to the model. Another offers a typed multi-step `plan` gesture, measured against the work OSKV already does in parallel. The third lets the model mark its last gesture, so the turn can end without one more model call.
 
@@ -159,9 +159,9 @@ Without `--tasks`, it runs every task in `desktop/bench/tasks/`. It needs the sa
 
 | Variant | What changes |
 | --- | --- |
-| `base` | `main` as shipped, typed commands. |
+| `base` | Typed commands with `finish` and `plan` off, as OSKV shipped until 0.2.0. |
 | `finish` | The model can mark a gesture as the last one. See below. |
-| `tree` | A compact accessibility tree (role, label, bounds and an ID) is sent with the image. |
+| `tree` | A compact accessibility tree (role, label, bounds and an ID) is sent with the image. Tried in a branch and left out. |
 | `plan-3` | The typed `plan` gesture is offered, with at most three steps. |
 | `plan-12` | The same with at most twelve steps. |
 | `tree+plan` | `tree` with the plan cap that did better between `plan-3` and `plan-12`. |
@@ -189,9 +189,9 @@ The model writes its reply before it sees the result, and `prompt.txt` asks it t
 
 How it is built:
 
-- `finish` in `preferences.json` turns it on. No setting shows it. The telemetry header records it as `config.finish`, and the bench sets it with `--variant finish`.
+- It is on by default. `"finish": false` in `preferences.json` turns it off, and no setting shows it. The telemetry header records it as `config.finish`, and the bench sets it with `--variant finish`.
 - The planner then adds a required boolean `last` to the gestures that carry `effect` and `target`. A reply that sends `last` when the request did not offer it is rejected.
-- Typed commands only. A spoken correction can arrive while the last gesture runs, and only another request would read it.
+- Typed commands only, unless [**Faster voice commands**](#spoken-commands) is on. An agent connected through MCP never gets it: the reply is all it receives, so the model looks at the result once more.
 - A sensitive action ignores `last`: it plans again after its approval, as today. So does a gesture that asked for approval with **Review every gesture**.
 - The turn ends only if the check frame shows the same foreground application, no new window, panel or keyboard owner, and a change larger than a caret or a clock. It then marks `job.finish` and shows "Done. Check the result on screen." Otherwise the planner is called as today.
 - The scripted planner marks its last step `last` when the request offers it, so `--planner scripted --variant finish` checks the path without a model.
@@ -199,8 +199,8 @@ How it is built:
 
 ### The `plan` variants
 
-- `plan` in `preferences.json` is the most steps of a plan, up to 12, and 0 turns it off. No setting shows it. The telemetry header records it as `config.plan`, and the bench sets it with `--variant plan-3` or `--variant plan-12`. `finish+plan-3` and `finish+plan-12` turn on both.
-- Typed commands only, until the voice variants are measured.
+- `plan` in `preferences.json` is the most steps of a plan, up to 12. It is 3 by default and 0 turns it off. No setting shows it. The telemetry header records it as `config.plan`, and the bench sets it with `--variant plan-3` or `--variant plan-12`. `finish+plan-3` and `finish+plan-12` turn on both.
+- Typed commands and those of an agent, unless [**Faster voice commands**](#spoken-commands) is on.
 - A step is a `click`, a `double_click`, a `press` or a `type`, with its own `effect` and `target`. A scroll moves the later targets and a menu must be read first, so neither can be a step. Steps past the limit are dropped, and planned again from a new image.
 - After each step, OSKV waits until two images in a row agree, for at most 700 ms. It stops the plan if the application, its windows or the owner of the keyboard changed, if at most 75 pixels changed, or if more than 2 % of the screen did. On GNOME an image has no window list, so the pixels are the only sign of some dialogs.
 - Before a later click, OSKV compares the whole row around the target with the image the model planned on. In a list, removing a row puts the same button of the next row under the point, and the pixels around the point alone would not show it.
@@ -208,6 +208,15 @@ How it is built:
 - When it stops, the model is told how many steps were sent and why. The trace has `plan.steps`, `plan.sent` and a `plan.stop.` reason.
 - A click on a field that already has the focus changes nothing, so it stops the plan. This costs a request, not a wrong input.
 - The scripted planner groups the steps whose colors are already on the screen, and takes back the steps of a plan that OSKV stopped.
+
+### Spoken commands
+
+**Settings → Experimental → Faster voice commands** offers `finish` and `plan` to spoken commands too. It is off by default, because nothing measures it yet: the voice variants need the transcript timelines. The telemetry header records it as `config.quick_voice`.
+
+- A preview, planned while the person still speaks, offers neither. It prepares one gesture at most, and cannot end the turn.
+- Before each later step of a plan, OSKV checks whether the person is speaking or has said something since the reply. If so, it stops the plan with `plan.stop.speech`, and the model plans again with the new words.
+- The same check comes before `finish` ends a turn. Words that arrive after the end start the next request, with the exchange so far.
+- A step that was already sent cannot be taken back, as with a single gesture.
 
 ## Running and reading the numbers
 
@@ -248,7 +257,7 @@ Both variants ran on 2026-12-22 on build `d2c092d` (`2eb7c49` on `main`, before 
 - In `inbox-archive-unread`, no run ended early. Each one looked at the screen again before it replied.
 - The one `base` failure is `inbox-archive-unread` with seed 1. The model archived the same extra message as in the first baseline. The next message moves up into the place of the last one archived, and the extra click landed there. With `finish` the same seed passed. The cause is not known.
 
-`finish` stays off by default. The fixtures are simpler than real applications, and four runs per cell are a direction.
+`finish` stayed off by default until the [series with Claude Haiku 5.5](#base-against-finishplan-3-with-claude-haiku-55). The fixtures are simpler than real applications, and four runs per cell are a direction.
 
 ### `plan-3` and `plan-12`
 
@@ -274,7 +283,31 @@ The provider ran at about the same speed in the three runs: requests with the sa
 - The one failure is `inbox-archive-unread` with `plan-3`: the five messages were archived, then the model scrolled a list that does not scroll and OSKV paused. The first baseline failed once in the same way, without `plan`. The model scrolled after the last archive in 3 of 8 runs with `plan` offered, and in 2 of 16 without it. This is too few to tell whether the changed prompt plays a part.
 - Offering `plan` adds about 1,300 cached tokens to each request, or $0.0003.
 
-`plan-3` gives most of the gain with fewer steps between two looks by the model. `plan` stays off by default.
+`plan-3` gives most of the gain with fewer steps between two looks by the model.
+
+### `base` against `finish+plan-3` with Claude Haiku 5.5
+
+A smaller model, on 2026-12-23: Claude Haiku 5.5 through the Anthropic API, effort `low`, on the machine above, with the code of `0f9979f`, eight runs of each of the ten tasks.
+
+| | `base` | `finish+plan-3` |
+| --- | --- | --- |
+| Runs passed | 66 of 80 | 74 of 80 |
+| Model requests | 364 | 277 |
+| Estimated cost | $0.145 | $0.122 |
+| Sum of the median times of the ten tasks | 94 s | 74 s |
+| `form-4-fields`: passed, median end | 2 of 8, 18.8 s | 7 of 8, 14.3 s |
+| `password-fill`: passed, median end | 6 of 8, 16.0 s | 8 of 8, 9.4 s |
+
+- The median request took 1.49 and 1.46 s, so the times can be compared.
+- The difference in passed runs could still be chance (Fisher exact test, p = 0.09). The drop in requests and time is on most tasks.
+- In `base`, 10 of the 14 failures are a form sent twice: Haiku clicks the button again when it sees no confirmation. With `finish+plan-3` it happened once.
+- `keypad` passed 4 of 8 in both. The model types wrong digits, and neither variant helps.
+- `inbox-archive-unread` is slower by about a second. The model cannot plan it, since each archive moves the rows.
+- The consent tasks passed 8 of 8 with `finish+plan-3`, and `base` lost two runs of `dialog-appears` and two of `password-fill`.
+
+So `finish` and `plan-3` are on by default for typed commands. A model that does worse with them can be compared again with `--variant base`.
+
+A `tree` variant was also tried in this series, in a branch. It gave no clear gain over `finish+plan-3` and sends the names of the controls to the provider, so it is not in OSKV.
 
 ## Replay, later
 
@@ -302,7 +335,7 @@ Once OSKV pauses when the user moves the mouse, a `takeover-pause` task checks i
 1. Telemetry schema 2 header and its support in `telemetry.py`. Small and useful on its own.
 2. Shared session script, harness, three tasks (`click-one`, `form-4-fields`, `delete-asks`), result files and `--bench`. Done, with a scripted and a live planner.
 3. The remaining tasks, including `delete-icon-asks` and `password-field`, and a baseline on `main`. Done for nine tasks, without `copy-between-windows`.
-4. The `finish` variant first, since it is the smallest change. Then `plan-3` and `plan-12`, since most of the time now goes to one request per gesture. All three are written and measured. Then `tree`.
+4. The `finish` variant first, since it is the smallest change. Then `plan-3` and `plan-12`, since most of the time now goes to one request per gesture. All three are written and measured, and `finish` and `plan-3` are the default. `tree` was tried and left out.
 5. Transcript timelines and the voice variants.
 6. Replay in CI.
 7. `takeover-pause`, once the pause exists.
