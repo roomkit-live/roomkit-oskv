@@ -13,7 +13,7 @@ use roomkit::voice::{
 };
 use roomkit_ai::{AiContext, AiProvider, DynAiProvider, FinishReason, ModelInfo, ProviderError};
 use roomkit_auth::Model;
-use roomkit_providers_anthropic::{Anthropic, AnthropicConfig};
+use roomkit_providers_anthropic::{Anthropic, AnthropicConfig, set_single_tool_call};
 use roomkit_providers_gemini::{Gemini, GeminiConfig};
 use roomkit_providers_local_audio::LocalMicSource;
 #[cfg(target_os = "macos")]
@@ -72,6 +72,8 @@ impl Client {
     pub fn prepare(&self, context: &mut AiContext) {
         context.reasoning_effort = self.effort.request();
         set_strict_tools(context, true);
+        // OSKV refuses a reply with two calls. Each provider reads its own option.
+        set_single_tool_call(context, true);
     }
 }
 

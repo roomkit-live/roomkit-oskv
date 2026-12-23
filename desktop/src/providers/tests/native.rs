@@ -62,6 +62,9 @@ fn replay(
         assert!(body.contains("double_click"));
         assert!(body.contains("Open this folder"));
         assert!(!body.contains("fixture-key"));
+        // Gemini has no such option.
+        let single = body.contains(r#""disable_parallel_tool_use":true"#);
+        assert_eq!(single, post == "POST /v1/messages");
     });
     let cards = crate::runtime()
         .block_on(local(&profile).list_models())

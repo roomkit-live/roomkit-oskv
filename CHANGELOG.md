@@ -7,6 +7,7 @@
 - The microphone of the computer closes while WhatsApp or an agent is in control, so nothing said near it joins their requests. A call or a command no longer has to wait until you hang up a microphone that only listens. It comes back after the command of an agent, and stays closed after a WhatsApp call.
 - On a Mac, the check for deletions and messages also reads check boxes, tabs, pop-ups, text fields, menu titles and Dock icons, as on Linux and Windows.
 - When something fails, OSKV now writes the technical cause on its error output, for example a refused screen share or a timeout, even without the debug launcher. The lines start with `OSKV failure` and hold no private content.
+- Claude models no longer stop a task by proposing two gestures at once. OSKV now asks them for one gesture per reply, as it does with OpenAI. This happened often with Claude Haiku 5.5.
 - OSKV types a text of more than 1,000 characters in several parts. It stopped with “This gesture is unsupported”.
 - On macOS, stopping a long text with a click on the bar no longer reports a keyboard failure or asks you to release keys.
 - On macOS, **Repair** now reinstalls the private voice runtime when the voice test fails with complete files. **Retry** kept the damaged runtime and failed again.
