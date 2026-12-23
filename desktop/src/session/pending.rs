@@ -50,6 +50,16 @@ impl PendingInput {
         Ok(())
     }
 
+    // A secret that has no place to go yet. The model can click its field, or
+    // tell the user what is missing.
+    pub fn replan_secret(&mut self, why: &'static str) -> Result<()> {
+        if self.refusals >= ANSWERS {
+            return Err(why);
+        }
+        self.refusals += 1;
+        Ok(())
+    }
+
     pub fn check(&self, action: &Action, sensitive: bool) -> Result<()> {
         if self.needs_confirmation && !sensitive && action != &Action::Observe {
             return Err(crate::action::STALE);

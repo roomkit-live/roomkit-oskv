@@ -266,7 +266,10 @@ impl ActionExt for Action {
         self.uses_button() || matches!(self, Self::Move { .. })
     }
     fn control(&self, screen: &Screen) -> Option<Control> {
-        if matches!(self, Self::Type { .. } | Self::Press { .. }) {
+        if matches!(
+            self,
+            Self::Type { .. } | Self::Press { .. } | Self::Fill { .. }
+        ) {
             return Some(Control::Keyboard {
                 owner: screen.keyboard_owner,
             });
@@ -313,6 +316,7 @@ impl ActionExt for Action {
             ),
             Self::Press { key } => format!("{} {key}", tr("Press")),
             Self::Type { text } => format!("{} “{text}”", tr("Type")),
+            Self::Fill { secret } => format!("{} {secret}", tr("Fill in")),
             Self::Observe => tr("Refresh screen").into(),
         }
     }

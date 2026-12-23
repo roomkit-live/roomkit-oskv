@@ -386,6 +386,7 @@ impl<'a> Task<'a> {
         // Both record a refusal for the model, so the order matters.
         let sensitive = proposal.request.is_some();
         if !self.check_arguments(frame, &proposal)?
+            || !self.check_secret(frame.pid, actions)?
             || !self.check_progress(frame, actions, sensitive)?
         {
             self.replan(frame.pid, Instant::now());

@@ -481,5 +481,18 @@
   "WhatsApp locked this account. Open WhatsApp on the phone.": "WhatsApp a verrouillé ce compte. Ouvrez WhatsApp sur le téléphone.",
   "Another program uses this WhatsApp link. Close it, then try again.": "Un autre programme utilise cette liaison WhatsApp. Fermez-le, puis réessayez.",
   "whatsapp phone video call remote link qr number screen": "whatsapp téléphone vidéo appel distance associer code qr numéro écran",
-  "Keep this computer awake and unlocked to answer.": "Gardez cet ordinateur actif et déverrouillé pour répondre."
+  "Keep this computer awake and unlocked to answer.": "Gardez cet ordinateur actif et déverrouillé pour répondre.",
+  "Fill in": "Remplir",
+  "in": "dans",
+  "This field does not hide what is typed. No secret was filled in.": "Ce champ ne masque pas la saisie. Aucun secret n’a été rempli.",
+  "This secret is not allowed in this application.": "Ce secret n’est pas autorisé dans cette application.",
+  "The secret could not be read. Unlock your keychain or 1Password, then try again.": "Impossible de lire le secret. Déverrouillez le trousseau ou 1Password, puis réessayez.",
+  "This secret has several lines or is too long. OSKV cannot type it. No input sent.": "Ce secret a plusieurs lignes ou est trop long. OSKV ne peut pas le saisir. Aucun geste envoyé.",
+  "No saved secret. See oskv secrets --help.": "Aucun secret enregistré. Voir oskv secrets --help.",
+  "Name an application with --app.": "Indiquez une application avec --app.",
+  "Enter one line of at most 1024 bytes.": "Saisissez une seule ligne de 1024 octets au plus.",
+  "Saved. OSKV asks you before each use, from its next command.": "Enregistré. OSKV vous demandera avant chaque utilisation, dès sa prochaine commande.",
+  "There is no such secret.": "Ce secret n’existe pas.",
+  "Removed from OSKV, but its value may still be in the keychain.": "Retiré d’OSKV, mais sa valeur est peut-être encore dans le trousseau.",
+  "Removed.": "Retiré."
 }

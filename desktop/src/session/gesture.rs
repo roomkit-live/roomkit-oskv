@@ -17,6 +17,7 @@ use crate::{
     frames::Frame,
     platform,
 };
+use roomkit_tools_secrets::SecretValue;
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -39,6 +40,8 @@ pub(super) struct Gesture<'a> {
     consequential: bool,
     // Read from the desktop once the application has the keyboard.
     control: Option<Control>,
+    // Read after the approval.
+    secret: Option<SecretValue>,
 }
 
 impl Gesture<'_> {
@@ -93,11 +96,14 @@ impl Task<'_> {
         let action = &proposal.actions[index];
         let multi = proposal.actions.len() > 1;
         let (observed, name) = Observed::settle_named(action);
-        let sensitive = request.is_some() || observed.is_some();
+        // A secret needs the same care, in a field with nothing to report.
+        let fills = matches!(action, Action::Fill { .. });
+        let sensitive = fills || request.is_some() || observed.is_some();
         // An unread control needs an approval for the exact screen it
         // was read on. It is otherwise an ordinary gesture that the
         // model may repeat or plan again.
-        let consequential = request.is_some() || observed.is_some_and(|o| o != Observed::Unread);
+        let consequential =
+            fills || request.is_some() || observed.is_some_and(|o| o != Observed::Unread);
         self.pending.check(action, sensitive)?;
         if consequential
             && (multi
@@ -113,7 +119,10 @@ impl Task<'_> {
             ));
             return Err("A sensitive action must be proposed separately.");
         }
-        let label = review_label(action, self.review, request, observed)?;
+        let label = match action {
+            Action::Fill { secret } => Some(self.secret_label(frame.pid, secret, observed)?),
+            _ => review_label(action, self.review, request, observed)?,
+        };
         timing!(
             "OSKV +{} ms · gesture · job={} round={} index={} kind={} point={:?} review={} sensitive={sensitive} observed={observed:?}",
             self.log.start.elapsed().as_millis(),
@@ -136,6 +145,7 @@ impl Task<'_> {
             sensitive,
             consequential,
             control: None,
+            secret: None,
         })
     }
 
@@ -155,6 +165,9 @@ impl Task<'_> {
         {
             return Ok(false);
         }
+        if let Action::Fill { secret } = gesture.action {
+            gesture.secret = Some(self.read_secret(pid, secret)?);
+        }
         let validate = self.telemetry.stage("validate");
         if gesture.label.is_none()
             && let Some(point) = gesture.action.point()
@@ -172,7 +185,7 @@ impl Task<'_> {
             return Err("Gesture already handled. No further input sent.");
         }
         drop(validate);
-        let receipt = self.dispatch(&gesture)?;
+        let receipt = self.dispatch(&mut gesture)?;
         if receipt == InputReceipt::QuitRequested {
             self.wait_for_exit(&gesture)?;
             return Ok(false);
@@ -310,7 +323,7 @@ impl Task<'_> {
         }
     }
 
-    fn dispatch(&mut self, gesture: &Gesture) -> Result<InputReceipt> {
+    fn dispatch(&mut self, gesture: &mut Gesture) -> Result<InputReceipt> {
         let span = self.telemetry.stage("dispatch");
         self.log.trace(format_args!("dispatch"));
         let (reply, rx) = mpsc::channel();
@@ -318,6 +331,7 @@ impl Task<'_> {
             action: gesture.action.clone(),
             control: gesture.control,
             observed: gesture.observed,
+            secret: gesture.secret.take(),
             name: gesture.name.clone(),
             pid: gesture.frame.pid,
             first_in_call: gesture.index == 0,

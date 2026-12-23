@@ -22,6 +22,7 @@ use roomkit_providers_openai::{OpenAi, OpenAiApi, OpenAiConfig, TokenSource, set
 #[cfg(not(target_os = "macos"))]
 use roomkit_providers_transcribe_cpp::{TranscribeCppSttOptions, TranscribeCppSttProvider};
 
+use roomkit_tools_secrets::SecretVault;
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,
@@ -84,6 +85,8 @@ impl Client {
 pub struct Session {
     preferences: Preferences,
     client: OnceLock<Result<Client>>,
+    #[cfg(test)]
+    secrets: Option<Arc<SecretVault>>,
 }
 
 impl Session {
@@ -91,11 +94,22 @@ impl Session {
         Arc::new(Self {
             preferences: preferences.clone(),
             client: OnceLock::new(),
+            #[cfg(test)]
+            secrets: None,
         })
     }
 
     pub fn preferences(&self) -> &Preferences {
         &self.preferences
+    }
+
+    /// The secrets that the model can name, as saved when this task starts. A
+    /// test never reads those of the person who runs it.
+    pub fn secrets(&self) -> Option<Arc<SecretVault>> {
+        #[cfg(test)]
+        return self.secrets.clone();
+        #[cfg(not(test))]
+        crate::secrets::load()
     }
 
     pub fn planner(&self) -> Result<Client> {
@@ -109,10 +123,15 @@ impl Session {
     /// A session whose planner was built by the test, so no key is read from
     /// the keychain.
     #[cfg(all(test, target_os = "linux"))]
-    pub fn with_client(preferences: &Preferences, client: Client) -> Arc<Self> {
+    pub fn with_client(
+        preferences: &Preferences,
+        client: Client,
+        secrets: Option<Arc<SecretVault>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             preferences: preferences.clone(),
             client: OnceLock::from(Ok(client)),
+            secrets,
         })
     }
 }

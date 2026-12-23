@@ -76,7 +76,7 @@ impl Refusal {
 /// The name of a gesture as OSKV knows it. An unknown name is text from the
 /// model, so it stays out of the telemetry and the error output.
 pub fn known(name: &str) -> Option<&'static str> {
-    const OTHERS: [&str; 2] = [super::PLAN, super::HANG_UP];
+    const OTHERS: [&str; 3] = [super::PLAN, super::HANG_UP, super::FILL];
     let gestures = catalog().iter().map(|tool| tool.definition().name.as_str());
     gestures.chain(OTHERS).find(|known| *known == name)
 }

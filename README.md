@@ -96,6 +96,20 @@ Source builds can answer a WhatsApp video call from your phone. This is experime
 - Say “stop” or “wait” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
 - Voice context covers up to eight recent successful exchanges, including the full replies shown. Details visible only on a previous screen may need to be checked again. Muting or hanging up clears this context. Local preferences and saved connections persist.
 
+## Let OSKV fill in a password
+
+Source builds can fill in a password that the model never sees. Save it from a terminal, with the exact name of the application where it can be used:
+
+```sh
+./oskv secrets add portal --app "Google Chrome" --label "Client portal"
+```
+
+OSKV asks for the value and keeps it in the system keychain. To read it from 1Password instead, install its `op` command, turn on the integration with the desktop application, and add `--1password op://Private/Portal`. Then ask, for example, “sign in to the client portal with my saved password”.
+
+OSKV asks you before each use, even if you turned full review off, and shows the name of the secret and of the application. It reads the value after you approve and types it only while the keyboard is in a field that hides its text. Chrome does not report such fields by default on Linux, so OSKV fills in nothing there.
+
+Your model provider receives the names that you gave to your secrets, their references and the names of their applications, never the values. OSKV checks the application, not the web site: look at the address before you approve. `./oskv secrets` lists what you saved and `./oskv secrets remove portal` removes it.
+
 ## Let an agent use OSKV
 
 Source builds can take commands in plain words from an AI agent such as Claude Code, through [MCP](https://modelcontextprotocol.io/). This is experimental and off by default. Turn on **Control from an agent (MCP)** in **Settings → Experimental**, copy the configuration and add it to your agent once. It holds an access code, and OSKV refuses an agent without it. The agent then connects by itself while OSKV stays open. The bar shows **Controlled by MCP** while a command runs, and only you can approve a gesture. See [how to add OSKV to your agent](docs/mcp.md) before you turn it on.

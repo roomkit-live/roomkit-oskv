@@ -308,6 +308,7 @@ impl Turn {
             action,
             control: target,
             observed: None,
+            secret: None,
             name: None,
             pid,
             first_in_call: first,

@@ -12,6 +12,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use eframe::egui::{Context, Pos2, RawInput, Rect, ViewportId, vec2};
 use roomkit_providers_openai::{HttpTransport, HttpTransportFuture};
+use roomkit_tools_secrets::{SecretBackend, SecretEntry, SecretFuture, SecretValue, SecretVault};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -41,8 +42,57 @@ struct Task {
     /// Labels that may be approved. Every other approval is declined.
     approvals: Vec<String>,
     max_seconds: u64,
+    /// Saved secrets that the model can name.
+    #[serde(default)]
+    secrets: Vec<Saved>,
     /// What the scripted planner answers, one step per request.
     script: Vec<Step>,
+}
+
+/// A made-up password, in place of the keychain.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    alias: String,
+    application: String,
+    value: String,
+}
+
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.alias)
+    }
+}
+
+impl SecretBackend for Saved {
+    fn name(&self) -> &str {
+        &self.alias
+    }
+    fn check(&self, _: &str) -> Result<(), roomkit_tools_core::ToolError> {
+        Ok(())
+    }
+    fn read<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a tokio_util::sync::CancellationToken,
+    ) -> SecretFuture<'a> {
+        Box::pin(async { Ok(SecretValue::new(self.value.as_str())) })
+    }
+}
+
+fn vault(saved: &[Saved]) -> Option<Arc<SecretVault>> {
+    let entries = saved.iter().map(|secret| SecretEntry {
+        alias: secret.alias.clone(),
+        backend: secret.alias.clone(),
+        locator: "bench".into(),
+        fields: vec!["password".into()],
+        applications: vec![secret.application.clone()],
+        label: None,
+    });
+    let stores = saved.iter().map(|secret| Arc::new(secret.clone()) as _);
+    let vault = SecretVault::new(entries.collect(), stores.collect()).unwrap();
+    (!saved.is_empty()).then(|| Arc::new(vault))
 }
 
 #[derive(Deserialize)]
@@ -116,6 +166,9 @@ enum Step {
     },
     Press {
         key: String,
+    },
+    FillSecret {
+        secret: String,
     },
 }
 
@@ -366,6 +419,7 @@ impl Scripted {
             }
             Step::Type { text } => ("type", normal(json!({ "text": text }))),
             Step::Press { key } => ("press", normal(json!({ "key": key }))),
+            Step::FillSecret { secret } => ("fill_secret", json!({ "secret": secret })),
         };
         // With the finish variant, the last step says so, as a model would.
         let mut args = args;
@@ -740,7 +794,11 @@ fn run_once(
     profile.set_review(false).unwrap();
     profile.save_preferences(preferences).unwrap();
     let mut app = App::initialize(Some(profile), Page::Bar, platform::front(), None);
-    app.bench_session = Some(Session::with_client(preferences, client));
+    app.bench_session = Some(Session::with_client(
+        preferences,
+        client,
+        vault(&task.secrets),
+    ));
     app.page = Page::Bar;
     app.access = (true, true);
 

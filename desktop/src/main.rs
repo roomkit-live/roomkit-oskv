@@ -34,6 +34,7 @@ mod mcp;
 mod planner;
 mod platform;
 mod providers;
+mod secrets;
 mod session;
 mod speech_setup;
 mod telemetry;
@@ -77,6 +78,11 @@ fn linux_and_windows_use_the_real_profile_unless_demo_is_explicit() {
 fn main() -> ExitCode {
     std::sync::LazyLock::force(&timings::START);
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if let [command, args @ ..] = args.as_slice()
+        && command == "secrets"
+    {
+        return secrets::command(args);
+    }
     // Only the person who sets up the agent can let it see the screen.
     let screenshots = args == ["mcp", "--screenshots"];
     if args.len() > 1 && !screenshots {
@@ -122,7 +128,7 @@ fn main() -> ExitCode {
         }
         arg => {
             println!(
-                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv about       About and feedback\n  oskv mcp         For an agent to start. Add --screenshots to let it see the\n                   window in front\n  oskv demo        Try the bar without network, microphone or real input"
+                "OSKV · Voice assistant\n\n  oskv             Open the bar\n  oskv settings    Providers, models, keys, permissions and personalization\n  oskv setup-voice Install and verify optional local speech\n  oskv check-voice Test local speech offline without the microphone\n  oskv secrets     Passwords that a model can use without reading them\n  oskv about       About and feedback\n  oskv mcp         For an agent to start. Add --screenshots to let it see the\n                   window in front\n  oskv demo        Try the bar without network, microphone or real input"
             );
             return if matches!(arg, Some("--help" | "-h")) {
                 ExitCode::SUCCESS

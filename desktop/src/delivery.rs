@@ -9,6 +9,7 @@ use crate::{
     session::FOCUS,
     telemetry::Trace,
 };
+use roomkit_tools_secrets::SecretValue;
 use std::{
     sync::mpsc::Sender,
     time::{Duration, Instant},
@@ -37,6 +38,8 @@ pub struct Request {
     pub action: Action,
     pub control: Option<Control>,
     pub observed: Option<Observed>,
+    /// The value to type for [`Action::Fill`]. It exists only until it is sent.
+    pub secret: Option<SecretValue>,
     /// The control under a click, as the application names it.
     pub name: Option<String>,
     pub pid: i32,
@@ -179,14 +182,18 @@ impl Request {
         // A task measures its own dispatch.
         let _span = self.is_spoken().then(|| self.trace.stage("dispatch"));
         self.trace.mark("input.begin");
-        platform::send(action, *pid, || {
+        let check = || {
             self.check_focus()?;
             if quit && !action.requests_quit(*pid) {
                 return Err(STALE);
             }
             Observed::still_cleared(self.observed, action)?;
             self.check_control()
-        })
+        };
+        match &self.secret {
+            Some(secret) => platform::fill(secret, *pid, check),
+            None => platform::send(action, *pid, check),
+        }
     }
 
     // Whether the next part of a text can be sent. The keyboard can have moved to

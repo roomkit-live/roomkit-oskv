@@ -135,7 +135,7 @@ pub(super) fn read<T: DeserializeOwned>(
     }
 }
 
-pub(super) fn write(dir: &Path, name: &str, settings: &impl Serialize) -> Result<()> {
+pub fn write(dir: &Path, name: &str, settings: &impl Serialize) -> Result<()> {
     let tmp = dir.join(name).with_extension("tmp");
     let bytes = serde_json::to_vec(settings)
         .map_err(logged(format_args!("settings · {name}"), FILE_ERROR))?;

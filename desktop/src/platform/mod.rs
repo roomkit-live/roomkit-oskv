@@ -5,13 +5,14 @@ use crate::{
     action::{Action, STALE, Screen, Window},
     cause::note,
     config::{Profile, Result},
-    confirmation::Observed,
+    confirmation::{Observed, SHOWN},
 };
 use eframe::egui::{Rect, pos2, vec2};
 use roomkit_tools_foreground::{
-    Capability, Error, ForegroundBackend, Host, LocalForeground, Log, Permit,
+    Capability, Error, Filling, ForegroundBackend, Host, LocalForeground, Log, Permit,
     raw_window_handle::HasWindowHandle,
 };
+use roomkit_tools_secrets::SecretValue;
 use std::{cell::Cell, path::PathBuf, sync::LazyLock, time::Duration};
 
 mod labels;
@@ -19,7 +20,7 @@ mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-pub use labels::{control, focused_effect, focused_text};
+pub use labels::{control, focused_effect, focused_secret, focused_text};
 pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use tests::bar_window;
@@ -76,6 +77,7 @@ fn message(error: Error) -> &'static str {
         Error::TextLayout => "This text cannot be typed with the active keyboard layout.",
         Error::ShortcutLayout => "This shortcut is not available with the active keyboard layout.",
         Error::Refused | Error::Unidentified => STALE,
+        Error::NotHidden => SHOWN,
         // The driver can add errors. All of them stop the gesture.
         _ => "Input interrupted. Check desktop access.",
     }
@@ -261,13 +263,35 @@ impl Ongoing {
 
 /// Start an input. `check` tells whether the target is still the right one.
 pub fn send(action: &Action, pid: i32, check: impl Fn() -> Result<()>) -> Result<Option<Ongoing>> {
+    checked(check, |still_target| {
+        DESKTOP.begin(action, pid, still_target)
+    })
+}
+
+/// Type a secret, only while the keyboard is in a field that hides it.
+pub fn fill(
+    secret: &SecretValue,
+    pid: i32,
+    check: impl Fn() -> Result<()>,
+) -> Result<Option<Ongoing>> {
+    checked(check, |still_target| {
+        let filling = Filling::begin(&*DESKTOP, secret.expose(), pid, still_target)?;
+        Ok(Some(Box::new(filling)))
+    })
+}
+
+type Started = Option<Box<dyn roomkit_tools_foreground::Ongoing>>;
+
+fn checked(
+    check: impl Fn() -> Result<()>,
+    begin: impl FnOnce(&dyn Fn() -> bool) -> roomkit_tools_foreground::Result<Started>,
+) -> Result<Option<Ongoing>> {
     let refusal = Cell::new(None);
     let still_target = || {
         refusal.set(check().err());
         refusal.get().is_none()
     };
-    let started = DESKTOP.begin(action, pid, &still_target);
-    started
+    begin(&still_target)
         .map(|input| input.map(Ongoing))
         .map_err(|error| explain(error, refusal.get()))
 }

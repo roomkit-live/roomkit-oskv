@@ -53,6 +53,7 @@ fn start(
         action: action.clone(),
         control,
         observed,
+        secret: None,
         name: None,
         pid,
         first_in_call: true,

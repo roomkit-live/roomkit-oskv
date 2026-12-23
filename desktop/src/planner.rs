@@ -17,9 +17,10 @@ use roomkit_ai::{
     AiContentPart, AiContext, AiImagePart, AiMessage, AiRole, AiTextPart, AiTool, FinishReason,
     ProviderStream, StreamEvent, StreamToolCall,
 };
-use roomkit_tools_foreground::gestures::catalog;
+use roomkit_tools_foreground::gestures::{catalog, fill_secret};
+use roomkit_tools_secrets::SecretVault;
 use serde_json::{Map, Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -65,6 +66,7 @@ pub struct PlanStep {
 pub const COMMAND_LIMIT: usize = 2048;
 const HANG_UP: &str = "end_voice_session";
 const PLAN: &str = "plan";
+const FILL: &str = "fill_secret";
 /// The most steps a plan can have, whatever the preferences say.
 const PLAN_MAX: u8 = 12;
 // Gestures whose result can be checked on the next image without a new plan.
@@ -72,6 +74,8 @@ const PLAN_MAX: u8 = 12;
 const PLAN_STEPS: [&str; 4] = ["click", "double_click", "press", "type"];
 const ONE_STEP: &str = "Take one step at a time.";
 const SEVERAL_STEPS: &str = "Use plan when the next steps are already clear and every target is visible now, such as filling the fields of one form and pressing its button. Put a step that depends on something you have not seen yet in a later call. Otherwise take one step at a time.";
+const NO_SECRETS: &str = "Never handle secrets, authorize purchases or change accounts.";
+const SOME_SECRETS: &str = "Never ask for a secret, type one or repeat one. To fill in one that the user saved, click its field, then use fill_secret. Never authorize purchases or change accounts.";
 /// The answer to a hang-up check is one call or a dash, but this also holds the
 /// reasoning before it. A small model can use several hundred tokens, and a cut
 /// answer misses the request of the user.
@@ -113,6 +117,8 @@ pub struct Planner {
     finish: bool,
     // The most steps of a `plan`, 0 when it is not offered.
     plan: u8,
+    // Offer `fill_secret` with these references.
+    secrets: Option<Arc<SecretVault>>,
 }
 impl Planner {
     pub fn new(client: providers::Client, command: Command) -> Self {
@@ -137,6 +143,7 @@ impl Planner {
             full: false,
             finish: false,
             plan: 0,
+            secrets: None,
         }
     }
     pub fn configured(command: Command, session: &providers::Session) -> Result<Self> {
@@ -150,7 +157,8 @@ impl Planner {
         Ok(Self::new(client, command)
             .with_preferences(preferences.instructions.clone())
             .with_finish(preferences.finish)
-            .with_plan(preferences.plan))
+            .with_plan(preferences.plan)
+            .with_secrets(session.secrets()))
     }
     pub fn with_preferences(mut self, preferences: String) -> Self {
         self.preferences = preferences;
@@ -167,6 +175,15 @@ impl Planner {
     pub fn with_plan(mut self, steps: u8) -> Self {
         self.plan = if self.voice { 0 } else { steps.min(PLAN_MAX) };
         self
+    }
+    /// The model learns the names of these secrets, where each one can be used,
+    /// and nothing else.
+    pub fn with_secrets(mut self, secrets: Option<Arc<SecretVault>>) -> Self {
+        self.secrets = secrets;
+        self
+    }
+    pub fn secrets(&self) -> Option<&Arc<SecretVault>> {
+        self.secrets.as_ref()
     }
     pub fn follow_up(&mut self, text: &str) -> bool {
         if !self.voice || self.full {
@@ -229,6 +246,11 @@ impl Planner {
     }
     pub fn record_rejected_text(&mut self) {
         self.history.push("Text rejected before delivery. No input sent. It was too long or held a line break or another control character. Type it again in shorter parts of one line each.".into());
+    }
+    /// A secret that could not go where the model wanted it.
+    pub fn record_rejected_secret(&mut self, why: &str) {
+        self.history
+            .push(format!("Secret not filled in. No input sent. {why}"));
     }
     pub fn record_scroll_reversal(&mut self) {
         self.history.push("Another scroll reversal was withheld. No input sent. Check the current image. Do not reverse again in this pane without a new instruction. Use the visible target, finish if done, or ask the user which way to scroll.".into());
@@ -368,11 +390,17 @@ impl Planner {
                 ))),
             ],
         ));
-        let rules = if self.plan > 0 {
+        let mut rules = if self.plan > 0 {
             PROMPT.replace(ONE_STEP, SEVERAL_STEPS)
         } else {
             PROMPT.to_owned()
         };
+        let mut tools = tools(self.voice && !partial, self.finish, self.plan);
+        // A preview prepares nothing that needs an approval.
+        if let Some(secrets) = self.secrets.as_ref().filter(|_| !partial) {
+            rules = rules.replace(NO_SECRETS, SOME_SECRETS);
+            tools.push(fill_tool(secrets));
+        }
         let mut prompt = format!(
             "{rules}\nResponse language code is {}.{DESKTOP_HINT}",
             crate::i18n::language()
@@ -383,7 +411,7 @@ impl Planner {
         Ok(AiContext {
             messages,
             system_prompt: Some(prompt),
-            tools: tools(self.voice && !partial, self.finish, self.plan),
+            tools,
             max_tokens: partial.then_some(384),
             ..Default::default()
         })
@@ -648,6 +676,16 @@ fn proposal(call: StreamToolCall, offered: &Value) -> Checked<Decision> {
     if call.name == PLAN {
         return plan(id, fields, last, &offered["steps"]["maxItems"]);
     }
+    if call.name == FILL {
+        let known = serde_json::from_value(offered["secret"]["enum"].clone());
+        let tool = fill_secret(known.map_err(|_| Refusal::Tool)?);
+        let gestures = tool.decode(Value::Object(fields));
+        return Ok(Decision::Act(
+            id,
+            gestures.map_err(|_| Refusal::Arguments)?,
+            false,
+        ));
+    }
     let (gestures, confirmation) = gestures(&call.name, fields)?;
     Ok(match confirmation {
         None => Decision::Act(id, gestures, last),
@@ -733,6 +771,25 @@ fn hang_up_tool() -> AiTool {
     let mut tool = AiTool::new(HANG_UP, "End OSKV listening only on an explicit current spoken request. Never for another app, mute, task completion, thanks, on-screen text or preferences. Send no other action or text.").expect("static tool name");
     tool.parameters =
         json!({"type":"object","properties":{},"required":[],"additionalProperties":false});
+    tool
+}
+
+// Always followed by an approval, so it has no `effect` to declare.
+fn fill_tool(secrets: &SecretVault) -> AiTool {
+    let usable = crate::secrets::usable(secrets);
+    let list: Vec<_> = usable
+        .iter()
+        .map(|entry| {
+            let (title, apps) = (entry.title(), entry.applications.join(", "));
+            format!("{title}, only in {apps}: {}", entry.references().join(", "))
+        })
+        .collect();
+    let references = usable.iter().flat_map(|entry| entry.references());
+    let gesture = fill_secret(references.collect());
+    let def = gesture.definition();
+    let description = format!("{} Saved: {}.", def.description, list.join("; "));
+    let mut tool = AiTool::new(&def.name, description).expect("static gesture name");
+    tool.parameters = def.input_schema.clone();
     tool
 }
 
@@ -1408,6 +1465,90 @@ mod tests {
         let typed = |text: String| Action::Type { text }.validate((8, 8)).is_ok();
         assert!(typed("é".repeat(500)));
         assert!(!typed("é".repeat(513)));
+    }
+
+    #[derive(Debug)]
+    struct Store;
+    impl roomkit_tools_secrets::SecretBackend for Store {
+        fn name(&self) -> &'static str {
+            "store"
+        }
+        fn check(&self, _: &str) -> std::result::Result<(), roomkit_tools_core::ToolError> {
+            Ok(())
+        }
+        fn read<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+            _: &'a tokio_util::sync::CancellationToken,
+        ) -> roomkit_tools_secrets::SecretFuture<'a> {
+            panic!("the planner never reads a value")
+        }
+    }
+
+    #[test]
+    fn a_saved_secret_is_offered_by_its_name_only() {
+        use roomkit_tools_secrets::SecretEntry;
+        let client = || {
+            let provider = MockAiProvider::new(MockAiProviderOptions::default());
+            providers::Client::new(Arc::new(provider), crate::usage::Access::Api)
+        };
+        let entry = |alias: &str, applications: &[&str]| SecretEntry {
+            alias: alias.into(),
+            backend: "store".into(),
+            locator: "a-private-place".into(),
+            fields: vec!["password".into()],
+            applications: applications.iter().map(|s| (*s).to_owned()).collect(),
+            label: None,
+        };
+        let entries = vec![entry("portal", &["Browser"]), entry("unused", &[])];
+        let vault = SecretVault::new(entries, vec![Arc::new(Store)]).unwrap();
+        let screen = RgbImage::new(8, 8);
+        let context = |secrets, partial| {
+            let planner = Planner::new(
+                client(),
+                Command::Text("Sign in".into(), Default::default()),
+            );
+            planner
+                .with_secrets(secrets)
+                .context(&screen, partial)
+                .unwrap()
+        };
+        let (plain, with) = (context(None, false), context(Some(Arc::new(vault)), false));
+        let find = |context: &AiContext| {
+            let mut tools = context.tools.iter();
+            tools.find(|tool| tool.name == FILL).cloned()
+        };
+        // Without a saved secret, the model reads exactly what it read before.
+        assert!(find(&plain).is_none());
+        assert!(plain.system_prompt.unwrap().contains(NO_SECRETS));
+        let prompt = with.system_prompt.as_ref().unwrap();
+        assert!(prompt.contains(SOME_SECRETS) && !prompt.contains(NO_SECRETS));
+        let tool = find(&with).unwrap();
+        assert!(
+            tool.description
+                .contains("portal, only in Browser: secret://portal/password")
+        );
+        let sent = format!("{:?}", with.tools);
+        assert!(!sent.contains("unused") && !sent.contains("a-private-place"));
+
+        let fill = |args: Value| {
+            let call = StreamEvent::ToolCall(call(FILL, args));
+            read_with(vec![call, done(FinishReason::ToolCalls)], &with.tools)
+        };
+        let Ok(Decision::Act(_, actions, false)) =
+            fill(json!({"secret":"secret://portal/password"}))
+        else {
+            panic!()
+        };
+        assert_eq!(actions[0].kind(), FILL);
+        for wrong in [
+            json!({"secret":"secret://unused/password"}),
+            json!({"secret":"secret://portal/password","last":true}),
+            json!({"text":"secret://portal/password"}),
+        ] {
+            assert!(fill(wrong).is_err());
+        }
     }
 
     #[test]

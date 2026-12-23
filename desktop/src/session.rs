@@ -29,6 +29,7 @@ mod plan;
 mod post_input;
 mod progress;
 mod reaction;
+mod secret;
 mod task;
 pub(crate) use post_input::PostInput;
 pub(crate) use progress::{Progress, Step};

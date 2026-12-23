@@ -166,6 +166,8 @@ fn describe(request: &Request) -> String {
         }
         Action::Press { key } => format!("pressed {key}"),
         Action::Type { text } => format!("typed {} characters", text.chars().count()),
+        // The agent does not need to know which secrets the person has.
+        Action::Fill { .. } => "filled in a saved secret".into(),
         Action::Observe => "looked at the screen again".into(),
     }
 }
@@ -298,6 +300,7 @@ mod tests {
             pid: 5,
             control: None,
             observed: None,
+            secret: None,
             name: None,
             created: Instant::now(),
             trace: Default::default(),
@@ -325,6 +328,9 @@ mod tests {
             Action::Type {
                 text: "Été secret".into(),
             },
+            Action::Fill {
+                secret: "secret://portal/password".into(),
+            },
         ] {
             let (delivery, _sent) = delivery(action);
             app.sent(delivery.request, InputReceipt::Sent);
@@ -347,6 +353,7 @@ mod tests {
                 "the user approved the next gesture",
                 "clicked at (12, 34)",
                 "typed 10 characters",
+                "filled in a saved secret",
                 "pressed cmd+s (stopped, may be partly done)",
             ]
         );

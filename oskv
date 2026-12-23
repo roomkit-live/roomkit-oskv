@@ -14,7 +14,7 @@ case "${1-}" in
     fi
     exec ./scripts/oskv-debug "$app" "$@"
     ;;
-  ""|settings|about|mcp|--version)
+  ""|settings|about|mcp|secrets|--version)
     # Give live macOS runs the same Keychain identity as the debug launcher.
     if [ "$(uname -s)" = Darwin ] && [ -x "$app" ]; then
       exec "$app" "$@"

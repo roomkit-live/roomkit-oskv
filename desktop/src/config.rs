@@ -26,6 +26,15 @@ pub const VAULT_ERROR: &str =
     "Cannot access the system keychain. Unlock it or check its permissions, then try again.";
 const FILE_ERROR: &str = "Cannot save preferences.";
 
+/// A settings file of its own, for `secrets.rs`.
+pub fn read_file<T: serde::de::DeserializeOwned>(
+    dir: &std::path::Path,
+    name: &str,
+) -> Result<Option<T>> {
+    store::read(dir, name).map_err(|()| store::UNREADABLE)
+}
+pub use store::write as write_file;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
     OpenAI,

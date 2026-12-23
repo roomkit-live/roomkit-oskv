@@ -62,6 +62,9 @@ impl Confirmation {
 /// Only the person types a password.
 pub const SECURE: &str = "This field hides what is typed, like a password. Fill it in yourself, then ask me to continue.";
 
+/// A secret never goes where it could be read.
+pub const SHOWN: &str = "This field does not hide what is typed. No secret was filled in.";
+
 // Independent backstop for a control the model misclassified. Read only
 // the control at the proposed pixel, never search for another destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +75,9 @@ pub enum Observed {
     /// The keyboard is in a field that hides what is typed. No approval can send
     /// a text there.
     Secure,
+    /// The keyboard is not in such a field. No approval can fill in a secret
+    /// there.
+    Shown,
     /// The application did not name the control in time. It could be any of
     /// the above, so nothing is sent without approval.
     Unread,
@@ -194,6 +200,7 @@ impl Observed {
     fn covers(cleared: Option<Self>, now: Option<Self>) -> Result<()> {
         match now {
             Some(Self::Secure) => Err(SECURE),
+            Some(Self::Shown) => Err(SHOWN),
             None if cleared == Some(Self::Unread) => Ok(()),
             _ if now == cleared => Ok(()),
             _ => Err(STALE),
@@ -255,6 +262,7 @@ impl Observed {
             }
             // A space activates a button that has the keyboard.
             Action::Type { text } => platform::focused_text(text.contains(' ')),
+            Action::Fill { .. } => platform::focused_secret(),
             _ => None,
         }
     }
@@ -266,8 +274,10 @@ pub fn review_label(
     requested: Option<&Confirmation>,
     observed: Option<Observed>,
 ) -> Result<Option<String>> {
-    if observed == Some(Observed::Secure) {
-        return Err(SECURE);
+    match observed {
+        Some(Observed::Secure) => return Err(SECURE),
+        Some(Observed::Shown) => return Err(SHOWN),
+        _ => {}
     }
     if let Some(request) = requested {
         if matches!(
@@ -291,7 +301,7 @@ pub fn review_label(
             action.description(),
             crate::i18n::tr("Unidentified control")
         )),
-        Some(Observed::Secure) => unreachable!("refused above"),
+        Some(Observed::Secure | Observed::Shown) => unreachable!("refused above"),
         None => all.then(|| action.description()),
     })
 }
@@ -449,6 +459,21 @@ mod tests {
         assert_eq!(Observed::covers(None, Some(Unread)), Err(STALE));
         assert_eq!(Observed::covers(Some(Delete), Some(Unread)), Err(STALE));
         assert_eq!(Observed::covers(Some(Delete), None), Err(STALE));
+    }
+
+    #[test]
+    fn no_approval_fills_in_a_secret_where_it_could_be_read() {
+        use Observed::*;
+        let fill = Action::Fill {
+            secret: "secret://portal/password".into(),
+        };
+        for all in [true, false] {
+            assert_eq!(review_label(&fill, all, None, Some(Shown)), Err(SHOWN));
+        }
+        assert_eq!(Observed::covers(None, None), Ok(()));
+        // The keyboard can leave the field after the approval.
+        assert_eq!(Observed::covers(None, Some(Shown)), Err(SHOWN));
+        assert_eq!(Observed::covers(None, Some(Unread)), Err(STALE));
     }
 
     #[test]

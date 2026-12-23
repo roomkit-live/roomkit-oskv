@@ -42,6 +42,15 @@ pub fn focused_text(activates: bool) -> Option<Observed> {
     written(&DESKTOP.focused_labels(), activates)
 }
 
+/// What keeps a secret out of the control that has the keyboard.
+pub fn focused_secret() -> Option<Observed> {
+    match DESKTOP.focused_labels() {
+        Labels { secure: true, .. } => None,
+        Labels { answered: true, .. } => Some(Observed::Shown),
+        _ => Some(Observed::Unread),
+    }
+}
+
 // An application that stays silent can hide a password field.
 fn written(labels: &Labels, activates: bool) -> Option<Observed> {
     if labels.secure {
