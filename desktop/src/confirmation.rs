@@ -89,6 +89,17 @@ pub enum SheetResult {
     Unsettled,
 }
 
+impl SheetResult {
+    pub fn event(self) -> &'static str {
+        match self {
+            Self::WindowGone => "approval.window_gone",
+            Self::SheetGone => "approval.sheet_gone",
+            Self::StillVisible => "approval.still_visible",
+            Self::Unsettled => "approval.unsettled",
+        }
+    }
+}
+
 impl SheetWatch {
     pub fn new(screen: &Screen, sheet: Window) -> Self {
         // Only attribute a second disappearance to the document when

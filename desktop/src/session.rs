@@ -137,7 +137,7 @@ impl Job {
             match reply {
                 Decision::Done(text) => Ok(Outcome::Reply(text)),
                 Decision::HangUp => Ok(Outcome::HangUp),
-                _ => Err("Unexpected response. Command stopped."),
+                _ => Err(crate::planner::REFUSED),
             }
         })
     }

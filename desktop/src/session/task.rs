@@ -13,7 +13,7 @@ use crate::{
     dictation::Prepared,
     frames::{Frame, Reader},
     intent::GestureTurn,
-    planner::{Decision, FINISHED, Planner},
+    planner::{Decision, FINISHED, Planner, Refusal},
     platform,
     telemetry::Trace,
 };
@@ -145,6 +145,14 @@ impl<'a> Task<'a> {
             }
             self.worker.check()?;
             let decision = match decision {
+                Decision::Partly(start, left) => {
+                    self.log.trace(format_args!("calls_left_out count={left}"));
+                    self.model.record_left_out(left);
+                    *start
+                }
+                decision => decision,
+            };
+            let decision = match decision {
                 Decision::Done(text) => return Ok(Outcome::Reply(text)),
                 Decision::HangUp => return Ok(Outcome::HangUp),
                 decision => decision,
@@ -162,7 +170,14 @@ impl<'a> Task<'a> {
                 }
                 Decision::Act(id, actions, last) => (id, actions, None, last),
                 Decision::Confirm(id, action, request) => (id, vec![action], Some(request), false),
-                Decision::Done(_) | Decision::HangUp => unreachable!("answered above"),
+                Decision::Refused(why) => {
+                    self.answer_again(why)?;
+                    self.replan(frame.pid, Instant::now());
+                    continue;
+                }
+                Decision::Done(_) | Decision::HangUp | Decision::Partly(..) => {
+                    unreachable!("answered above")
+                }
             };
             let proposal = Proposal {
                 id,
@@ -187,6 +202,7 @@ impl<'a> Task<'a> {
         };
         let (frame, result) = self.worker.verify_sheet(self.video, watch, wait.after)?;
         self.model.record_sheet_result(result);
+        self.telemetry.mark(result.event());
         self.log.trace(format_args!(
             "approval_result state={result:?} frame={}",
             frame.number
@@ -235,6 +251,7 @@ impl<'a> Task<'a> {
         };
         if window.map_or(previous != frame.pid, |id| !frame.screen.contains(id)) {
             self.model.record_close();
+            self.telemetry.mark("close.observed");
             self.log.trace(format_args!("close_observed"));
         }
     }
@@ -307,6 +324,19 @@ impl<'a> Task<'a> {
             latest.saturating_sub(frame.number)
         ));
         Ok((frame, decision, streaming))
+    }
+
+    // Nothing was sent from a refused reply. Tell the model why, unless it
+    // already had its chances.
+    fn answer_again(&mut self, why: Refusal) -> Result<()> {
+        let sent = self.sent;
+        self.log
+            .trace(format_args!("refused why={why:?} sent={sent}"));
+        self.pending.replan_refused(why).inspect_err(|_| {
+            self.telemetry.mark("job.refused");
+        })?;
+        self.model.record_refusal(why);
+        Ok(())
     }
 
     // Returns early when the model must plan again. True when every gesture

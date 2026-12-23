@@ -144,6 +144,8 @@ def summarize(rows):
         "calls": calls,
         "inputs": inputs,
         "models": len(models),
+        "refused": [(r["event"].removeprefix("llm.refused."), r.get("tool", "unknown"))
+                    for r in rows if r["event"].startswith("llm.refused.")],
         "origin": origin,
         "speech_end": end,
         "selected": len({r["request"] for r in rows
@@ -193,6 +195,8 @@ def report(rows, detailed=False):
         print(f"\n#{turn} {s['mode']}  {s['status']}  ·  model calls {s['models']}  ·  "
               f"previews {s['previews']} ({s['selected']} used)  ·  proposals {s['proposals']}  ·  "
               f"tools executed {s['calls']}  ·  gestures {len(s['inputs'])}")
+        if s["refused"]:
+            print("  refused replies: " + ", ".join(f"{why} ({tool})" for why, tool in s["refused"]))
         usage = usage_summary(events)
         if usage:
             print(f"  {usage}")

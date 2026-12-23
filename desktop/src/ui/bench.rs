@@ -230,12 +230,15 @@ struct Scripted {
     // The stopped plans it was told about.
     stops: AtomicUsize,
     lost: AtomicBool,
+    // Start with a reply that OSKV refuses, then send several calls at once.
+    faulty: bool,
 }
 
 impl Scripted {
-    fn new(steps: Vec<Step>) -> Self {
+    fn new(steps: Vec<Step>, faulty: bool) -> Self {
         Self {
             steps,
+            faulty,
             requests: AtomicUsize::new(0),
             next: Default::default(),
             stops: AtomicUsize::new(0),
@@ -245,18 +248,44 @@ impl Scripted {
 
     fn answer(&self, body: &Value) -> Value {
         let n = self.requests.fetch_add(1, Ordering::Relaxed);
+        if self.faulty && n == 0 {
+            // The effect of the click is missing.
+            return function_call(n, "click", &json!({"x":1,"y":1}));
+        }
         let mut next = self.next.lock().unwrap();
-        // Take back the steps of a plan that OSKV stopped.
+        // Take back the steps of a plan that OSKV stopped, and the calls that
+        // it left out.
         let stops = plan_stops(body);
-        if stops.len() > self.stops.swap(stops.len(), Ordering::Relaxed) {
-            let (sent, total) = stops[stops.len() - 1];
-            eprintln!("bench: plan stopped after {sent} of {total}");
+        let known = self.stops.swap(stops.len(), Ordering::Relaxed);
+        for (sent, total) in &stops[known..] {
+            eprintln!("bench: {sent} of {total} steps sent");
             next.0 -= total - sent;
         }
         let Some(step) = self.steps.get(next.0) else {
             return reply("Done.");
         };
         let image = screenshot(body);
+        if self.faulty {
+            // More calls than OSKV follows at once.
+            let calls: Vec<_> = self.steps[next.0..]
+                .iter()
+                .map_while(|step| step.in_plan(image.as_ref()?))
+                .take(5)
+                .enumerate()
+                .map(|(index, mut step)| {
+                    let name = step["tool"].take();
+                    step.as_object_mut().unwrap().remove("tool");
+                    let mut call = function_call(n, name.as_str().unwrap(), &step);
+                    call["id"] = json!(format!("fc_{n}_{index}"));
+                    call["call_id"] = json!(format!("call_{n}_{index}"));
+                    call
+                })
+                .collect();
+            if calls.len() > 1 {
+                next.0 += calls.len();
+                return Value::Array(calls);
+            }
+        }
         if let Some((most, offers_last)) = plan_offer(body) {
             let steps: Vec<_> = self.steps[next.0..]
                 .iter()
@@ -387,15 +416,21 @@ fn plan_offer(body: &Value) -> Option<(usize, bool)> {
     Some((most as usize, properties.get("last").is_some()))
 }
 
-// The steps sent and planned, for each stopped plan in the request's history.
+// The steps sent and planned, for each stopped plan in the request's history,
+// and the calls of a reply that were left out.
 fn plan_stops(body: &Value) -> Vec<(usize, usize)> {
     fn read(value: &Value, found: &mut Vec<(usize, usize)>) {
         match value {
             Value::String(s) if !s.starts_with("data:") => {
-                for note in s.split("Plan stopped after step ").skip(1) {
-                    let count = note.split(':').next().and_then(|c| c.split_once(" of "));
-                    let (sent, total) = count.expect("a plan stop names its steps");
-                    found.push((sent.parse().unwrap(), total.parse().unwrap()));
+                for note in s.lines() {
+                    if let Some((_, note)) = note.split_once("Plan stopped after step ") {
+                        let count = note.split(':').next().and_then(|c| c.split_once(" of "));
+                        let (sent, total) = count.expect("a plan stop names its steps");
+                        found.push((sent.parse().unwrap(), total.parse().unwrap()));
+                    } else if let Some((_, note)) = note.split_once("several calls. The last ") {
+                        let left = note.split(' ').next().unwrap();
+                        found.push((0, left.parse().unwrap()));
+                    }
                 }
             }
             Value::Array(items) => items.iter().for_each(|v| read(v, found)),
@@ -410,15 +445,20 @@ fn plan_stops(body: &Value) -> Vec<(usize, usize)> {
 
 #[test]
 fn a_stopped_plan_gives_its_steps_back_to_the_script() {
-    let text =
-        "Click at (1, 2)\nPlan stopped after step 1 of 5: x\nPlan stopped after step 0 of 4: y";
+    let text = "Click at (1, 2)\nPlan stopped after step 1 of 5: x\nYour last reply held several calls. The last 2 of them were not sent.\nPlan stopped after step 0 of 4: y";
     let body = json!({"input":[{"role":"user","content":[{"type":"input_text","text":text}]}]});
-    assert_eq!(plan_stops(&body), [(1, 5), (0, 4)]);
+    assert_eq!(plan_stops(&body), [(1, 5), (0, 2), (0, 4)]);
 }
+
+/// The scripted planner answers like a careless model. OSKV itself is `base`.
+const BAD_REPLIES: &str = "bad-replies";
 
 /// What changes in a variant: `finish`, `plan-N`, or both joined by a plus.
 fn variant(name: &str) -> Option<(bool, u8)> {
     let (mut finish, mut plan) = (false, 0);
+    if name == BAD_REPLIES {
+        return Some((finish, plan));
+    }
     for part in name.split('+').filter(|part| *part != "base") {
         match part {
             "finish" => finish = true,
@@ -442,11 +482,14 @@ impl HttpTransport for Scripted {
             .and_then(reqwest::Body::as_bytes)
             .and_then(|bytes| serde_json::from_slice(bytes).ok())
             .unwrap_or_default();
-        let output = self.answer(&body);
+        let output = match self.answer(&body) {
+            Value::Array(calls) => calls,
+            item => vec![item],
+        };
         Box::pin(async move {
             let event = json!({"type":"response.completed","response":{
                 "id":"resp_bench","status":"completed","model":providers::DEFAULT_MODEL,
-                "output":[output],
+                "output":output,
                 "usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":0},
                     "output_tokens":20,"output_tokens_details":{"reasoning_tokens":0}}}});
             Ok(http::Response::builder()
@@ -763,7 +806,7 @@ fn run_once(
         eprintln!("bench: {} ended with events {seen:?}", task.id);
         Some(Reason::WrongState)
     } else if marked("job.error") && !asked {
-        Some(if marked("llm.error") {
+        Some(if marked("llm.error") || marked("job.refused") {
             Reason::PlannerError
         } else {
             Reason::Stopped
@@ -810,6 +853,11 @@ fn run() {
     };
     let name = setting("OSKV_BENCH_VARIANT").unwrap_or_else(|| "base".into());
     let (finish, plan) = variant(&name).expect("OSKV_BENCH_VARIANT is not a known variant.");
+    let faulty = name == BAD_REPLIES;
+    assert!(
+        !faulty || matches!(planner, Planner::Scripted),
+        "only the scripted planner has the {BAD_REPLIES} variant"
+    );
     let mut preferences = match planner {
         Planner::Scripted => Preferences {
             telemetry: true,
@@ -864,7 +912,7 @@ fn run() {
             Planner::Scripted => None,
         };
         for run in 1..=runs {
-            let scripted = Arc::new(Scripted::new(task.script.clone()));
+            let scripted = Arc::new(Scripted::new(task.script.clone(), faulty));
             let client = live.clone().unwrap_or_else(|| {
                 providers::transport_client(
                     &preferences.model,

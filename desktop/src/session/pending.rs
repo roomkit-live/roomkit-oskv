@@ -2,13 +2,18 @@
 use crate::{
     action::{Action, Change},
     config::Result,
+    planner::{REFUSED, Refusal, UNCLEAR},
 };
+
+/// How often in a row the model can answer again after a refused reply.
+const ANSWERS: u8 = 2;
 
 // A new plan can replace a stale proposal, but cannot drop a requirement
 // for confirmation. Waiting for a new frame does not reset either limit.
 #[derive(Default)]
 pub(super) struct PendingInput {
     pub refreshes: u8,
+    refusals: u8,
     needs_confirmation: bool,
 }
 impl PendingInput {
@@ -30,6 +35,19 @@ impl PendingInput {
             }
             _ => Err(crate::action::INVALID),
         }
+    }
+
+    // The requirement for confirmation stays for the next answer. A refused
+    // reply that marked a consequence gets no other try.
+    pub fn replan_refused(&mut self, why: Refusal) -> Result<()> {
+        if !why.recoverable() {
+            return Err(UNCLEAR);
+        }
+        if self.refusals >= ANSWERS {
+            return Err(REFUSED);
+        }
+        self.refusals += 1;
+        Ok(())
     }
 
     pub fn check(&self, action: &Action, sensitive: bool) -> Result<()> {
@@ -99,6 +117,19 @@ mod tests {
             assert!(stale.replan_invalid(&action, false).is_err());
             assert!(stale.needs_confirmation);
         }
+    }
+
+    #[test]
+    fn a_refused_reply_can_be_answered_again_twice_and_keeps_the_confirmation() {
+        let mut pending = PendingInput::default();
+        assert_eq!(pending.replan_refused(Refusal::Sensitive), Err(UNCLEAR));
+        pending.refresh(Change::Target, true).unwrap();
+        for _ in 0..ANSWERS {
+            pending.replan_refused(Refusal::Arguments).unwrap();
+        }
+        assert_eq!(pending.replan_refused(Refusal::Arguments), Err(REFUSED));
+        let click = Action::Click { x: 70, y: 35 };
+        assert_eq!(pending.check(&click, false), Err(crate::action::STALE));
     }
 
     #[test]

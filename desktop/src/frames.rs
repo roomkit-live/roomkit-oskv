@@ -12,7 +12,7 @@ use std::{
 
 const PERIOD: Duration = Duration::from_millis(100);
 const MAX_AGE: Duration = Duration::from_millis(350);
-const FAILED: &str = "No recent image. Check screen access.";
+pub const FAILED: &str = "No recent image. Check screen access.";
 pub const NO_FOREGROUND: &str =
     "No active app detected. Click the desktop or a window to continue.";
 pub const FRAME_TIMEOUT: Duration = Duration::from_secs(6);

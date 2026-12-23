@@ -55,6 +55,12 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(s["end"])
         self.assertEqual(s["calls"], 0)
 
+    def test_refused_replies_are_listed_with_their_reason_and_tool(self):
+        s = summarize([row("text", 5), row("llm.refused.effect", 20, tool="click"),
+                       row("llm.refused.tool", 30), row("llm.proposal", 40), row("job.ok", 50)])
+        self.assertEqual(s["refused"], [("effect", "click"), ("tool", "unknown")])
+        self.assertEqual(s["status"], "job.ok")
+
     def test_approval_after_first_action_cannot_inflate_startup(self):
         s = summarize([
             row("text", 10),

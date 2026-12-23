@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 usage() {
     cat >&2 <<'EOF'
 Usage: scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR]
-           [--variant base|finish|plan-3|plan-12|finish+plan-3|finish+plan-12]
+           [--variant base|finish|plan-3|plan-12|finish+plan-3|finish+plan-12|bad-replies]
        OSKV_BENCH_API_KEY=... scripts/bench-linux.sh --planner live
            --provider anthropic|google|openrouter|openai --model ID [--effort low|medium|high|auto] [--yes]
 EOF
@@ -40,7 +40,11 @@ done
 case "$runs" in ""|*[!0-9]*|0*) usage ;; esac
 case "$tasks" in ""|*[!a-z0-9,-]*) usage ;; esac
 case "$effort" in low|medium|high|auto) ;; *) usage ;; esac
-case "$variant" in base|finish|plan-3|plan-12|finish+plan-3|finish+plan-12) ;; *) usage ;; esac
+case "$variant" in
+    base|finish|plan-3|plan-12|finish+plan-3|finish+plan-12) ;;
+    bad-replies) test "$planner" = scripted || usage ;;
+    *) usage ;;
+esac
 for task in ${tasks//,/ }; do
     test -f "desktop/bench/tasks/$task.json" || { echo "Unknown task: $task" >&2; exit 2; }
 done

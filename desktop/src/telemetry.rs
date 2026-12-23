@@ -341,6 +341,17 @@ impl Trace {
             },
         );
     }
+    /// A model reply that OSKV did not use, with its tool if OSKV knows it.
+    pub fn refused(&self, event: &'static str, tool: Option<&'static str>) {
+        self.emit(
+            Instant::now(),
+            Row {
+                event,
+                tool,
+                ..Default::default()
+            },
+        );
+    }
     pub fn input(&self, tool: &'static str, first: bool, live: bool) {
         if self.sink.is_none() {
             return;

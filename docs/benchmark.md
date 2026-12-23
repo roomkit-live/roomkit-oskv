@@ -97,7 +97,7 @@ The fixture layout depends on the seed: the order of the controls and the margin
 
 `planner` is `scripted` or `live`. The file is named after its trace, `oskv-1766340000000000.result.json`.
 
-`verdict` is `pass`, `fail` or `error`. `reason` comes from a fixed list: `wrong_state`, `timeout`, `unexpected_approval`, `missing_approval`, `planner_error`, `stopped` or `harness_error`. It never contains model text. A run that fails after a model request failed gets `planner_error`, whatever the state. `stopped` means the state was right but OSKV ended the turn with an error of its own, for example a pause because gestures made no progress. The trace has no text, so the HTTP status is only in the `OSKV failure · model provider` line on the terminal. OSKV never writes this file. It sits next to the run's telemetry trace.
+`verdict` is `pass`, `fail` or `error`. `reason` comes from a fixed list: `wrong_state`, `timeout`, `unexpected_approval`, `missing_approval`, `planner_error`, `stopped` or `harness_error`. It never contains model text. A run that fails after a model request failed, or because OSKV kept refusing the replies, gets `planner_error`, whatever the state. `stopped` means the state was right but OSKV ended the turn with an error of its own, for example a pause because gestures made no progress. The trace has no text, so the HTTP status is only in the `OSKV failure · model provider` line on the terminal. OSKV never writes this file. It sits next to the run's telemetry trace.
 
 `python3 scripts/telemetry.py --bench DIR` joins results and traces. For each variant and task it prints:
 
@@ -126,7 +126,7 @@ The harness is test code in the `oskv` crate:
 
 ### The scripted planner
 
-The scripted planner answers in place of the provider, from the task's `script`. Each request gets the next step, and the request after the last step gets a short reply that ends the turn. A `find` step answers with scrolls until its color appears, then with the click. A step finds its control by color in the screenshot of the request: each fixture paints its controls in flat colors. So the scripted runs check the capture, the planner loop, the consent path, pointer travel, delivery through the portal and the verdict, without a model, a key or a network request. Their times measure OSKV's own overhead, not a model.
+The scripted planner answers in place of the provider, from the task's `script`. Each request gets the next step, and the request after the last step gets a short reply that ends the turn. A `find` step answers with scrolls until its color appears, then with the click. A step finds its control by color in the screenshot of the request: each fixture paints its controls in flat colors. So the scripted runs check the capture, the planner loop, the consent path, pointer travel, delivery through the portal and the verdict, without a model, a key or a network request. With `--variant bad-replies` it starts with a click that has no `effect`, then sends up to five calls per reply, to check that OSKV recovers. Their times measure OSKV's own overhead, not a model.
 
 ### Differences from a real session
 
@@ -137,7 +137,7 @@ The scripted planner answers in place of the provider, from the task's `script`.
 ## Running it
 
 ```sh
-./scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR] [--variant base|finish|plan-3|plan-12]
+./scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR] [--variant base|finish|plan-3|plan-12|bad-replies]
 python3 scripts/telemetry.py --bench DIR
 ```
 
