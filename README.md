@@ -13,11 +13,11 @@
 
 By default, you review each gesture. Press **Tab** to approve it or **Esc** to cancel. Say **“stop”** to interrupt a voice task.
 
-**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · **[Download OSKV 0.2.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.2.0/OSKV-0.2.0-macos-arm64.zip)** · **[Linux setup](#linux-desktop-control)** · **[Windows preview](#windows-desktop-control)**
+**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · **[Download OSKV 0.3.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-macos-arm64.zip)** · **[Linux setup](#linux-desktop-control)** · **[Windows preview](#windows-desktop-control)**
 
-The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.2.0)). Both Linux and the Windows preview are available from source on `main`. The Windows preview accepts voice and text commands on your primary monitor.
+The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.3.0)). Linux and the Windows preview are available from source. The Windows preview accepts voice and text commands on your primary monitor.
 
-Speech recognition runs locally. For live control, your chosen model provider receives screen images, text and context. Source builds support OpenAI, Claude, Gemini, OpenRouter and compatible servers.
+Speech recognition runs locally. For live control, your chosen model provider receives screen images, text and context. OSKV works with OpenAI, Claude, Gemini, OpenRouter and compatible servers.
 
 [Explore OSKV](https://www.roomkit.live/oskv/) · [Looking for a full AI assistant? Try RoomKit Assistant](https://www.roomkit.live/assistant/)
 
@@ -61,7 +61,7 @@ OSKV controls the primary monitor only. The bar, halo and replies stay above ord
 
 Requires **macOS 14 or later on Apple silicon**. Quit any running copy of OSKV, unzip the download and move **OSKV.app** to Applications. Replace the previous app if prompted. Open OSKV from Applications. The app is signed with Developer ID and notarized by Apple.
 
-**New in 0.2.0** — Sign in with ChatGPT, install voice input from Settings and open context menus with a right-click or long press. Settings now lets the browser come to the front during sign-in. Drag the top of the window to move it.
+**New in 0.3.0** — Choose Claude, Gemini, OpenRouter or your own server. Typed commands take fewer model requests. OSKV can fill in a password that the model never sees. Control from WhatsApp or from an AI agent is experimental and off by default. See the [release notes](CHANGELOG.md).
 
 For future updates, choose **Settings → About → View releases**. To receive notifications, select **Watch → Custom → Releases** on the [GitHub repository](https://github.com/roomkit-live/roomkit-oskv).
 
@@ -69,7 +69,7 @@ For future updates, choose **Settings → About → View releases**. To receive 
 
 **Before using live control**, move private information off the main display. OSKV can use your real mouse and keyboard. The selected provider receives screen images, requests, recent context and custom instructions. Speech recognition runs on your Mac. Transcripts, including partial phrases when early planning is enabled, can go to that provider.
 
-1. **Connect a provider.** In **Providers and keys**, choose **OpenAI** to sign in with ChatGPT or use an OpenAI API key. Source builds also offer **Anthropic** (Claude), **Google** (Gemini) and **OpenRouter**. For other OpenAI-compatible servers, choose **Advanced → Add provider**. Only use endpoints you trust. API usage may incur charges.
+1. **Connect a provider.** In **Providers and keys**, choose **OpenAI** to sign in with ChatGPT or use an OpenAI API key. You can also connect **Anthropic** (Claude), **Google** (Gemini) or **OpenRouter**. For other OpenAI-compatible servers, choose **Advanced → Add provider**. Only use endpoints you trust. API usage may incur charges.
 2. **Choose a model.** Select a vision model supporting streaming and tool calls. For OpenAI, open **Planning model → Load account models**. A ChatGPT registration takes priority over your OpenAI API key. For other providers, choose **Load models**, filter by name or ID, then choose **Save and use**. Keep **Reasoning effort** on **Low** for quick responses. See [model setup](docs/models.md).
 3. **Allow desktop control.** Under **Settings → General**, grant Screen Recording and Accessibility in macOS System Settings. Reopen OSKV if macOS requests it.
 4. **Try typing first.** Open a blank TextEdit document, then type “Write a two-line welcome note in this document” in the OSKV bar. Review the proposed target. Press and release **Tab** to approve a gesture or press **Esc** to cancel.
@@ -78,7 +78,7 @@ For future updates, choose **Settings → About → View releases**. To receive 
 
 Voice is optional. The Cohere Transcribe 2.0 model needs about 2.1 GB plus space for the runtime and caches. OSKV handles the installation, including Python and uv if needed.
 
-1. Choose **Download model** in **Settings → Voice input**. In source builds, the **Cohere** row in **Providers and keys** also opens voice setup. If OSKV finds the model, choose **Set up voice** or **Test voice**.
+1. Choose **Download model** in **Settings → Voice input**. The **Cohere** row in **Providers and keys** also opens voice setup. If OSKV finds the model, choose **Set up voice** or **Test voice**.
 2. OSKV downloads missing files, verifies the model and tests it without opening the microphone. Choose **Done** to type while setup runs. Return to **Voice input** to see progress, cancel or retry.
 3. From the bar, press **Ctrl + Space** and grant microphone access when prompted. Wait for **Listening** before speaking. Press the shortcut again to hang up. Change it under **Personalization**.
 
@@ -86,7 +86,7 @@ See [voice setup](docs/models.md#speech-on-this-mac) for custom paths, offline c
 
 ## Call your computer from WhatsApp
 
-Source builds can answer a WhatsApp video call from your phone. This is experimental and off by default. Turn it on in **Settings → Experimental**. You see the screen, speak your requests and approve gestures with buttons in the chat. OSKV needs its own WhatsApp account, linked with a code in **Settings → WhatsApp**. The connection is unofficial and WhatsApp can ban that account. See [WhatsApp calls](docs/whatsapp.md) before you allow a phone.
+OSKV can answer a WhatsApp video call from your phone. This is experimental and off by default. Turn it on in **Settings → Experimental**. You see the screen, speak your requests and approve gestures with buttons in the chat. OSKV needs its own WhatsApp account, linked with a code in **Settings → WhatsApp**. The connection is unofficial and WhatsApp can ban that account. See [WhatsApp calls](docs/whatsapp.md) before you allow a phone.
 
 ## Keep control
 
@@ -99,11 +99,13 @@ Source builds can answer a WhatsApp video call from your phone. This is experime
 
 ## Let OSKV fill in a password
 
-Source builds can fill in a password that the model never sees. Save it from a terminal, with the exact name of the application where it can be used:
+OSKV can fill in a password that the model never sees. Save it from a terminal, with the exact name of the application where it can be used:
 
 ```sh
-./oskv secrets add portal --app "Google Chrome" --label "Client portal"
+/Applications/OSKV.app/Contents/MacOS/OSKV secrets add portal --app "Google Chrome" --label "Client portal"
 ```
+
+From a source checkout, use `./oskv secrets` instead, here and below.
 
 OSKV asks for the value and keeps it in the system keychain. To read it from 1Password instead, install its `op` command, turn on the integration with the desktop application, and add `--1password op://Private/Portal`. Then ask, for example, “sign in to the client portal with my saved password”.
 
@@ -113,7 +115,7 @@ Your model provider receives the names that you gave to your secrets, their refe
 
 ## Let an agent use OSKV
 
-Source builds can take commands in plain words from an AI agent such as Claude Code, through [MCP](https://modelcontextprotocol.io/). This is experimental and off by default. Turn on **Control from an agent (MCP)** in **Settings → Experimental**, copy the configuration and add it to your agent once. It holds an access code, and OSKV refuses an agent without it. The agent then connects by itself while OSKV stays open. The bar shows **Controlled by MCP** while a command runs, and only you can approve a gesture. See [how to add OSKV to your agent](docs/mcp.md) before you turn it on.
+OSKV can take commands in plain words from an AI agent such as Claude Code, through [MCP](https://modelcontextprotocol.io/). This is experimental and off by default. Turn on **Control from an agent (MCP)** in **Settings → Experimental**, copy the configuration and add it to your agent once. It holds an access code, and OSKV refuses an agent without it. The agent then connects by itself while OSKV stays open. The bar shows **Controlled by MCP** while a command runs, and only you can approve a gesture. See [how to add OSKV to your agent](docs/mcp.md) before you turn it on.
 
 ## Check model usage and cost
 
