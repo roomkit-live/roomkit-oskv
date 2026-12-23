@@ -72,6 +72,10 @@ const PLAN_MAX: u8 = 12;
 const PLAN_STEPS: [&str; 4] = ["click", "double_click", "press", "type"];
 const ONE_STEP: &str = "Take one step at a time.";
 const SEVERAL_STEPS: &str = "Use plan when the next steps are already clear and every target is visible now, such as filling the fields of one form and pressing its button. Put a step that depends on something you have not seen yet in a later call. Otherwise take one step at a time.";
+/// The answer to a hang-up check is one call or a dash, but this also holds the
+/// reasoning before it. A small model can use several hundred tokens, and a cut
+/// answer misses the request of the user.
+const HANG_UP_TOKENS: u32 = 1024;
 /// The most calls of one reply that OSKV follows as a plan when it offers none.
 const CALLS: u8 = 3;
 /// Shown when the model keeps sending replies that OSKV refuses.
@@ -248,7 +252,7 @@ impl Planner {
             system_prompt: Some(prompt.into()),
             messages: vec![AiMessage::new(AiRole::User, self.command.clone())],
             tools: vec![hang_up_tool()],
-            max_tokens: Some(64),
+            max_tokens: Some(HANG_UP_TOKENS),
             ..Default::default()
         }
     }
@@ -1170,6 +1174,9 @@ mod tests {
         assert_eq!(control.tools.len(), 1);
         assert_eq!(control.tools[0].name, HANG_UP);
         assert_eq!(control.messages.len(), 1);
+        // A lost preview costs nothing, but nothing repeats this check.
+        let preview = model.context(&screen, true).unwrap();
+        assert!(control.max_tokens > preview.max_tokens);
         let mut shown = String::new();
         assert!(
             matches!(model.decide(&screen,|s|{shown.push_str(s);Ok(())}),Ok(Decision::Done(text)) if text=="Ready")
