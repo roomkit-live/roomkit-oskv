@@ -283,6 +283,7 @@ impl<'a> Task<'a> {
             return;
         };
         self.model.record_no_reaction(&last.action);
+        self.progress.no_reaction();
         self.telemetry.mark("input.no_reaction");
         self.log.trace(format_args!("no_reaction"));
     }

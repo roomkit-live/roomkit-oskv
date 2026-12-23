@@ -195,20 +195,20 @@ impl Planner {
     }
     /// The proposal repeats inputs that led back to the same screen.
     pub fn record_repetition(&mut self) {
-        self.history.push("Your last proposal was not sent: it repeats inputs that led back to this same screen. Do not propose it again. Try another way, or stop and tell the user what you see and what blocks you.".into());
+        self.history.push("Your last proposal was not sent: it repeats inputs that led to this same screen. Do not propose it again. If the request may already be done, do not do it in another way: finish, and say what the screen shows and what it does not confirm. Otherwise try another way, or tell the user what blocks you.".into());
     }
     /// Nothing visible changed after a gesture that was sent.
     pub fn record_no_reaction(&mut self, action: &Action) {
-        let expected = match action {
+        let advice = match action {
             Action::Scroll { .. } => "This pane may have reached its end.",
             Action::Press { .. } | Action::Type { .. } => {
-                "This is normal for a copy. Otherwise it had no effect, unless something is still loading."
+                "A copy or a save shows nothing: then go on. If the step is clearly not done, try another way."
             }
             _ => {
-                "This is normal for a field that was already active: go on. Otherwise it had no effect, unless something is still loading."
+                "A field that was already active or a button that saves shows nothing: then go on with the next step. If none is left, finish, and say that the screen shows no confirmation."
             }
         };
-        self.history.push(format!("The screen did not change after this input. {expected} Do not repeat it. If the step is not done, try another way."));
+        self.history.push(format!("The screen did not change after this input, but it was sent and may have worked. Never send it again. {advice}"));
     }
     /// The screen is still the same after `times` waits in a row.
     pub fn record_wait(&mut self, times: usize) {
@@ -1230,7 +1230,9 @@ mod tests {
             request.messages[0].text()
         };
         let first = sent(&model);
-        assert!(first.contains("The screen did not change after this input."));
+        assert!(first.contains("The screen did not change after this input"));
+        // A button can save without a sign.
+        assert!(first.contains("may have worked. Never send it again."));
         // Each wait changes the request, or the model gives the same answer.
         model.record_wait(1);
         let once = sent(&model);

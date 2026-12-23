@@ -126,6 +126,8 @@ impl Step {
 pub(crate) struct Progress {
     steps: VecDeque<Step>,
     waiting: VecDeque<(View, Instant)>,
+    // The screen did not change after the last step.
+    inert: bool,
     withheld: u8,
 }
 
@@ -136,6 +138,12 @@ impl Progress {
             last.scroll = None;
         }
         self.withheld = 0;
+    }
+
+    /// The last step had no visible effect. It may still have worked, such as a
+    /// button that saves without a word, so it must not be sent again.
+    pub(super) fn no_reaction(&mut self) {
+        self.inert = true;
     }
 
     /// Whether the model can choose something else instead of a repetition,
@@ -184,6 +192,9 @@ impl Progress {
             view: View::from(frame),
             actions: actions.to_vec(),
         };
+        if self.inert && self.steps.back().is_some_and(|last| proposed.matches(last)) {
+            return Err(Stuck::Loop);
+        }
         let n = self.steps.len();
         for period in 1..=n / 2 {
             let last = n - period;
@@ -207,6 +218,7 @@ impl Progress {
     }
     pub(crate) fn commit(&mut self, step: Step) {
         self.waiting.clear();
+        self.inert = false;
         if self.steps.len() == HISTORY {
             self.steps.pop_front();
         }
@@ -412,6 +424,24 @@ mod tests {
             track.input(&frame(0), &[click(x)]).unwrap();
         }
         assert_eq!(track.input(&frame(0), &[click(80)]), Err(Stuck::Stalled));
+    }
+
+    #[test]
+    fn an_input_without_visible_effect_is_never_sent_twice_on_the_same_screen() {
+        let mut track = Progress::default();
+        let save = |x| [click(x)];
+        track.input(&frame(1), &save(50)).unwrap();
+        track.no_reaction();
+        // Neither a wait nor a point beside it makes it another input.
+        track.observe(&frame(1)).unwrap();
+        for x in [50, 54] {
+            assert_eq!(track.input(&frame(1), &save(x)), Err(Stuck::Loop));
+        }
+        // It is another input elsewhere, or once the screen has changed.
+        track.propose(&frame(2), &save(50)).unwrap();
+        track.input(&frame(1), &save(80)).unwrap();
+        // That one showed something, so the first one can follow it.
+        track.input(&frame(1), &save(50)).unwrap();
     }
 
     #[test]
