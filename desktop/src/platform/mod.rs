@@ -9,7 +9,7 @@ use crate::{
 };
 use eframe::egui::{Rect, pos2, vec2};
 use roomkit_tools_foreground::{
-    Capability, Error, ForegroundBackend, Host, LocalForeground, Log, NextKey, Permit,
+    Capability, Error, ForegroundBackend, Host, LocalForeground, Log, Permit,
     raw_window_handle::HasWindowHandle,
 };
 use std::{cell::Cell, path::PathBuf, sync::LazyLock, time::Duration};
@@ -19,7 +19,7 @@ mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-pub use labels::{control, focused_effect};
+pub use labels::{control, focused_effect, focused_text};
 pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use tests::bar_window;
@@ -241,11 +241,11 @@ impl Travel {
 pub struct Ongoing(Box<dyn roomkit_tools_foreground::Ongoing>);
 
 impl Ongoing {
-    /// True when it is complete. `ready` tells whether the next key of a text
-    /// can be sent, and whether it can activate a control.
-    pub fn poll(&mut self, ready: impl Fn(bool) -> Result<bool>) -> Result<bool> {
+    /// True when it is complete. `ready` tells whether the next part of a text
+    /// can be sent now.
+    pub fn poll(&mut self, ready: impl Fn() -> Result<bool>) -> Result<bool> {
         let refusal = Cell::new(None);
-        let permit = |key| match ready(key == NextKey::Activating) {
+        let permit = |_| match ready() {
             Ok(true) => Permit::Send,
             Ok(false) => Permit::Wait,
             Err(reason) => {

@@ -1,7 +1,7 @@
 //! Consequences belong to a single proposed input. Nothing in the model
 //! response, a transcript, or a previous turn can provide the user's consent.
 use crate::{
-    action::{Action, ActionExt, Screen, Window},
+    action::{Action, ActionExt, STALE, Screen, Window},
     config::Result,
     platform,
 };
@@ -59,6 +59,9 @@ impl Confirmation {
     }
 }
 
+/// Only the person types a password.
+pub const SECURE: &str = "This field hides what is typed, like a password. Fill it in yourself, then ask me to continue.";
+
 // Independent backstop for a control the model misclassified. Read only
 // the control at the proposed pixel, never search for another destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +69,9 @@ pub enum Observed {
     Delete,
     Send,
     Shortcut,
+    /// The keyboard is in a field that hides what is typed. No approval can send
+    /// a text there.
+    Secure,
     /// The application did not name the control in time. It could be any of
     /// the above, so nothing is sent without approval.
     Unread,
@@ -166,23 +172,32 @@ impl Observed {
         }
     }
 
-    /// Whether the control still matches what was cleared for dispatch.
-    pub fn still_cleared(cleared: Option<Self>, action: &Action) -> bool {
+    /// Fails if the control no longer matches what was cleared for dispatch.
+    pub fn still_cleared(cleared: Option<Self>, action: &Action) -> Result<()> {
         Self::covers(cleared, Self::settle(action))
     }
 
-    /// Like `still_cleared`, without waiting for a busy application. None if it
+    /// Like `still_cleared`, without waiting for a busy application. False if it
     /// did not answer.
-    pub fn recheck(cleared: Option<Self>, action: &Action) -> Option<bool> {
+    pub fn recheck(cleared: Option<Self>, action: &Action) -> Result<bool> {
         let now = Self::detect(action);
-        let covered = Self::covers(cleared, now);
-        (covered || now != Some(Self::Unread)).then_some(covered)
+        let silent = now == Some(Self::Unread) && cleared != now;
+        if !silent {
+            Self::covers(cleared, now)?;
+        }
+        Ok(!silent)
     }
 
     // Approving an unread control also covers one that turns out to have no
-    // consequential name. It never covers a button that says “Delete”.
-    fn covers(cleared: Option<Self>, now: Option<Self>) -> bool {
-        now == cleared || (cleared == Some(Self::Unread) && now.is_none())
+    // consequential name. It never covers a button that says “Delete”, nor a
+    // password field.
+    fn covers(cleared: Option<Self>, now: Option<Self>) -> Result<()> {
+        match now {
+            Some(Self::Secure) => Err(SECURE),
+            None if cleared == Some(Self::Unread) => Ok(()),
+            _ if now == cleared => Ok(()),
+            _ => Err(STALE),
+        }
     }
 
     /// Ask again while the application is busy, typically just after a click.
@@ -229,12 +244,17 @@ impl Observed {
                     "backspace" if cmd => Some(Self::Delete),
                     "return" if cmd => Some(Self::Shortcut),
                     "d" if cmd && key.contains("shift+") => Some(Self::Shortcut),
-                    "return" | "space" => platform::focused_effect(),
+                    "v" if cmd => platform::focused_text(false),
+                    "return" => platform::focused_effect(),
+                    "space" if cmd => platform::focused_effect(),
+                    "space" => platform::focused_text(true),
+                    // One character, as if it was typed.
+                    main if !cmd && main.len() == 1 => platform::focused_text(false),
                     _ => None,
                 }
             }
             // A space activates a button that has the keyboard.
-            Action::Type { text } if text.contains(' ') => platform::focused_effect(),
+            Action::Type { text } => platform::focused_text(text.contains(' ')),
             _ => None,
         }
     }
@@ -246,6 +266,9 @@ pub fn review_label(
     requested: Option<&Confirmation>,
     observed: Option<Observed>,
 ) -> Result<Option<String>> {
+    if observed == Some(Observed::Secure) {
+        return Err(SECURE);
+    }
     if let Some(request) = requested {
         if matches!(
             (request.effect, observed),
@@ -268,6 +291,7 @@ pub fn review_label(
             action.description(),
             crate::i18n::tr("Unidentified control")
         )),
+        Some(Observed::Secure) => unreachable!("refused above"),
         None => all.then(|| action.description()),
     })
 }
@@ -418,13 +442,30 @@ mod tests {
         let label = review_label(&click, false, None, Some(Unread)).unwrap();
         assert!(label.unwrap().starts_with(&click.description()));
         // The answer can arrive between the approval and the click.
-        assert!(Observed::covers(Some(Unread), Some(Unread)));
-        assert!(Observed::covers(Some(Unread), None));
-        assert!(!Observed::covers(Some(Unread), Some(Delete)));
+        assert_eq!(Observed::covers(Some(Unread), Some(Unread)), Ok(()));
+        assert_eq!(Observed::covers(Some(Unread), None), Ok(()));
+        assert_eq!(Observed::covers(Some(Unread), Some(Delete)), Err(STALE));
         // Silence is not the answer that allowed an automatic click.
-        assert!(!Observed::covers(None, Some(Unread)));
-        assert!(!Observed::covers(Some(Delete), Some(Unread)));
-        assert!(!Observed::covers(Some(Delete), None));
+        assert_eq!(Observed::covers(None, Some(Unread)), Err(STALE));
+        assert_eq!(Observed::covers(Some(Delete), Some(Unread)), Err(STALE));
+        assert_eq!(Observed::covers(Some(Delete), None), Err(STALE));
+    }
+
+    #[test]
+    fn no_approval_sends_a_text_to_a_password_field() {
+        use Observed::*;
+        let text = Action::Type { text: "x".into() };
+        let request = Confirmation::parse(Effect::SendMessage, "Alex").unwrap();
+        for all in [true, false] {
+            for request in [None, request.as_ref()] {
+                let label = review_label(&text, all, request, Some(Secure));
+                assert_eq!(label, Err(SECURE));
+            }
+        }
+        // The keyboard can reach the field after the approval.
+        for cleared in [None, Some(Unread), Some(Send), Some(Secure)] {
+            assert_eq!(Observed::covers(cleared, Some(Secure)), Err(SECURE));
+        }
     }
 
     #[test]

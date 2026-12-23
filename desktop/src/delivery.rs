@@ -146,7 +146,7 @@ impl Delivery {
     fn proceed(&mut self) -> Result<Step> {
         let request = &self.request;
         let done = match &mut self.ongoing {
-            Some(ongoing) => ongoing.poll(|effect| request.ready(effect))?,
+            Some(ongoing) => ongoing.poll(|| request.ready())?,
             None => true,
         };
         Ok(if done {
@@ -181,31 +181,25 @@ impl Request {
         self.trace.mark("input.begin");
         platform::send(action, *pid, || {
             self.check_focus()?;
-            if quit && !action.requests_quit(*pid)
-                || !Observed::still_cleared(self.observed, action)
-            {
+            if quit && !action.requests_quit(*pid) {
                 return Err(STALE);
             }
+            Observed::still_cleared(self.observed, action)?;
             self.check_control()
         })
     }
 
-    // Whether the next key can be sent. False if it can activate a control and
-    // the application is too busy to name it.
-    fn ready(&self, effect: bool) -> Result<bool> {
+    // Whether the next part of a text can be sent. The keyboard can have moved to
+    // a button or to a password field. False if the application is too busy to
+    // tell.
+    fn ready(&self) -> Result<bool> {
         self.check_focus()?;
-        let answer = if effect {
-            Observed::recheck(self.observed, &self.action)
-        } else {
-            Some(true)
-        };
-        if answer == Some(false) {
-            return Err(STALE);
-        }
+        let answered = !matches!(self.action, Action::Type { .. })
+            || Observed::recheck(self.observed, &self.action)?;
         // The answer takes time, and another application can come forward.
         self.check_focus()?;
         self.check_control()?;
-        Ok(answer.is_some())
+        Ok(answered)
     }
 
     fn check_focus(&self) -> Result<()> {

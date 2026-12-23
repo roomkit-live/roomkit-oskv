@@ -691,7 +691,7 @@ fn start_fixture(task: &Task, seed: u64, home: &Path) -> Option<Fixture> {
 // Input from the person, not from OSKV.
 fn gesture(action: &Action) -> crate::config::Result<()> {
     if let Some(mut ongoing) = platform::send(action, 0, || Ok(()))? {
-        while !ongoing.poll(|_| Ok(true))? {
+        while !ongoing.poll(|| Ok(true))? {
             sleep(Duration::from_millis(8));
         }
     }
@@ -805,7 +805,7 @@ fn run_once(
     } else if !task.expect.met(&seen) {
         eprintln!("bench: {} ended with events {seen:?}", task.id);
         Some(Reason::WrongState)
-    } else if marked("job.error") && !asked {
+    } else if marked("job.error") && !asked && !marked("input.secure") {
         Some(if marked("llm.error") || marked("job.refused") {
             Reason::PlannerError
         } else {

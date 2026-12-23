@@ -339,6 +339,7 @@
   "The shared screen keeps changing. Gesture cancelled. Pause any video and try again.": "L’écran partagé continue de changer. Geste annulé. Mettez les vidéos en pause et réessayez.",
   "The visible command conflicts with the request. Gesture cancelled.": "La commande visible ne correspond pas à la demande. Geste annulé.",
   "This account cannot access the selected model.": "Ce compte n’a pas accès au modèle choisi.",
+  "This field hides what is typed, like a password. Fill it in yourself, then ask me to continue.": "Ce champ masque la saisie, comme un mot de passe. Remplissez-le vous-même, puis demandez-moi de continuer.",
   "This gesture is unsupported. No input sent.": "Ce geste n’est pas pris en charge et n’a pas été envoyé.",
   "This shortcut is not available with the active keyboard layout.": "Ce raccourci n’est pas disponible avec la disposition actuelle du clavier.",
   "This shortcut is reserved for the OSKV microphone.": "Ce raccourci est réservé au micro d’OSKV.",

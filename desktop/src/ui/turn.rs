@@ -206,6 +206,9 @@ impl App {
 
     pub(super) fn finish(&mut self, outcome: Result<String>) {
         if let Some(job) = &self.turn.job {
+            if outcome == Err(crate::confirmation::SECURE) {
+                job.trace.mark("input.secure");
+            }
             job.trace.mark(if outcome.is_ok() {
                 "job.ok"
             } else {
