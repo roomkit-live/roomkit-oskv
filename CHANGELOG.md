@@ -6,6 +6,7 @@
 - “Stop” works after other words, as in “No, not that one, stop!”, and “stop it” or “cancel that” no longer starts a new command.
 - More buttons need your approval even when the model does not report them: “Send (Ctrl+Enter)”, “Move to Bin”, “Delete 3 messages”, and buttons that pay, order or publish.
 - On a Mac, a control that a busy application does not name in time now needs your approval, as on Linux and Windows. Before, OSKV treated it as a control without a name and clicked in automatic mode.
+- A lost connection or a busy provider no longer ends a command at once. OSKV asks again after 1 second, then after 3 more, on a new image of the screen. Nothing is sent twice, and **Stop** works during the wait. A refused key, a missing model or a request lost after more than 15 seconds still stops the command.
 
 ## 0.3.0 - 2026-12-23
 

@@ -588,3 +588,182 @@ fn conversation_streams_typed_and_spoken_replies_without_desktop_tools_or_images
         }
     }
 }
+
+/// A provider that fails its first requests, then answers.
+struct Flaky {
+    failures: usize,
+    failure: u16,
+    calls: Arc<AtomicUsize>,
+}
+
+impl HttpTransport for Flaky {
+    fn send(&self, _: reqwest::Client, _: reqwest::Request) -> HttpTransportFuture<'_> {
+        Box::pin(async move {
+            if self.calls.fetch_add(1, Ordering::SeqCst) < self.failures {
+                return Ok(http::Response::builder()
+                    .status(self.failure)
+                    .body(json!({"error":{"message":"private detail"}}).to_string())
+                    .unwrap()
+                    .into());
+            }
+            let done = json!({"type":"response.completed","response":{
+                "id":"resp_test","status":"completed","model":DEFAULT_MODEL,
+                "output":[{"type":"message","id":"msg","role":"assistant","status":"completed",
+                    "content":[{"type":"output_text","text":"Ready.","annotations":[]}]}],
+                "usage":{"input_tokens":12,"output_tokens":5}
+            }});
+            let part = json!({"type":"response.output_text.delta","item_id":"msg",
+                "output_index":0,"content_index":0,"delta":"Ready."});
+            Ok(http::Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(format!("data: {part}\n\ndata: {done}\n\n"))
+                .unwrap()
+                .into())
+        })
+    }
+}
+
+fn flaky(failures: usize, failure: u16) -> (Client, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let config =
+        configuration(DEFAULT_MODEL, None, || Ok("fixture-key".to_owned().into())).unwrap();
+    let transport = Arc::new(Flaky {
+        failures,
+        failure,
+        calls: calls.clone(),
+    });
+    let _enter = crate::runtime().enter();
+    let provider = OpenAi::with_transport(config, transport).unwrap();
+    (Client::new(Arc::new(provider), Access::Api), calls)
+}
+
+fn local_client(port: u16) -> Client {
+    let profile = Connection {
+        url: format!("http://127.0.0.1:{port}/v1"),
+        model: "example/model".into(),
+        ..Default::default()
+    };
+    let provider = client(compatible_config(&profile, "unused").unwrap()).unwrap();
+    Client::new(Arc::new(provider), Access::Api)
+}
+
+/// A real server that drops the connection in the middle of its first reply.
+fn cutting_server() -> Client {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for cut in [true, false] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                let line = line.trim().to_ascii_lowercase();
+                if let Some(value) = line.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line.is_empty() {
+                    break;
+                }
+            }
+            request.read_exact(&mut vec![0; length]).unwrap();
+            let part = |text: &str, reason: Value| {
+                let delta = json!({"choices":[{"index":0,"delta":{"content":text},
+                    "finish_reason":reason}]});
+                format!("data: {delta}\n\n")
+            };
+            let (body, missing) = if cut {
+                (part("Rea", Value::Null), 100)
+            } else {
+                let end = part("Ready.", "stop".into());
+                (format!("{end}data: [DONE]\n\n"), 0)
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len() + missing
+            )
+            .unwrap();
+        }
+    });
+    local_client(port)
+}
+
+fn text_planner(client: Client, trace: crate::telemetry::Trace) -> Planner {
+    Planner::new(client, Command::Text("Ready?".into(), trace))
+}
+
+#[test]
+fn only_a_failure_that_can_pass_lets_the_request_go_again() {
+    let screen = image::RgbImage::new(12, 12);
+    for (failure, passes) in [
+        (429, true),
+        (503, true),
+        (529, true),
+        (400, false),
+        (401, false),
+        (403, false),
+        (404, false),
+    ] {
+        let (client, calls) = flaky(1, failure);
+        let decision = text_planner(client, Default::default()).decide(&screen, |_| Ok(()));
+        // The planner sends one request. Its caller decides whether to ask again.
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let lost = matches!(decision, Ok(Decision::Lost(_)));
+        assert_eq!((lost, decision.is_err()), (passes, !passes), "{failure}");
+        // The full request already follows a preview.
+        let (client, _) = flaky(1, failure);
+        let trace = crate::telemetry::Trace::default().request("llm.preview");
+        let preview = text_planner(client, trace).live_decision(&screen, Duration::from_secs(5));
+        assert!(preview.is_err(), "{failure}");
+    }
+}
+
+#[test]
+fn a_provider_that_cannot_be_reached_can_be_asked_again() {
+    // Nothing listens on this port once the listener is closed.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let planner = text_planner(local_client(port), Default::default());
+    let decision = planner.decide(&image::RgbImage::new(12, 12), |_| Ok(()));
+    assert!(matches!(decision, Ok(Decision::Lost(_))));
+}
+
+#[test]
+fn a_conversation_asks_again_twice_and_shows_one_reply() {
+    use crate::session::{Event, Job, Outcome};
+    let run = |client: Client| {
+        let job = Job::conversation(move || Ok(text_planner(client, Default::default())));
+        let (mut shown, mut cleared) = (String::new(), vec![]);
+        loop {
+            match job.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::Text(delta) => shown.push_str(&delta),
+                Event::ClearText => cleared.push(std::mem::take(&mut shown)),
+                Event::Finished(result) => break (shown, cleared, result),
+                _ => panic!("unexpected conversation event"),
+            }
+        }
+    };
+    // The start of a reply that was cut does not stay before the next one.
+    let (shown, cleared, result) = run(cutting_server());
+    assert!(matches!(result, Ok(Outcome::Reply(text)) if text == "Ready."));
+    assert_eq!(
+        (shown.as_str(), cleared),
+        ("Ready.", vec!["Rea".to_owned()])
+    );
+    let (client, calls) = flaky(2, 503);
+    let (shown, _, result) = run(client);
+    assert!(matches!(result, Ok(Outcome::Reply(_))) && shown == "Ready.");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    for (failure, expected) in [(503, 3), (401, 1)] {
+        let (client, calls) = flaky(9, failure);
+        assert!(run(client).2.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), expected, "{failure}");
+    }
+}

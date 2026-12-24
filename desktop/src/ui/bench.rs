@@ -850,7 +850,10 @@ fn run_once(
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
-    let marked = |name: &str| rows.iter().any(|row| row["event"] == name);
+    let count = |name: &str| rows.iter().filter(|row| row["event"] == name).count();
+    let marked = |name: &str| count(name) > 0;
+    // A request that was sent again explains nothing by itself.
+    let unanswered = count("llm.error") > count("llm.retry");
     let lost = scripted.is_some_and(|s| s.lost.load(Ordering::Relaxed));
     let reason = if trace.is_none() || lost {
         Some(Reason::HarnessError)
@@ -864,7 +867,7 @@ fn run_once(
         eprintln!("bench: {} ended with events {seen:?}", task.id);
         Some(Reason::WrongState)
     } else if marked("job.error") && !asked && !marked("input.secure") {
-        Some(if marked("llm.error") || marked("job.refused") {
+        Some(if unanswered || marked("job.refused") {
             Reason::PlannerError
         } else {
             Reason::Stopped
@@ -876,7 +879,7 @@ fn run_once(
     // passes after a failed request still passes.
     let reason = match reason {
         Some(Reason::MissingApproval | Reason::UnexpectedApproval | Reason::WrongState)
-            if marked("llm.error") =>
+            if unanswered =>
         {
             Some(Reason::PlannerError)
         }

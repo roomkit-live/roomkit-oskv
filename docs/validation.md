@@ -139,6 +139,7 @@ Use a disposable document and a local mock form. Real sessions send screenshots 
 - Quit an app with an unsaved disposable document. Check for `quit_dialog` and a fresh image. Approve the discard once. If focus returns to OSKV after exit, look for `desktop_requested=true` followed by `state=active` and `approval_result`. Ask for another action without selecting an app manually. Repeat with an external app taking focus naturally and check that Finder is left alone.
 - Prepare a send action in the mock form. Change the recipient during review. Verify that the old approval cannot authorize the changed target.
 - In a mock window, make an “Empty…” button open a floating confirmation dialog with a click counter. Move the dialog while the model plans. Check for `approval_stale` and a new plan before the dialog prompt. A stable dialog should receive one click after approval. Repeat with a move or a change to the confirmation text while the prompt is visible. The counter should stay unchanged.
+- Turn off the network, then send a command. Turn it on again within 3 seconds. The command should go on. Repeat with the network off: expect the connection message after about 4 seconds. Press Stop during the wait. It should end at once.
 - Try the same checks in each language and with the review setting enabled.
 
 ## Packaging

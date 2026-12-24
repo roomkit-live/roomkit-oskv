@@ -35,6 +35,12 @@ pub(crate) use post_input::PostInput;
 pub(crate) use progress::{Progress, Step};
 
 pub const TIMEOUT: Duration = Duration::from_secs(30);
+// One more request after each.
+const PAUSES: [Duration; 2] = if cfg!(test) {
+    [Duration::from_millis(30); 2]
+} else {
+    [Duration::from_secs(1), Duration::from_secs(3)]
+};
 pub struct Approval {
     pub label: String,
     pub pid: Option<i32>,
@@ -140,17 +146,25 @@ impl Job {
         Self::spawn(move |worker| {
             let model = build()?;
             worker.check()?;
-            let reply = model.converse(|text| {
-                worker.check()?;
-                worker
-                    .tx
-                    .send(Event::Text(text.to_owned()))
-                    .map_err(|_| STOP)
-            })?;
-            match reply {
-                Decision::Done(text) => Ok(Outcome::Reply(text)),
-                Decision::HangUp => Ok(Outcome::HangUp),
-                _ => Err(crate::planner::REFUSED),
+            let mut lost = 0;
+            loop {
+                let reply = model.converse(|text| {
+                    worker.check()?;
+                    worker
+                        .tx
+                        .send(Event::Text(text.to_owned()))
+                        .map_err(|_| STOP)
+                })?;
+                return match reply {
+                    Decision::Done(text) => Ok(Outcome::Reply(text)),
+                    Decision::HangUp => Ok(Outcome::HangUp),
+                    Decision::Lost(why) => {
+                        worker.tx.send(Event::ClearText).map_err(|_| STOP)?;
+                        worker.pause(&mut lost, why)?;
+                        continue;
+                    }
+                    _ => Err(crate::planner::REFUSED),
+                };
             }
         })
     }
@@ -199,6 +213,20 @@ struct Worker {
 impl Worker {
     fn speaking(&self) -> bool {
         self.speaking.load(Ordering::Acquire)
+    }
+    /// Wait before the model is asked again after a lost request: a busy
+    /// provider needs more time than a dropped connection. No input depends on
+    /// a reply that never came, so asking again is safe. Fails with `why` once
+    /// `lost` requests in a row were enough.
+    fn pause(&self, lost: &mut usize, why: &'static str) -> Result<()> {
+        let pause = *PAUSES.get(*lost).ok_or(why)?;
+        *lost += 1;
+        let until = Instant::now() + pause;
+        while Instant::now() < until {
+            self.check()?;
+            thread::sleep(Duration::from_millis(20).min(pause));
+        }
+        self.check()
     }
     fn incorporate(&self, model: &mut Planner) -> Result<bool> {
         let mut updated = false;

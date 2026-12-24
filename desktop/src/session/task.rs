@@ -58,6 +58,8 @@ pub(super) struct Task<'a> {
     // The application and the point of the last click, once the model has the
     // screen that followed it. Only text was sent since.
     pub active: Option<(i32, (u32, u32))>,
+    // How many requests in a row had no complete reply.
+    pub lost: usize,
     // How often in a row a wait ended on the same screen.
     pub waits: usize,
     pub after_quit: bool,
@@ -127,6 +129,7 @@ impl<'a> Task<'a> {
             dispatched: None,
             reaction: None,
             active: None,
+            lost: 0,
             waits: 0,
             after_quit: false,
             finishing: None,
@@ -177,6 +180,11 @@ impl<'a> Task<'a> {
                 let cleared = self.worker.tx.send(Event::ClearText);
                 cleared.map_err(|_| STOP)?;
             }
+            if let Decision::Lost(why) = decision {
+                self.ask_again(frame.pid, why)?;
+                continue;
+            }
+            self.lost = 0;
             require_front(pid)?;
             let (id, actions, request, last) = match decision {
                 Decision::Plan(id, steps, last) => {
@@ -191,7 +199,7 @@ impl<'a> Task<'a> {
                     self.replan(frame.pid, Instant::now());
                     continue;
                 }
-                Decision::Done(_) | Decision::HangUp | Decision::Partly(..) => {
+                Decision::Done(_) | Decision::HangUp | Decision::Partly(..) | Decision::Lost(_) => {
                     unreachable!("answered above")
                 }
             };
@@ -380,6 +388,16 @@ impl<'a> Task<'a> {
         Ok((frame, decision, streaming))
     }
 
+    // The next request gets a new image, since the screen can change meanwhile.
+    fn ask_again(&mut self, pid: i32, why: &'static str) -> Result<()> {
+        let sent = self.sent;
+        self.log.trace(format_args!("lost sent={sent}"));
+        self.worker.pause(&mut self.lost, why)?;
+        self.telemetry.mark("llm.retry");
+        self.replan(pid, Instant::now());
+        Ok(())
+    }
+
     // Nothing was sent from a refused reply. Tell the model why, unless it
     // already had its chances.
     fn answer_again(&mut self, why: Refusal) -> Result<()> {
@@ -562,6 +580,30 @@ pub(super) mod tests {
             let heard = outside.events.try_recv();
             assert!(matches!(heard, Ok(Event::Incorporated(text)) if text == "No, Pierre"));
             assert_eq!(task.interrupted(), Ok(false));
+        });
+    }
+
+    // The screen can change while the provider recovers.
+    #[test]
+    fn a_lost_request_is_asked_again_twice_on_a_new_image() {
+        with_task("Open the menu", |task, _outside| {
+            for lost in 1..=2 {
+                let before = Instant::now();
+                assert_eq!(task.ask_again(42, "Unavailable."), Ok(()));
+                assert_eq!((task.lost, task.expected), (lost, Some(42)));
+                assert!(task.fence.take().is_some_and(|fence| fence > before));
+            }
+            assert_eq!(task.ask_again(42, "Unavailable."), Err("Unavailable."));
+            assert!(task.fence.is_none());
+        });
+    }
+
+    #[test]
+    fn a_stop_ends_the_wait_before_the_next_request() {
+        with_task("Open the menu", |task, _outside| {
+            task.worker.cancelled.store(true, Ordering::Release);
+            assert_eq!(task.ask_again(42, "Unavailable."), Err(STOP));
+            assert!(task.fence.is_none());
         });
     }
 }

@@ -20,7 +20,10 @@ use roomkit_ai::{
 use roomkit_tools_foreground::gestures::{catalog, fill_secret};
 use roomkit_tools_secrets::SecretVault;
 use serde_json::{Map, Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -69,6 +72,9 @@ pub enum Decision {
     Partly(Box<Decision>, usize),
     /// A reply that OSKV does not use.
     Refused(Refusal),
+    /// No complete reply, for a reason that can pass, with the message to show
+    /// if it does not.
+    Lost(&'static str),
 }
 /// One gesture of a plan. Each step is checked and approved on its own.
 pub struct PlanStep {
@@ -100,6 +106,8 @@ const CALLS: u8 = 3;
 pub const REFUSED: &str = "The model's replies could not be used. Nothing more was sent. Try again or choose another model.";
 /// Shown when a sensitive gesture came without a description to approve.
 pub const UNCLEAR: &str = "The model did not say clearly what it wanted to delete, close or send. Nothing was sent. Say it again with more detail.";
+/// A request lost after this long is not sent again.
+const PATIENCE: Duration = Duration::from_secs(15);
 const WAITED: &str = "Waited";
 const INTERRUPTED: &str = "Response interrupted. Check the result on screen.";
 /// Shown when a turn ends after a gesture the model marked as its last. The
@@ -473,6 +481,7 @@ impl Planner {
         self.client.prepare(&mut context);
         let mut counts = crate::usage::Counts::default();
         let span = trace.stage("llm");
+        let started = Instant::now();
         let result = crate::runtime().block_on(trace.scope(async {
             let stream = self
                 .client
@@ -500,13 +509,18 @@ impl Planner {
             self.client.access,
             self.client.effort(),
         );
+        // The full request follows a preview, and nobody waits a long time twice.
+        let result = match result {
+            Ok(Decision::Lost(why)) if trace.preview() || started.elapsed() >= PATIENCE => Err(why),
+            result => result,
+        };
         let outcome = match &result {
             // Recorded with its tool when the reply was read.
             Ok(Decision::Refused(_)) => None,
             Ok(Decision::Done(_)) => Some("llm.reply"),
             Ok(Decision::HangUp) => Some("llm.hang_up"),
+            Ok(Decision::Lost(_)) | Err(_) => Some("llm.error"),
             Ok(_) => Some("llm.proposal"),
-            Err(_) => Some("llm.error"),
         };
         if let Some(event) = outcome {
             trace.mark(event);
@@ -528,7 +542,11 @@ async fn read_decision(
     let mut calls = vec![];
     let mut text = String::new();
     while let Some(event) = events.next().await {
-        let event = event.map_err(providers::error)?;
+        let event = match event {
+            Ok(event) => event,
+            Err(error) if error.retryable => return Ok(Decision::Lost(providers::error(error))),
+            Err(error) => return Err(providers::error(error)),
+        };
         if first_tool
             && matches!(
                 event,
