@@ -3,7 +3,7 @@
 //! answer again. This never authorizes an input.
 use super::plan::{TOLERANCE, changes};
 use crate::{
-    action::{Action, Screen},
+    action::{Action, ActionExt, Screen},
     frames::Frame,
 };
 use std::{ops::Range, sync::Arc};
@@ -29,6 +29,10 @@ pub(super) fn unchanged(before: &Frame, after: &Frame, action: &Action) -> bool 
     let (old, new) = (&before.screen, &after.screen);
     if before.pid != after.pid || !old.same_surfaces(new) {
         return false;
+    }
+    // The console in front can go on while its launcher has yet to open.
+    if action.leaves_window() {
+        return true;
     }
     let (mut left, mut right, mut count) = (u32::MAX, 0, 0);
     for (columns, lines) in place(before, action) {
@@ -153,6 +157,19 @@ mod tests {
         let mut longer = launcher();
         longer.screen.panels[0].bottom += 90;
         assert!(!unchanged(&launcher(), &longer, &press()));
+    }
+
+    #[test]
+    fn a_console_that_moves_does_not_hide_that_no_launcher_opened_yet() {
+        let open = Action::Press {
+            key: "cmd+space".into(),
+        };
+        let line = painted(frame(), (110, 60, 150, 20));
+        assert!(!unchanged(&frame(), &line, &press()));
+        // On Linux and Windows, this key goes to the console.
+        let own = cfg!(target_os = "macos");
+        assert_eq!(unchanged(&frame(), &line, &open), own);
+        assert!(!unchanged(&frame(), &launcher(), &open));
     }
 
     #[test]

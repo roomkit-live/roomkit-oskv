@@ -67,8 +67,12 @@ impl Worker {
         }
         Err("Could not confirm that the app quit. Check the screen.")
     }
-    pub(super) fn post_input(&self, video: &Reader, mut wait: PostInput) -> Result<Arc<Frame>> {
-        let mut after = wait.after;
+    pub(super) fn post_input(
+        &self,
+        video: &Reader,
+        wait: &mut PostInput,
+        mut after: Instant,
+    ) -> Result<Arc<Frame>> {
         loop {
             self.check()?;
             let frame = video.after_input(after)?;

@@ -237,17 +237,17 @@ impl<'a> Task<'a> {
     // Resolve the next foreground from the post-input frame itself.
     pub fn after_last_input(&mut self) -> Result<Option<Arc<Frame>>> {
         let wait = self.dispatched.take();
-        let Some(wait) = wait.filter(|_| self.expected.is_none()) else {
+        let Some(mut wait) = wait.filter(|_| self.expected.is_none()) else {
             return Ok(None);
         };
         let Some(watch) = self.sheet_watch.take() else {
-            let mut frame = self.worker.post_input(self.video, wait)?;
+            let after = wait.after;
+            let mut frame = self.worker.post_input(self.video, &mut wait, after)?;
             let until = Instant::now() + REACTION;
             let quiet = |frame: &Frame| self.reaction.as_ref().is_some_and(|r| r.missing(frame));
             while quiet(&frame) && Instant::now() < until {
-                self.worker.check()?;
                 let after = frame.started + Duration::from_millis(1);
-                frame = self.video.after_input(after)?;
+                frame = self.worker.post_input(self.video, &mut wait, after)?;
             }
             return Ok(Some(frame));
         };
