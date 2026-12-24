@@ -2,6 +2,8 @@
 
 This optional extension supplies the pointer position over native Wayland windows when OSKV uses XWayland for its floating overlay. It does not capture images, report button or keyboard state, or control input.
 
+The Linux package installs it for `/usr/bin/oskv`: only step 3 remains. From a source checkout:
+
 1. Build OSKV with `cargo build --locked --release --bin oskv` from the project root.
 2. Run `./scripts/install-gnome-pointer.sh`. Pass an absolute executable path if you use a different target directory.
 3. Open Extensions, enable user extensions and enable **OSKV Pointer**. If it is missing, sign out and back in. Check `gnome-extensions info oskv-pointer@roomkit.live` for the active state.

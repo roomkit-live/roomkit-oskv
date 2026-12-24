@@ -4,7 +4,7 @@
 
 ## 0.3.0 - 2026-12-23
 
-**OSKV 0.3.0** works with Claude, Gemini and OpenRouter as well as OpenAI, finishes typed commands with fewer model requests and can fill in a password that the model never sees. It also controls Linux and, as a preview, Windows desktops when built from source.
+**OSKV 0.3.0** works with Claude, Gemini and OpenRouter as well as OpenAI, finishes typed commands with fewer model requests and can fill in a password that the model never sees. It can also be downloaded for Linux and, as a preview, for Windows.
 
 ### Models and cost
 
@@ -54,8 +54,9 @@ The bar shows who is in control, and the microphone of the computer closes meanw
 - Floating replies that would cover the input appear in the middle of the screen.
 - On a Mac, the Settings header follows the pointer while you drag it, hovering works in context menus such as **Options** in the Dock, and the permission prompts name the provider selected in Settings instead of OpenAI.
 
-### Linux and Windows, from source
+### Linux and Windows
 
+- OSKV can be installed without building it: a package for Ubuntu 24.04 or later and Debian 13, an archive for other Linux distributions and a ZIP for Windows. They are for 64-bit Intel and AMD processors.
 - Linux has the same typed and spoken requests and gesture approvals as the Mac, through the system portal. It was tested with GNOME 50 on Wayland. Speech is recognized locally.
 - Approvals on Linux check the whole shared screen, read the button that is really under a click or that has the keyboard, and answer to **Tab** and **Esc** without a click first. OSKV asks too when the application does not name the control in time.
 - The optional OSKV Pointer extension for GNOME Shell 50 keeps the halo aligned over native Wayland windows.
@@ -68,13 +69,19 @@ The bar shows who is in control, and the microphone of the computer closes meanw
 
 ### Install or update
 
-Download `OSKV-0.3.0-macos-arm64.zip` below, quit any running copy, unzip the archive and move **OSKV.app** to Applications. The app is signed with Developer ID and notarized by Apple. Requires **macOS 14 or later on Apple silicon**. For Linux and Windows, [build from source](https://github.com/roomkit-live/roomkit-oskv/tree/v0.3.0#build-from-source).
+Quit any running copy, then take the download for your system below.
+
+- **macOS 14 or later on Apple silicon**: unzip `OSKV-0.3.0-macos-arm64.zip` and move **OSKV.app** to Applications. The app is signed with Developer ID and notarized by Apple.
+- **Ubuntu 24.04 or later, or Debian 13**: run `sudo apt install ./OSKV-0.3.0-linux-x86_64.deb`, then open **OSKV** from your applications. For another distribution, unpack `OSKV-0.3.0-linux-x86_64.tar.gz`. See [what Linux needs](https://github.com/roomkit-live/roomkit-oskv/tree/v0.3.0#linux-desktop-control).
+- **Windows 10 version 2004 or later (preview)**: unzip `OSKV-0.3.0-windows-x86_64.zip` into a folder that you keep and open **oskv.exe**. The program is not signed, so Windows can show a warning. [Check the download first](https://github.com/roomkit-live/roomkit-oskv/tree/v0.3.0#windows-desktop-control).
+
+Speech on Linux and Windows needs a processor with AVX2.
 
 ### Before using desktop control
 
-Choose a model that supports images, streaming and tool calls, and grant Screen Recording and Accessibility access. Access to the default `gpt-6.1-terra` model depends on your account. API usage may incur separate charges.
+Choose a model that supports images, streaming and tool calls, and, on a Mac, grant Screen Recording and Accessibility access. Linux asks you to share the screen, and Windows asks for nothing. Access to the default `gpt-6.1-terra` model depends on your account. API usage may incur separate charges.
 
-Speech recognition runs locally and requires about 2.1 GB for the model plus the runtime. You can type without installing voice support. The provider that you select receives screen images, requests, recent context and voice transcripts, which may include partial phrases. It also receives the names of your saved passwords and of the applications where they can be used, never their values. Move private information off the main display, keep gesture review enabled and supervise actions. Stopping a task cannot undo input already sent.
+Speech recognition runs locally. Its model takes about 2.1 GB plus the runtime on a Mac, and 528 MB on Linux and Windows. You can type without installing voice support. The provider that you select receives screen images, requests, recent context and voice transcripts, which may include partial phrases. It also receives the names of your saved passwords and of the applications where they can be used, never their values. Move private information off the main display, keep gesture review enabled and supervise actions. Stopping a task cannot undo input already sent.
 
 [Setup guide](https://github.com/roomkit-live/roomkit-oskv/tree/v0.3.0#readme) · [Model access and voice troubleshooting](https://github.com/roomkit-live/roomkit-oskv/blob/v0.3.0/docs/models.md)
 

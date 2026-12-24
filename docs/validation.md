@@ -145,3 +145,12 @@ Use a disposable document and a local mock form. Real sessions send screenshots 
 `./scripts/bundle.sh --local` builds and verifies a local app. It uses the selected Developer ID identity or ad hoc signing if none is available. `OSKV_SIGN_IDENTITY=-` explicitly selects ad hoc signing. Inspect the build with `./oskv debug --version`.
 
 Running `./scripts/bundle.sh` without arguments creates a ZIP and checksum under `dist/local/`. Distribution signing requires `OSKV_SIGN_IDENTITY`. Notarization is a separate upload through `scripts/notarize.sh`. A local build never submits the app to Apple.
+
+### Linux and Windows downloads
+
+`./scripts/package.sh` builds them in `dist/`, on Linux or in Git Bash on Windows. CI does the same for each commit on `main`. Try the files that a release will offer on computers without Rust or the development libraries.
+
+- On Ubuntu, install the `.deb` with `sudo apt install ./OSKV-*.deb`. Open **OSKV** from the applications and expect its icon in the dock. `apt remove oskv` should remove the program and the pointer extension.
+- Unpack the `.tar.gz` on another distribution and run `./oskv demo`.
+- Unzip the Windows ZIP and open `oskv.exe` from Explorer. No terminal window should stay behind OSKV. Run `.\oskv.exe --version` in PowerShell and expect the version in that window.
+- On each system, download the speech model, run **Test voice** and send one typed and one spoken request.

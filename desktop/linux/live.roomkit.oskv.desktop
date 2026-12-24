@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=OSKV
+Comment=Control your desktop by text or voice
+Comment[fr]=Contrôlez votre bureau par texte ou par la voix
+Exec=oskv
+Icon=live.roomkit.oskv
+Terminal=false
+Categories=Utility;Accessibility;
+StartupWMClass=live.roomkit.oskv
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Name[fr]=Réglages
+Exec=oskv settings

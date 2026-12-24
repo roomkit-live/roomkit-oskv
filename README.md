@@ -13,9 +13,9 @@
 
 By default, you review each gesture. Press **Tab** to approve it or **Esc** to cancel. Say **“stop”** to interrupt a voice task.
 
-**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · **[Download OSKV 0.3.0 for Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-macos-arm64.zip)** · **[Linux setup](#linux-desktop-control)** · **[Windows preview](#windows-desktop-control)**
+**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · Download OSKV 0.3.0 for **[Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-macos-arm64.zip)** · **[Linux](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-linux-x86_64.deb)** · **[Windows (preview)](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-windows-x86_64.zip)**
 
-The [Mac download](#install-or-update-on-macos) is for Apple silicon ([release notes and checksum](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.3.0)). Linux and the Windows preview are available from source. The Windows preview accepts voice and text commands on your primary monitor.
+Set up OSKV on [macOS](#install-or-update-on-macos), [Linux](#linux-desktop-control) or [Windows](#windows-desktop-control). The Mac download is for Apple silicon, the others for 64-bit Intel and AMD processors ([release notes and checksums](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.3.0)). The Windows preview accepts voice and text commands on your primary monitor.
 
 Speech recognition runs locally. For live control, your chosen model provider receives screen images, text and context. OSKV works with OpenAI, Claude, Gemini, OpenRouter and compatible servers.
 
@@ -27,11 +27,19 @@ Speech recognition runs locally. For live control, your chosen model provider re
 
 ## Linux desktop control
 
-Build from source with [Rust via rustup](https://rustup.rs/). On Ubuntu, install `build-essential cmake pkg-config libasound2-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev`. Use a local desktop with a Secret Service keyring, XWayland for the bar, PipeWire and an XDG portal implementing RemoteDesktop and ScreenCast. Tested with GNOME 50 on Wayland. The optional pointer extension is independent of desktop control.
+Install the [package](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-linux-x86_64.deb) on Ubuntu 24.04 or later, or Debian 13, then open **OSKV** from your applications or run `oskv`.
 
-1. Run `./oskv settings`. In **Providers and keys**, select OpenAI, Anthropic, Google or OpenRouter. Use **Advanced** for [other compatible servers](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support.
+```sh
+sudo apt install ./OSKV-0.3.0-linux-x86_64.deb
+```
+
+For another distribution, unpack the [archive](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-linux-x86_64.tar.gz) and run `./oskv` in its folder. It needs glibc 2.39 or later and the ALSA, D-Bus and PipeWire libraries. Install a new version the same way. On an ARM computer, [build from source](#build-from-source).
+
+Use a local desktop with a Secret Service keyring, XWayland for the bar, PipeWire and an XDG portal implementing RemoteDesktop and ScreenCast. Tested with GNOME 50 on Wayland. The optional pointer extension is independent of desktop control.
+
+1. Click the logo of the bar to open **Settings**. In **Providers and keys**, select OpenAI, Anthropic, Google or OpenRouter. Use **Advanced** for [other compatible servers](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support.
 2. Under **General → Linux permissions**, click **Allow**. Select the screen with the bar in the system dialog. On GNOME, turn on **Allow Remote Interaction**, leave **Remember This Selection** checked to reuse access and click **Share**. Both rows should show **Allowed**. The desktop can ask again if the grant expires or cannot be restored.
-3. Return to the bar. Type a request and press **Enter**, or click the waveform and speak after **Listening** appears. If prompted, download the [local speech model](docs/models.md#speech-on-linux). Subsequent launches use `./oskv`. **Review every gesture** and the on-screen approval work for both ways of asking.
+3. Return to the bar. Type a request and press **Enter**, or click the waveform and speak after **Listening** appears. If prompted, download the [local speech model](docs/models.md#speech-on-linux). **Review every gesture** and the on-screen approval work for both ways of asking.
 
 **Privacy.** During a request, the selected provider receives screen images of the shared monitor, requests, recent context and custom instructions. Move sensitive information off that screen. Audio stays local. With early planning, partial transcripts can go to that provider. The portal session stays open between requests so GNOME may show a sharing indicator. Stop sharing from the system menu to revoke the session.
 
@@ -39,17 +47,17 @@ Build from source with [Rust via rustup](https://rustup.rs/). On Ubuntu, install
 
 With a local X11 or XWayland display, the bar opens at the top center and stays above ordinary windows. The halo follows your mouse. Replies stay where they opened and let clicks pass through. If a reply would cover the input, it appears in the middle of the screen and the bar stays in place.
 
-XWayland can lose track of the mouse over native Wayland windows. On GNOME Shell 50, the optional [OSKV Pointer extension](desktop/gnome/README.md) supplies coordinates over those windows. While the position is unavailable, the halo disappears and new replies open in the middle of the screen. Tracking resumes when the mouse returns to an X11 window. On native Wayland or without a compositor, the bubble appears below the bar. Wayland controls window placement and stacking. OSKV reads the GNOME animation preference at startup when available.
+XWayland can lose track of the mouse over native Wayland windows. On GNOME Shell 50, the optional [OSKV Pointer extension](desktop/gnome/README.md) supplies coordinates over those windows. The package installs it turned off: enable **OSKV Pointer** in Extensions. While the position is unavailable, the halo disappears and new replies open in the middle of the screen. Tracking resumes when the mouse returns to an X11 window. On native Wayland or without a compositor, the bubble appears below the bar. Wayland controls window placement and stacking. OSKV reads the GNOME animation preference at startup when available.
 
-Use `./oskv demo` for an offline simulation without a microphone or account.
+Use `oskv demo` for an offline simulation without a microphone or account.
 
 ## Windows desktop control
 
-Windows support is a preview built from source. Typed and spoken requests were tried on one Windows 11 PC over Remote Desktop. Windows 10, several monitors and most of the [validation checklist](docs/validation.md#windows-desktop-control) have not been tested yet. It requires Windows 10 version 2004 or later.
+Windows support is a preview. Typed and spoken requests were tried on one Windows 11 PC over Remote Desktop. Windows 10, several monitors and most of the [validation checklist](docs/validation.md#windows-desktop-control) have not been tested yet. It requires Windows 10 version 2004 or later.
 
-Install [Rust via rustup](https://rustup.rs/), [Git for Windows](https://gitforwindows.org/) and the Visual Studio Build Tools with **Desktop development with C++**, which provide MSVC and CMake for local speech. The TLS library needs [NASM](https://www.nasm.us/), or set `AWS_LC_SYS_PREBUILT_NASM=1` to use its prebuilt assembly. In Git Bash, `./oskv` works as on Linux. In PowerShell or cmd, `.\oskv.cmd` takes the same commands, for example `.\oskv.cmd settings`, and uses the prebuilt assembly unless you set the variable yourself.
+Unzip the [download](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-windows-x86_64.zip) into a folder that you keep and open **oskv.exe**. The program is not signed, so Windows can warn that it protected your PC. Compare the output of `Get-FileHash OSKV-0.3.0-windows-x86_64.zip` in PowerShell with the [published checksum](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-windows-x86_64.zip.sha256) before you choose **More info → Run anyway**. Smart App Control, when it is on, blocks unsigned programs: [build from source](#build-from-source) instead. To update, quit OSKV and replace the folder.
 
-1. Run `./oskv settings`. In **Providers and keys**, select OpenAI, Anthropic, Google or OpenRouter. Use **Advanced** for [other compatible servers](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support. Keys are saved in Windows Credential Manager.
+1. Click the logo of the bar to open **Settings**. In **Providers and keys**, select OpenAI, Anthropic, Google or OpenRouter. Use **Advanced** for [other compatible servers](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support. Keys are saved in Windows Credential Manager.
 2. Windows grants no separate permission to read the screen or send input, so **General → Windows permissions** shows both rows as **Allowed**. Windows blocks input to windows that run as administrator, so OSKV refuses those windows with an explanation. It cannot reach UAC prompts or the lock screen.
 3. Return to the bar. Type a request and press **Enter**, or click the waveform and speak after **Listening** appears. If prompted, download the [local speech model](docs/models.md#speech-on-windows). **Review every gesture** and the on-screen approval work for both ways of asking.
 
@@ -105,13 +113,13 @@ OSKV can fill in a password that the model never sees. Save it from a terminal, 
 /Applications/OSKV.app/Contents/MacOS/OSKV secrets add portal --app "Google Chrome" --label "Client portal"
 ```
 
-From a source checkout, use `./oskv secrets` instead, here and below.
+On Linux, the command is `oskv secrets`, and on Windows `.\oskv.exe secrets` in the folder of OSKV. From a source checkout, it is `./oskv secrets`.
 
 OSKV asks for the value and keeps it in the system keychain. To read it from 1Password instead, install its `op` command, turn on the integration with the desktop application, and add `--1password op://Private/Portal`. Then ask, for example, “sign in to the client portal with my saved password”.
 
 OSKV asks you before each use, even if you turned full review off, and shows the name of the secret and of the application. It reads the value after you approve and types it only while the keyboard is in a field that hides its text. Chrome does not report such fields by default on Linux, so OSKV fills in nothing there.
 
-Your model provider receives the names that you gave to your secrets, their references and the names of their applications, never the values. OSKV checks the application, not the web site: look at the address before you approve. `./oskv secrets` lists what you saved and `./oskv secrets remove portal` removes it.
+Your model provider receives the names that you gave to your secrets, their references and the names of their applications, never the values. OSKV checks the application, not the web site: look at the address before you approve. `secrets` alone lists what you saved, and `secrets remove portal` removes it.
 
 ## Let an agent use OSKV
 
@@ -135,7 +143,13 @@ From a source checkout, run `python3 scripts/telemetry.py` for the latest sessio
 
 ## Build from source
 
-Install [Rust via rustup](https://rustup.rs/) and, on macOS, Xcode Command Line Tools. For Windows, see [the prerequisites](#windows-desktop-control). Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
+Install [Rust via rustup](https://rustup.rs/), then what your system needs:
+
+- **macOS**: Xcode Command Line Tools.
+- **Linux**: on Ubuntu, `build-essential cmake pkg-config libasound2-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev`.
+- **Windows**: [Git for Windows](https://gitforwindows.org/) and the Visual Studio Build Tools with **Desktop development with C++**, which provide MSVC and CMake for local speech. The TLS library needs [NASM](https://www.nasm.us/), or set `AWS_LC_SYS_PREBUILT_NASM=1` to use its prebuilt assembly. In PowerShell or cmd, `.\oskv.cmd` replaces `./oskv` and uses the prebuilt assembly unless you set the variable yourself.
+
+Cargo fetches the pinned public dependencies on the first build, including the Cua source repository. Allow extra time and disk space for this initial download.
 
 On macOS, RoomKit Tools runs [Cua Driver 0.84.1](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.84.1) inside OSKV for mouse and keyboard input. There is no separate driver installation or service to start. The optional local speech runtime has its own setup.
 
@@ -147,7 +161,7 @@ cd roomkit-oskv
 
 Type a sample request and press Return. Try **Tab** to approve and **Esc** to cancel. The demo simulates approval without a key, model request, microphone or desktop input.
 
-To run live control on macOS, build and open the local app.
+On Linux and Windows, `./oskv` runs live control and `./scripts/package.sh` builds the downloads. On macOS, build and open the local app.
 
 ```sh
 ./scripts/bundle.sh --local

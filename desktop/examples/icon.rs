@@ -1,5 +1,6 @@
-//! Render the four RoomKit tiles at each native macOS icon size.
-use image::{Rgba, RgbaImage};
+//! Render the four RoomKit tiles at each native macOS icon size, or for the
+//! Linux and Windows builds.
+use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage, codecs::png::PngEncoder};
 use std::path::Path;
 
 fn distance(x: f32, y: f32, width: f32, r: f32) -> f32 {
@@ -49,16 +50,56 @@ fn pixel(u: f32, v: f32, scale: f32) -> Rgba<u8> {
     let rgb = color.map(|c| (c * alpha / a.max(0.001)) as u8);
     Rgba([rgb[0], rgb[1], rgb[2], (255. * a) as u8])
 }
+fn square(dim: u32) -> RgbaImage {
+    let f = dim as f32;
+    RgbaImage::from_fn(dim, dim, |x, y| {
+        pixel((x as f32 + 0.5) / f, (y as f32 + 0.5) / f, f)
+    })
+}
+
+// A Windows icon: bitmaps with their rows from the bottom, then a PNG for the
+// largest size.
+fn ico() -> Vec<u8> {
+    let sizes = [16u32, 24, 32, 48, 64, 256];
+    let (mut table, mut data) = (vec![0, 0, 1, 0, sizes.len() as u8, 0], vec![]);
+    for dim in sizes {
+        let image = square(dim);
+        let mut entry = vec![];
+        if dim == 256 {
+            let png = PngEncoder::new(&mut entry);
+            png.write_image(&image, dim, dim, ExtendedColorType::Rgba8)
+                .unwrap();
+        } else {
+            for field in [40, dim, 2 * dim, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+                entry.extend(field.to_le_bytes());
+            }
+            for row in image.rows().rev() {
+                entry.extend(row.flat_map(|&Rgba([r, g, b, a])| [b, g, r, a]));
+            }
+            // The transparency mask, unused with an alpha channel.
+            entry.extend(vec![0; (dim.div_ceil(32) * 4 * dim) as usize]);
+        }
+        // 0 stands for 256.
+        table.extend([dim as u8, dim as u8, 0, 0, 1, 0, 32, 0]);
+        table.extend((entry.len() as u32).to_le_bytes());
+        table.extend((6 + 16 * sizes.len() as u32 + data.len() as u32).to_le_bytes());
+        data.extend(entry);
+    }
+    [table, data].concat()
+}
+
+// Without an argument, renew the icons that Linux and Windows builds embed.
 fn main() {
-    let dest = std::env::args().nth(1).expect("output iconset directory");
+    let Some(dest) = std::env::args().nth(1) else {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        square(256).save(assets.join("oskv.png")).unwrap();
+        std::fs::write(assets.join("oskv.ico"), ico()).unwrap();
+        return;
+    };
     for base in [16, 32, 128, 256, 512] {
         for (scale, suffix) in [(1, ""), (2, "@2x")] {
-            let dim = base * scale;
-            let f = dim as f32;
-            let out = RgbaImage::from_fn(dim, dim, |x, y| {
-                pixel((x as f32 + 0.5) / f, (y as f32 + 0.5) / f, f)
-            });
-            out.save(Path::new(&dest).join(format!("icon_{base}x{base}{suffix}.png")))
+            square(base * scale)
+                .save(Path::new(&dest).join(format!("icon_{base}x{base}{suffix}.png")))
                 .unwrap();
         }
     }

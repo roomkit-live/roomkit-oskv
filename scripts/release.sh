@@ -12,6 +12,8 @@ version=${tag#v}
 repo=roomkit-live/roomkit-oskv
 sha=$(git rev-parse HEAD)
 zip="OSKV-$version-macos-arm64.zip"
+# CI builds the others from the same commit, with scripts/package.sh.
+files=("$zip" "OSKV-$version-linux-x86_64.deb" "OSKV-$version-linux-x86_64.tar.gz" "OSKV-$version-windows-x86_64.zip")
 build="$PWD/.build/releases/$sha"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -60,19 +62,27 @@ fi
 
 if [[ $mode == tag ]]; then
   cp "$build/dist/$zip" "$build/dist/$zip.sha256" "$work/"
+  gh run download "$ci" -R "$repo" --dir "$work" --name packages-linux
+  gh run download "$ci" -R "$repo" --dir "$work" --name packages-windows
 else
-  # Only download the two expected assets from the draft for this commit.
+  # Only download the expected assets from the draft for this commit.
   gh release view "$tag" -R "$repo" --json isDraft,isPrerelease,targetCommitish,assets |
-    jq -e --arg sha "$sha" --arg zip "$zip" '
+    jq -e --arg sha "$sha" '
       .isDraft and (.isPrerelease | not) and .targetCommitish == $sha and
-      ([.assets[].name] | sort) == [$zip, ($zip + ".sha256")]' >/dev/null || die "Unexpected draft or assets"
-  gh release download "$tag" -R "$repo" --dir "$work" --pattern "$zip" --pattern "$zip.sha256"
+      ([.assets[].name] | sort) == ([$ARGS.positional[] | ., . + ".sha256"] | sort)' \
+      --args "${files[@]}" >/dev/null || die "Unexpected draft or assets"
+  gh release download "$tag" -R "$repo" --dir "$work"
 fi
 
-(cd "$work" && shasum -a 256 "$zip" > calculated && diff -u "$zip.sha256" calculated)
-digest=$(cut -d' ' -f1 "$work/calculated")
+uploads=()
+for file in "${files[@]}"; do
+  uploads+=("$work/$file" "$work/$file.sha256")
+  (cd "$work" && shasum -a 256 "$file" | tee -a digests | diff -u "$file.sha256" -) || die "Checksum mismatch"
+done
+sed 's/^/SHA256: /' "$work/digests" > "$work/message"
 if [[ $mode == publish ]]; then
-  git for-each-ref --format='%(contents)' "refs/tags/$tag" | grep -Fx "SHA256: $digest" || die "Tag checksum mismatch"
+  git for-each-ref --format='%(contents)' "refs/tags/$tag" | grep '^SHA256: ' | diff -u "$work/message" - ||
+    die "Tag checksum mismatch"
 fi
 ditto -xk "$work/$zip" "$work/check"
 app="$work/check/OSKV.app"
@@ -83,8 +93,8 @@ spctl --assess --type execute "$app"
 
 if [[ $mode == tag ]]; then
   gh release create "$tag" -R "$repo" --draft --target "$sha" --title "OSKV $version" \
-    --notes-file "$work/notes" "$work/$zip" "$work/$zip.sha256"
-  git tag -a "$tag" "$sha" -m "OSKV $version" -m "SHA256: $digest"
+    --notes-file "$work/notes" "${uploads[@]}"
+  git tag -a "$tag" "$sha" -m "OSKV $version" -m "$(cat "$work/message")"
   git push origin "refs/tags/$tag"
 else
   echo >> "$work/notes"

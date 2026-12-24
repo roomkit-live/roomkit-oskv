@@ -173,6 +173,7 @@
   "Local telemetry": "Télémétrie locale",
   "Local totals by period, including voice previews.": "Totaux locaux par période, anticipations vocales incluses.",
   "Local transcription does not start. Repair to reinstall its private runtime.": "La transcription locale ne démarre pas. Cliquez sur Réparer pour réinstaller son environnement privé.",
+  "Local transcription needs a processor with AVX2. You can still type.": "La transcription locale demande un processeur avec AVX2. Vous pouvez toujours écrire.",
   "Local transcription ready.": "La transcription locale est prête.",
   "Local transcription unavailable. Check the speech runtime and model.": "Transcription locale indisponible. Vérifiez le moteur de dictée et le modèle.",
   "Long press": "Appui long",

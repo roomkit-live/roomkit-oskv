@@ -7,8 +7,8 @@ Read the [code of conduct](CODE_OF_CONDUCT.md). Use an issue for a reproducible 
 Install rustup and use one of these systems. CI compiles and tests all three.
 
 - An Apple silicon Mac with macOS 14 or later and Xcode Command Line Tools
-- Linux with the [libraries listed in the README](README.md#linux-desktop-control)
-- Windows with the [tools listed in the README](README.md#windows-desktop-control). Run the `cargo` commands of the [Makefile](Makefile) in Git Bash.
+- Linux with the [libraries listed in the README](README.md#build-from-source)
+- Windows with the [tools listed in the README](README.md#build-from-source). Run the `cargo` commands of the [Makefile](Makefile) in Git Bash.
 
 The repository pins Rust for formatting and CI. The minimum Rust version is declared in [desktop/Cargo.toml](desktop/Cargo.toml).
 

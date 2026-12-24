@@ -111,6 +111,56 @@ jobs:
           OSKV_LANGUAGE=en cargo test --locked
           OSKV_LANGUAGE=fr cargo test --locked
 
+  # What a release offers for these systems. `scripts/release.sh tag` takes the
+  # packages of its commit from here, so they can be tried first.
+  package:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            # The oldest system that the packages run on.
+            runner: ubuntu-24.04
+          - system: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the libraries listed in the README
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config libasound2-dev libdbus-1-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libclang-dev
+      - name: Set up the pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Reuse the compiled dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: ". -> target/package"
+          key: ${{ matrix.system }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the packages
+        run: ./scripts/package.sh
+      - name: Install the package and start it
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get install --yes ./dist/*.deb
+          oskv --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.system }}
+          path: dist/
+          if-no-files-found: error
+
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 15

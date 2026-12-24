@@ -60,13 +60,13 @@ If `preferences.json` or `providers.json` is damaged or contains an invalid valu
 
 ## Speech on Linux
 
-Run `./oskv setup-voice` or use **Settings → Voice input**. The embedded RoomKit transcribe.cpp provider uses the CPU and [Cohere Transcribe 2.0 Nano Q8_0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11) (528 MB). OSKV verifies the file before installing it and before opening the microphone. Run `./oskv check-voice` to check the model offline without opening the microphone.
+Use **Settings → Voice input**, or run `oskv setup-voice` (`./oskv` from a source checkout). The embedded RoomKit transcribe.cpp provider uses the CPU and [Cohere Transcribe 2.0 Nano Q8_0](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11) (528 MB). OSKV verifies the file before installing it and before opening the microphone. Run `oskv check-voice` to check the model offline without opening the microphone. In the downloads, speech needs a processor with AVX2. A build from source adapts to the processor that compiles it.
 
 The default file is `~/.cache/roomkit/models/cohere-transcribe-2.0-nano-gguf/cohere-transcribe-2.0-nano-Q8_0.gguf`. OSKV respects `XDG_CACHE_HOME` and `ROOMKIT_MODELS_DIR`. To reuse a copy elsewhere, set `OSKV_STT_MODEL_DIR` to the absolute directory containing the same file. OSKV never replaces custom files. Set `OSKV_STT_LANGUAGE=fr` or `en` to override the interface language for recognition.
 
 ## Speech on Windows
 
-Windows uses the same transcribe.cpp provider, model, verification and commands as [Linux](#speech-on-linux). The build compiles transcribe.cpp with MSVC and CMake. The default file is `%LOCALAPPDATA%\roomkit\models\cohere-transcribe-2.0-nano-gguf\cohere-transcribe-2.0-nano-Q8_0.gguf`. `ROOMKIT_MODELS_DIR`, `OSKV_STT_MODEL_DIR` and `OSKV_STT_LANGUAGE` work as on Linux.
+Windows uses the same transcribe.cpp provider, model, verification and commands as [Linux](#speech-on-linux). In the folder of OSKV, the program is `.\oskv.exe`. The build compiles transcribe.cpp with MSVC and CMake. The default file is `%LOCALAPPDATA%\roomkit\models\cohere-transcribe-2.0-nano-gguf\cohere-transcribe-2.0-nano-Q8_0.gguf`. `ROOMKIT_MODELS_DIR`, `OSKV_STT_MODEL_DIR` and `OSKV_STT_LANGUAGE` work as on Linux.
 
 ## Speech on this Mac
 

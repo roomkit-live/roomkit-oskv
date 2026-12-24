@@ -75,6 +75,37 @@ fn linux_and_windows_use_the_real_profile_unless_demo_is_explicit() {
     assert!(demo_mode(Some("demo")));
 }
 
+/// Close the terminal window that Windows opens for OSKV alone, when it starts
+/// from Explorer. OSKV acts on the window in front, which could be that one. A
+/// terminal that the user opened has its shell in it too, and stays.
+#[cfg(target_os = "windows")]
+fn leave_console() {
+    use std::io::{IsTerminal as _, stderr, stdin, stdout};
+    use windows::Win32::System::Console::{
+        FreeConsole, GetConsoleProcessList, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        SetStdHandle,
+    };
+    // An agent's pipes stay. Rust discards what goes to a missing stream.
+    let streams = [
+        (STD_INPUT_HANDLE, stdin().is_terminal()),
+        (STD_OUTPUT_HANDLE, stdout().is_terminal()),
+        (STD_ERROR_HANDLE, stderr().is_terminal()),
+    ];
+    let mut processes = [0; 2];
+    // SAFETY: the buffer outlives the call. The streams of the closed console
+    // are cleared, so nothing writes to a handle that Windows gives out again.
+    unsafe {
+        if GetConsoleProcessList(&mut processes) != 1 || FreeConsole().is_err() {
+            return;
+        }
+        for (stream, terminal) in streams {
+            if terminal {
+                let _ = SetStdHandle(stream, Default::default());
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
     std::sync::LazyLock::force(&timings::START);
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -180,15 +211,25 @@ fn main() -> ExitCode {
     if *timings::REPLIES {
         timing!("OSKV voice · logging final replies");
     }
+    #[cfg(target_os = "windows")]
+    leave_console();
     let front = platform::front();
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("OSKV")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_has_shadow(false)
+        .with_resizable(false)
+        .with_inner_size(ui::size(page));
+    // The Mac takes the icon of the bundle, and Linux also the one of the
+    // desktop entry with this name.
+    #[cfg(not(target_os = "macos"))]
+    let viewport = viewport.with_app_id("live.roomkit.oskv").with_icon(
+        eframe::icon_data::from_png_bytes(include_bytes!("../assets/oskv.png"))
+            .expect("bundled icon"),
+    );
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("OSKV")
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_has_shadow(false)
-            .with_resizable(false)
-            .with_inner_size(ui::size(page)),
+        viewport,
         centered: true,
         #[cfg(target_os = "linux")]
         event_loop_builder: Some(Box::new(platform::configure_window_backend)),

@@ -12,6 +12,21 @@ pub(super) const WEIGHT_BYTES: u64 = 527_797_280;
 pub(super) const WEIGHT_SHA256: &str =
     "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89";
 
+const PROCESSOR: &str = "Local transcription needs a processor with AVX2. You can still type.";
+
+// A downloaded OSKV is compiled for every processor with these instructions, and
+// one from source for the processor that built it. See `scripts/package.sh`.
+fn supported_processor() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if option_env!("OSKV_PACKAGE").is_some() {
+        return is_x86_feature_detected!("avx2")
+            && is_x86_feature_detected!("fma")
+            && is_x86_feature_detected!("f16c")
+            && is_x86_feature_detected!("bmi2");
+    }
+    true
+}
+
 pub struct Installation {
     pub weights: PathBuf,
     custom: bool,
@@ -78,6 +93,10 @@ impl Installation {
         operation: Operation,
         progress: &impl Fn(Progress),
     ) -> Outcome {
+        // Before the download, and before the native code can crash.
+        if !supported_processor() {
+            return Err(PROCESSOR.into());
+        }
         if self.custom
             || operation == Operation::Check
             || (operation == Operation::Install && self.weights_present())
