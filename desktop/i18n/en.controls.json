@@ -11,6 +11,11 @@
   "activity": ["typing","writing","clicking","scrolling","searching","looking","moving","opening","closing"],
   "sequence": ["and","then","close","quit"],
   "redirect": ["close","quit","hang up"],
-  "delete": ["delete","delete file","delete message","delete conversation","delete all","delete permanently","clear history","discard","discard changes","don't save","do not save","move to trash","empty","empty trash","empty bin"],
-  "send": ["send","send message","send email","send now"]
+  "delete": ["delete","delete file","delete message","delete conversation","delete all","delete permanently","clear history","discard","discard changes","don't save","do not save","move to trash","empty","empty trash","empty bin","erase","delete forever","delete now","delete anyway","delete it","delete everything","delete for everyone","delete for me","yes, delete","yes, delete it","discard draft","move to bin","move to recycle bin","empty recycle bin","empty the trash","erase all content and settings"],
+  "delete_verb": ["delete","permanently delete","erase","remove","discard"],
+  "determiner": ["this","these","the","that","your","all","all the","all selected","selected"],
+  "thing": ["file","files","folder","folders","item","items","document","documents","message","messages","email","emails","mail","conversation","conversations","chat","chats","thread","draft","drafts","photo","photos","image","images","video","videos","recording","recordings","album","note","notes","event","events","task","tasks","reminder","reminders","contact","contacts","account","user","member","group","channel","project","post","posts","comment","comments","page","list","playlist","data","history","repository","branch","disk","volume"],
+  "send": ["send","send message","send email","send now","send it","send anyway","send all","send reply","send mail","send file","send files","send invitation","send invitations","send invite","send & archive","send and archive","yes, send"],
+  "pay": ["pay","pay now","pay securely","pay with card","pay with paypal","pay with apple pay","buy","buy now","buy it now","buy with apple pay","buy now with 1-click","purchase","purchase now","order now","place order","place your order","submit order","confirm order","complete order","confirm purchase","complete purchase","confirm payment","complete payment","submit payment","make payment","send payment","confirm and pay","review and pay","subscribe and pay","start subscription","confirm booking","complete booking","send money","transfer money"],
+  "publish": ["publish","publish now","publish post","publish video","publish changes","publish site","post","post now","post all","post comment","post reply","tweet","share now","go live"]
 }

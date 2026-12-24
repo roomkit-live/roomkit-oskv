@@ -121,7 +121,7 @@ The foreground application and the keyboard owner can differ when a system panel
 
 After Quit, a native modal dialog keeps the original app as the target. The planner receives a fresh image and any discard or deletion still requires approval. A focus change alone cannot confirm exit.
 
-The local check matches complete button labels in the English and French control dictionaries. It ignores trailing ellipses, so “Delete…” and “Empty…” require approval and “Delete the last digit” does not trigger the label check. Model-declared consequences, protected shortcuts and **Review every gesture** still require approval independently.
+The local check matches complete button labels in the English and French control dictionaries: deletions, sending, payments and publications. It ignores trailing ellipses, invisible characters, counts, amounts and a shortcut in parentheses. “Delete…”, “Send (Ctrl+Enter)” and “Pay $12.99” therefore require approval, and “Delete the last digit” does not trigger the label check. Model-declared consequences, protected shortcuts and **Review every gesture** still require approval independently.
 
 Before showing a prompt, the worker checks a fresh frame against the image used for planning. If a window or panel has moved, it can request a new plan up to twice before stopping. A sensitive proposal must still require confirmation after replanning. The worker checks the same target again after approval. A new confirmation dialog needs its own approval.
 

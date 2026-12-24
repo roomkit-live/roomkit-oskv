@@ -3,7 +3,7 @@
 use crate::{
     action::{Action, ActionExt, STALE, Screen, Window},
     config::Result,
-    i18n::tr,
+    i18n::{Lexicon, lexicons, normalize, tr},
     platform,
 };
 use serde::Deserialize;
@@ -60,10 +60,11 @@ impl Confirmation {
     }
 
     fn conflicts(&self, observed: Option<Observed>) -> bool {
-        use Observed::{Delete, Send};
+        use Observed::{Delete, Pay, Publish, Send};
         match self.effect {
-            Effect::Delete | Effect::Discard => observed == Some(Send),
-            _ => observed == Some(Delete),
+            Effect::Delete | Effect::Discard => matches!(observed, Some(Send | Pay | Publish)),
+            // Some applications publish a message.
+            _ => matches!(observed, Some(Delete | Pay)),
         }
     }
 }
@@ -80,6 +81,9 @@ pub const SHOWN: &str = "This field does not hide what is typed. No secret was f
 pub enum Observed {
     Delete,
     Send,
+    /// The planner must not buy anything. If it tries, the person decides.
+    Pay,
+    Publish,
     Shortcut,
     /// The keyboard is in a field that hides what is typed. No approval can send
     /// a text there.
@@ -175,13 +179,17 @@ impl Observed {
     pub fn from_label(label: &str) -> Option<Self> {
         // Match complete commands. "Delete…" and "Delete the last digit"
         // have different consequences even though they share a verb.
-        let label = label.trim().trim_end_matches(['.', '…']).trim_end();
-        let label = crate::i18n::normalize(label).replace('’', "'");
-        let locales = crate::i18n::lexicons();
-        if locales.iter().any(|l| l.delete.contains(&label)) {
+        let label = command(label);
+        let any =
+            |found: fn(&Lexicon, &String) -> bool| lexicons().iter().any(|l| found(l, &label));
+        if any(|l, label| l.delete.contains(label) || deletes_thing(l, label)) {
             Some(Self::Delete)
-        } else if locales.iter().any(|l| l.send.contains(&label)) {
+        } else if any(|l, label| l.send.contains(label)) {
             Some(Self::Send)
+        } else if any(|l, label| l.pay.contains(label)) {
+            Some(Self::Pay)
+        } else if any(|l, label| l.publish.contains(label)) {
+            Some(Self::Publish)
         } else {
             None
         }
@@ -277,10 +285,66 @@ impl Observed {
     }
 }
 
-// Marks that change nothing for the eye.
+// Marks that change nothing for the eye, such as those around the shortcut in
+// the name of a web button.
 fn invisible(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
         | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// The words of a command, without what an application adds to them: a
+/// shortcut, a count or an amount.
+fn command(label: &str) -> String {
+    let label: String = label.chars().filter(|c| !invisible(*c)).collect();
+    // A menu can put the shortcut after a tab.
+    let label = label.trim().split('\t').next().unwrap_or_default();
+    let label = normalize(label).replace('’', "'");
+    let label = match label.rsplit_once('(') {
+        Some((words, _)) if label.ends_with(')') && !words.trim().is_empty() => words,
+        _ => &label,
+    };
+    let mut words: Vec<_> = label.split_whitespace().filter(|w| !amount(w)).collect();
+    while words.last().is_some_and(|w| shortcut(w)) {
+        words.pop();
+    }
+    let words = words.join(" ");
+    words.trim_end_matches(['.', '…', '?', '!', ' ']).to_owned()
+}
+
+fn amount(word: &str) -> bool {
+    const CURRENCIES: [&str; 7] = ["usd", "cad", "ca", "eur", "gbp", "aud", "chf"];
+    word.contains(['$', '€', '£', '¥'])
+        || CURRENCIES.contains(&word)
+        || word.contains(|c: char| c.is_ascii_digit())
+            && word
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '\''))
+}
+
+fn shortcut(word: &str) -> bool {
+    word.contains(['⌘', '⌥', '⇧', '⌃', '⌫', '⌦', '⏎', '↩', '↵'])
+        || ["ctrl+", "cmd+", "alt+", "shift+"]
+            .iter()
+            .any(|key| word.starts_with(key))
+}
+
+// "Delete 3 messages" or "Remove this account", but not "Delete the last digit".
+fn deletes_thing(l: &Lexicon, label: &str) -> bool {
+    let after = |text: &str, starts: &[String]| {
+        starts.iter().find_map(|start| {
+            let rest = text.strip_prefix(start.as_str())?;
+            let rest = if start.ends_with('\'') {
+                rest
+            } else {
+                rest.strip_prefix(' ')?
+            };
+            Some(rest.to_owned())
+        })
+    };
+    after(label, &l.delete_verb).is_some_and(|object| {
+        let thing = after(&object, &l.determiner).unwrap_or(object);
+        l.thing.contains(&thing)
+    })
 }
 
 /// A name that an application or a page chose, short and on one line, so that it
@@ -371,6 +435,8 @@ pub fn review(
         Some(Observed::Shown) => return Err(SHOWN),
         Some(Observed::Delete) => Some(tr("Confirm deletion")),
         Some(Observed::Send) => Some(tr("Confirm sending")),
+        Some(Observed::Pay) => Some(tr("Confirm payment")),
+        Some(Observed::Publish) => Some(tr("Confirm publication")),
         Some(Observed::Shortcut | Observed::Unread) | None => None,
     };
     if requested.is_some_and(|request| request.conflicts(observed)) {
@@ -509,6 +575,30 @@ mod tests {
             ("Send message", Observed::Send),
             ("Send", Observed::Send),
             ("Delete", Observed::Delete),
+            ("Move to Bin", Observed::Delete),
+            ("Erase…", Observed::Delete),
+            ("Yes, delete", Observed::Delete),
+            ("Delete chat", Observed::Delete),
+            ("Delete 3 items", Observed::Delete),
+            ("Delete all 12 messages?", Observed::Delete),
+            ("Remove this account", Observed::Delete),
+            ("Supprimer l’élément", Observed::Delete),
+            ("Effacer les 4 photos", Observed::Delete),
+            ("Delete ⌫", Observed::Delete),
+            ("Delete\tDel", Observed::Delete),
+            ("Send (Ctrl+Enter)", Observed::Send),
+            ("Send \u{202a}(⌘Enter)\u{202c}", Observed::Send),
+            ("Envoyer \u{202a}(Ctrl-Entrée)\u{202c}", Observed::Send),
+            ("Send ⌘⏎", Observed::Send),
+            ("Pay now", Observed::Pay),
+            ("Pay $12.99", Observed::Pay),
+            ("Payer 1 012,99 $ CA", Observed::Pay),
+            ("Place your order", Observed::Pay),
+            ("Commander", Observed::Pay),
+            ("Buy now with 1-Click", Observed::Pay),
+            ("Publish", Observed::Publish),
+            ("Post", Observed::Publish),
+            ("Publier", Observed::Publish),
         ] {
             let detected = Observed::from_label(label);
             assert_eq!(detected, Some(effect), "{label}");
@@ -529,12 +619,26 @@ mod tests {
             "Cancel",
             "Save",
             "Start",
+            "Delete the last 3 digits",
+            "Remove filter",
+            "Remove from Dock",
+            "Effacer",
+            "Reply",
+            "Payment methods",
+            "Postpone",
+            "Publications",
+            "(Send)",
+            "12.99",
+            "",
         ] {
             assert_eq!(Observed::from_label(other), None, "{other}");
         }
         for (effect, observed) in [
             (Effect::SendEmail, Observed::Delete),
+            (Effect::SendMessage, Observed::Pay),
             (Effect::Delete, Observed::Send),
+            (Effect::Discard, Observed::Pay),
+            (Effect::Delete, Observed::Publish),
         ] {
             let request = Confirmation::parse(effect, "Alex").unwrap();
             let label = review_label(&click, false, request.as_ref(), Some(observed));

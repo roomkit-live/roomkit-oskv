@@ -4,6 +4,7 @@
 
 - An approval now starts with the gesture that OSKV is about to send, the control under it and the application, such as “Press cmd+return in Mail”. What the model says it leads to comes below. Before, only the description written by the model was shown for a deletion, a discard or a message.
 - “Stop” works after other words, as in “No, not that one, stop!”, and “stop it” or “cancel that” no longer starts a new command.
+- More buttons need your approval even when the model does not report them: “Send (Ctrl+Enter)”, “Move to Bin”, “Delete 3 messages”, and buttons that pay, order or publish.
 
 ## 0.3.0 - 2026-12-23
 

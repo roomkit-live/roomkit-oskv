@@ -55,7 +55,13 @@ pub struct Lexicon {
     pub sequence: Vec<String>,
     pub redirect: Vec<String>,
     pub delete: Vec<String>,
+    // "Delete" and "this message" make a command too.
+    pub delete_verb: Vec<String>,
+    pub determiner: Vec<String>,
+    pub thing: Vec<String>,
     pub send: Vec<String>,
+    pub pay: Vec<String>,
+    pub publish: Vec<String>,
 }
 
 // A user may speak one language while the active application displays another.
@@ -79,6 +85,12 @@ fn every_native_consequence_forces_review_in_both_languages() {
         }
         for label in &locale.send {
             assert_eq!(Observed::from_label(label), Some(Observed::Send));
+        }
+        for label in &locale.pay {
+            assert_eq!(Observed::from_label(label), Some(Observed::Pay), "{label}");
+        }
+        for label in &locale.publish {
+            assert_eq!(Observed::from_label(label), Some(Observed::Publish));
         }
     }
     assert!(!FRENCH["Confirm deletion"].is_empty());
