@@ -32,8 +32,11 @@ app="$work/OSKV.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS" "$work/OSKV.iconset"
 if [ "$#" -eq 0 ]; then
-  # Stripping symbols leaves source locations in Rust panic messages.
+  # Stripping symbols leaves source locations in Rust panic messages, and in
+  # the C libraries.
   export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"
+  trim="-ffile-prefix-map=$HOME=~"
+  export CFLAGS="${CFLAGS-} $trim" CXXFLAGS="${CXXFLAGS-} $trim"
 fi
 cargo build --manifest-path desktop/Cargo.toml --release --locked --bin oskv --example icon
 "$CARGO_TARGET_DIR/release/examples/icon" "$work/OSKV.iconset"
