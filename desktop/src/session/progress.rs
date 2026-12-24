@@ -269,6 +269,27 @@ impl Progress {
     }
 }
 
+// Long enough for the next part of a page to show.
+const STILL: Duration = Duration::from_millis(300);
+
+/// Tells when the window in front stops changing.
+#[derive(Default)]
+pub(super) struct Still(Option<(View, Instant)>);
+impl Still {
+    /// Whether this image shows what the first one did, a moment later. Any
+    /// change starts the moment again.
+    pub fn reached(&mut self, frame: &Frame) -> bool {
+        let view = View::from(frame);
+        if let Some((known, since)) = &self.0
+            && known.matches(&view)
+        {
+            return frame.started >= *since + STILL;
+        }
+        self.0 = Some((view, frame.started));
+        false
+    }
+}
+
 /// Whether the image after a gesture the model marked as its last can end the
 /// turn: the same application keeps the foreground, no window, panel or
 /// keyboard owner appeared, and the screen changed more than a caret or a
@@ -483,6 +504,31 @@ mod tests {
         assert!(!track.withhold(Stuck::Loop, false));
         track.new_instruction();
         assert!(track.withhold(Stuck::Loop, false));
+    }
+
+    #[test]
+    fn a_page_that_loads_is_still_only_after_its_last_change() {
+        let start = Instant::now();
+        let at = |step, ms| {
+            let mut frame = frame(step);
+            frame.started = start + Duration::from_millis(ms);
+            frame
+        };
+        let mut still = Still::default();
+        for (step, ms, reached) in [
+            (1, 0, false),
+            (1, 200, false),
+            (2, 299, false),
+            (3, 400, false),
+            (3, 699, false),
+            (3, 700, true),
+        ] {
+            assert_eq!(still.reached(&at(step, ms)), reached, "{ms} ms");
+        }
+        // Another application is another screen.
+        let mut other = at(3, 1100);
+        other.pid += 1;
+        assert!(!still.reached(&other));
     }
 
     #[test]

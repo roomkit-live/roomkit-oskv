@@ -6,6 +6,7 @@ use super::{
     foreground,
     pending::{PendingInput, moves_by_itself},
     plan::clicks_again,
+    progress::Still,
     reaction::{self, Reaction},
     require_front,
     task::{Proposal, Task},
@@ -215,22 +216,25 @@ impl Task<'_> {
         Ok(true)
     }
 
-    // Let live video wake the planner immediately on a change. Revisit a quiet
-    // screen periodically without polling the model for every frame. Audio and
-    // capture keep running.
+    // Let live video wake the planner once a change is over: a page that loads
+    // changes many times, and a request on the way only waits again. Revisit a
+    // quiet or restless screen periodically without polling the model for every
+    // frame. Audio and capture keep running.
     fn watch(&mut self, gesture: &Gesture) -> Result<()> {
         let Gesture { frame, action, .. } = gesture;
         let _observe = self.telemetry.stage("observe");
         self.progress.observe(frame)?;
         let until = Instant::now() + Duration::from_millis(1500);
         let mut after = frame.started;
+        let (mut changed, mut still) = (false, Still::default());
         let shown = loop {
             self.worker.check()?;
             require_front(frame.pid)?;
             let fence = after + Duration::from_millis(1);
             let next = self.video.latest(frame.pid, Some(fence))?;
             after = next.started;
-            if self.progress.observe(&next)? || Instant::now() >= until {
+            changed |= self.progress.observe(&next)?;
+            if (changed && still.reached(&next)) || Instant::now() >= until {
                 break next;
             }
         };
