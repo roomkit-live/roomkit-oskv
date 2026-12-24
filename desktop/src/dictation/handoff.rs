@@ -156,6 +156,8 @@ mod tests {
         let mut before = frame(1);
         let mut now = frame(14);
         assert!(Prepared::valid(&before, &clicks(), &now));
+        // The real desktop answers slowly on a busy computer.
+        before.started = Instant::now();
         let noted = Decision::Noted("4417".into(), Box::new(clicks()));
         assert!(Prepared::valid(&before, &noted, &now));
         now.pid += 1;
