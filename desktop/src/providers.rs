@@ -15,7 +15,9 @@ use roomkit::voice::{
 };
 use roomkit_ai::{AiContext, AiProvider, DynAiProvider, FinishReason, ModelInfo, ProviderError};
 use roomkit_auth::Model;
-use roomkit_providers_anthropic::{Anthropic, AnthropicConfig, set_single_tool_call};
+use roomkit_providers_anthropic::{
+    Anthropic, AnthropicConfig, set_single_tool_call, set_volatile_message,
+};
 use roomkit_providers_gemini::{Gemini, GeminiConfig};
 use roomkit_providers_local_audio::LocalMicSource;
 #[cfg(target_os = "macos")]
@@ -77,6 +79,9 @@ impl Client {
         set_strict_tools(context, true);
         // OSKV refuses a reply with two calls. Each provider reads its own option.
         set_single_tool_call(context, true);
+        // The last message holds a new image each time. Claude charges more to
+        // keep it for a later request, and none would read it.
+        set_volatile_message(context, true);
     }
 }
 

@@ -97,6 +97,15 @@ fn replay(
         // Gemini has no such option.
         let single = body.contains(r#""disable_parallel_tool_use":true"#);
         assert_eq!(single, post == "POST /v1/messages");
+        // Claude keeps all but the message with the image, which changes.
+        if single {
+            let body: Value = serde_json::from_str(&body).unwrap();
+            let kept = |part: &Value| part.to_string().contains("cache_control");
+            assert!(kept(&body["tools"]) && kept(&body["system"]));
+            let messages = body["messages"].as_array().unwrap();
+            assert!(messages[0].to_string().contains("Be brief"));
+            assert_eq!(messages.iter().map(kept).collect::<Vec<_>>(), [true, false]);
+        }
     });
     let cards = crate::runtime()
         .block_on(local(&profile).list_models())
@@ -111,7 +120,8 @@ fn replay(
     let mut planner = Planner::new(
         local(&selected).into_client(),
         Command::typed("Open this folder"),
-    );
+    )
+    .with_preferences("Be brief".into());
     planner.record(&Action::Click { x, y });
     let screen = image::RgbImage::new(3840, 2160);
     let decision = planner.decide(&screen, |_| Ok(())).unwrap();
