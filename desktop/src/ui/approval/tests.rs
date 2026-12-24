@@ -2,7 +2,7 @@ use super::*;
 use eframe::egui::Event as Input;
 use std::sync::mpsc;
 
-fn prompt(label: &str, call: bool) -> (App, Context, mpsc::Receiver<()>) {
+fn prompt(label: &str, call: bool) -> (App, Context, mpsc::Receiver<crate::config::Result<()>>) {
     let ctx = Context::default();
     setup(&ctx);
     let mut app = App::initialize(None, Page::Bar, None, None);
@@ -77,7 +77,7 @@ fn approval_needs_one_new_unmodified_tab_stroke() {
     assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
     frame(&mut app, &ctx, vec![up.clone()]);
     frame(&mut app, &ctx, vec![up]);
-    assert_eq!(rx.try_recv(), Ok(()));
+    assert_eq!(rx.try_recv(), Ok(Ok(())));
     assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
     assert_eq!(app.page, Page::Bar);
     assert!(app.turn.approval.is_none() && app.in_call());
@@ -159,7 +159,7 @@ fn a_prompt_that_takes_the_focus_ignores_the_repeats_of_a_held_tab() {
     // The next stroke is the user's answer.
     run(true, vec![key(Key::Tab, true, false, Modifiers::NONE)]);
     run(true, vec![key(Key::Tab, false, false, Modifiers::NONE)]);
-    assert_eq!(rx.try_recv(), Ok(()));
+    assert_eq!(rx.try_recv(), Ok(Ok(())));
 }
 
 #[test]
@@ -203,6 +203,10 @@ fn escape_expiry_and_an_app_switch_revoke_even_a_pending_tab() {
                     vec![key(Key::Escape, true, false, Modifiers::NONE)],
                 );
             }
+        }
+        // The task learns why, and decides whether it goes on.
+        if reason == "switched" {
+            assert_eq!(rx.try_recv(), Ok(Err(crate::session::FOCUS)));
         }
         assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected), "{reason}");
         assert_eq!(app.page, Page::Bar);

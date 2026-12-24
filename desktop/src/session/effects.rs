@@ -188,7 +188,7 @@ mod tests {
         };
         assert_eq!(approval.pid, Some(42));
         assert_eq!(approval.point, Some((99, 0)));
-        approval.reply.send(()).unwrap();
+        approval.reply.send(Ok(())).unwrap();
         assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
     }
 

@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(request.label, "Open the note");
         app.poll_agent(&ctx);
         assert_eq!(agent.outcome.try_recv(), Err(Unanswered::Empty));
-        request.reply.send(()).unwrap();
+        request.reply.send(Ok(())).unwrap();
         let Ok(Event::Finished(Ok(Outcome::Reply(reply)))) =
             app.turn.job.as_ref().unwrap().events.recv()
         else {
@@ -417,7 +417,7 @@ mod tests {
         app.poll_agent(&Context::default());
         assert!(app.turn.job.is_none() && app.turn.caller.is_none());
         // The worker has gone, or ends without a gesture.
-        let _ = request.reply.send(());
+        let _ = request.reply.send(Ok(()));
         assert_eq!(app.page, Page::Bar);
     }
 

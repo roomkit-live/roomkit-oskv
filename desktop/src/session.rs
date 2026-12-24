@@ -30,6 +30,7 @@ mod post_input;
 mod progress;
 mod reaction;
 mod secret;
+mod setback;
 mod task;
 pub(crate) use post_input::PostInput;
 pub(crate) use progress::{Progress, Step};
@@ -52,7 +53,8 @@ pub struct Approval {
     pub pid: Option<i32>,
     pub point: Option<(u32, u32)>,
     pub expires: Instant,
-    pub reply: Sender<()>,
+    /// An error ends the review without an approval.
+    pub reply: Sender<Result<()>>,
 }
 pub enum Outcome {
     Reply(String),
@@ -297,7 +299,7 @@ impl Worker {
             .map_err(|err| match err {
                 mpsc::RecvTimeoutError::Timeout => EXPIRED,
                 mpsc::RecvTimeoutError::Disconnected => STOP,
-            })?;
+            })??;
         if Instant::now() >= expires {
             return Err(EXPIRED);
         }
@@ -342,6 +344,7 @@ impl Worker {
     }
 }
 
+use crate::frames::NO_FOREGROUND;
 pub const FOCUS: &str = "Active application changed. No further input sent.";
 fn foreground() -> Result<i32> {
     let deadline = Instant::now() + Duration::from_millis(450);
@@ -351,7 +354,7 @@ fn foreground() -> Result<i32> {
         }
         thread::sleep(Duration::from_millis(12));
     }
-    Err(crate::frames::NO_FOREGROUND)
+    Err(NO_FOREGROUND)
 }
 
 fn require_front(pid: i32) -> Result<()> {
@@ -429,7 +432,7 @@ mod tests {
                 panic!("expected exactly one approval for the stable target")
             };
             assert_eq!(approval.label, "frame 46");
-            approval.reply.send(()).unwrap();
+            approval.reply.send(Ok(())).unwrap();
             assert!(matches!(job.events.recv(), Ok(Event::Finished(Ok(_)))));
         }
     }
@@ -525,7 +528,7 @@ mod tests {
         };
         let cancelled = job.cancelled.clone();
         drop(job);
-        let _ = a.reply.send(());
+        let _ = a.reply.send(Ok(()));
         assert!(cancelled.load(Ordering::Acquire));
     }
 }

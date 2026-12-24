@@ -65,6 +65,19 @@ pub(super) struct Task<'a> {
     // How often in a row a wait ended on the same screen.
     pub waits: usize,
     pub after_quit: bool,
+    // The person finished the command.
+    pub committed: bool,
+    // The application of this round, and how many gestures were sent before it.
+    pub app: Option<i32>,
+    pub sent_before: u64,
+    // The last time that a key or a button could be OSKV's own, or an approval.
+    pub since: Instant,
+    // The gesture of this round needs an approval for its consequence.
+    pub guarded: bool,
+    // A gesture is on its way, so a part of it may have been sent.
+    pub delivering: bool,
+    // How often the task went on after something that it did not cause.
+    pub setbacks: u8,
     // The image before the gesture that the model marked as the last of the
     // request.
     pub finishing: Option<Arc<Frame>>,
@@ -134,13 +147,31 @@ impl<'a> Task<'a> {
             lost: 0,
             waits: 0,
             after_quit: false,
+            committed: false,
+            app: None,
+            sent_before: 0,
+            since: Instant::now(),
+            guarded: false,
+            delivering: false,
+            setbacks: 0,
             finishing: None,
         }
     }
 
     pub fn run(mut self, ready: &Receiver<()>, mut prepared: Option<Prepared>) -> Result<Outcome> {
         loop {
+            match self.rounds(ready, &mut prepared) {
+                Err(why) => self.carry_on(ready, why)?,
+                outcome => return outcome,
+            }
+        }
+    }
+
+    fn rounds(&mut self, ready: &Receiver<()>, prepared: &mut Option<Prepared>) -> Result<Outcome> {
+        loop {
             self.log.round += 1;
+            self.guarded = false;
+            self.sent_before = self.sent;
             self.worker.check()?;
             let wait = self.telemetry.stage("frame.wait");
             let shown = self.after_last_input()?;
@@ -151,6 +182,8 @@ impl<'a> Task<'a> {
             };
             let frame = self.current_frame(pid, shown)?;
             drop(wait);
+            self.app = Some(pid);
+            self.since = self.since.max(frame.started);
             self.record_closure(&frame);
             self.worker.check()?;
             require_front(pid)?;
@@ -164,9 +197,10 @@ impl<'a> Task<'a> {
                 frame
             };
             let (frame, decision, streamed) = self.decide(frame, prepared.take())?;
-            if self.log.round == 1 {
+            if !self.committed {
                 let _commit = self.telemetry.stage("commit.wait");
                 ready.recv().map_err(|_| STOP)?;
+                self.committed = true;
             }
             self.worker.check()?;
             let decision = match decision {
@@ -202,6 +236,7 @@ impl<'a> Task<'a> {
             if self.superseded(&frame, &decision)? {
                 continue;
             }
+            self.guarded = sensitive(&decision);
             require_front(pid)?;
             let (id, actions, request, last) = match decision {
                 Decision::Plan(id, steps, last) => {
@@ -359,19 +394,19 @@ impl<'a> Task<'a> {
     // corrects. Let the person finish, then drop what was planned without these
     // words. The longest command that the model accepts limits how often.
     fn superseded(&mut self, frame: &Frame, decision: &Decision) -> Result<bool> {
-        let sensitive = match decision {
-            Decision::Act(..) => false,
-            Decision::Plan(_, steps, _) => steps.iter().any(|step| step.request.is_some()),
-            Decision::Confirm(..) => true,
-            _ => return Ok(false),
-        };
+        if !matches!(
+            decision,
+            Decision::Act(..) | Decision::Plan(..) | Decision::Confirm(..)
+        ) {
+            return Ok(false);
+        }
         self.worker.hear_out()?;
         if !self.heard()? {
             return Ok(false);
         }
         self.telemetry.mark("input.superseded");
         self.log.trace(format_args!("replan reason=NewInstruction"));
-        self.model.record_superseded(sensitive);
+        self.model.record_superseded(sensitive(decision));
         self.replan(frame.pid, Instant::now());
         Ok(true)
     }
@@ -569,6 +604,15 @@ impl<'a> Task<'a> {
             }
         }
         Ok(true)
+    }
+}
+
+// Whether the model marked a consequence.
+fn sensitive(decision: &Decision) -> bool {
+    match decision {
+        Decision::Plan(_, steps, _) => steps.iter().any(|step| step.request.is_some()),
+        Decision::Confirm(..) => true,
+        _ => false,
     }
 }
 

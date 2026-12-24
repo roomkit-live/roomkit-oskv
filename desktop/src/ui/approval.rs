@@ -260,7 +260,16 @@ impl App {
             .zip(front)
             .is_some_and(|(pid, current)| pid != current)
         {
-            self.finish(Err(crate::session::FOCUS));
+            // The task knows whether it can go on from the new screen.
+            let Some(prompt) = self.turn.approval.take() else {
+                return;
+            };
+            let focus = Err(crate::session::FOCUS);
+            if prompt.request.reply.send(focus).is_err() {
+                self.finish(Err(crate::session::FOCUS));
+            } else {
+                self.navigate(Page::Bar);
+            }
             return;
         }
         let keyboard = platform::has_keyboard();
@@ -296,7 +305,7 @@ impl App {
         if let Some(job) = &self.turn.job {
             job.trace.mark("approval.accepted");
         }
-        if request.reply.send(()).is_err() {
+        if request.reply.send(Ok(())).is_err() {
             self.finish(Err("Gesture cancelled."));
         } else {
             self.tell_agent("the user approved the next gesture".into());

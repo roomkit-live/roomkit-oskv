@@ -13,6 +13,11 @@ const AIM: u32 = 8;
 /// How often in a row the model can answer again after a refused reply.
 const ANSWERS: u8 = 2;
 
+/// How often one gesture can be planned again because the screen changed.
+const REFRESHES: u8 = 4;
+/// The same for a gesture that needs an approval.
+const REVIEWED: u8 = 2;
+
 // A new plan can replace a stale proposal, but cannot drop a requirement
 // for confirmation. Waiting for a new frame does not reset either limit.
 #[derive(Default)]
@@ -90,12 +95,20 @@ impl PendingInput {
         Ok(())
     }
     pub fn refresh(&mut self, why: Change, sensitive: bool) -> Result<()> {
-        if self.refreshes >= 2 {
+        self.needs_confirmation |= sensitive;
+        let most = if self.needs_confirmation {
+            REVIEWED
+        } else {
+            REFRESHES
+        };
+        if self.refreshes >= most {
             return Err(why.message());
         }
         self.refreshes += 1;
-        self.needs_confirmation |= sensitive;
         Ok(())
+    }
+    pub fn needs_confirmation(&self) -> bool {
+        self.needs_confirmation
     }
 }
 
@@ -224,6 +237,21 @@ mod tests {
         assert_eq!(pending.replan_refused(Refusal::Arguments), Err(REFUSED));
         let click = Action::Click { x: 70, y: 35 };
         assert_eq!(pending.check(&click, false), Err(crate::action::STALE));
+    }
+
+    #[test]
+    fn an_ordinary_gesture_gets_more_plans_than_a_sensitive_one() {
+        let mut pending = PendingInput::default();
+        for _ in 0..REFRESHES {
+            pending.refresh(Change::Window, false).unwrap();
+        }
+        let why = Err(Change::Target.message());
+        assert_eq!(pending.refresh(Change::Target, false), why);
+        let mut pending = PendingInput::default();
+        for _ in 0..REVIEWED {
+            pending.refresh(Change::Window, false).unwrap();
+        }
+        assert_eq!(pending.refresh(Change::Target, true), why);
     }
 
     #[test]

@@ -20,6 +20,9 @@ const PERIOD: Duration = Duration::from_millis(100);
 // longer than this to capture one: that time has its own limit.
 const MAX_AGE: Duration = Duration::from_millis(350);
 const SLOWEST: Duration = Duration::from_millis(1500);
+// A capture can fail for a few seconds on a busy computer. Without the
+// permission, none ever succeeded.
+const OUTAGE: Duration = Duration::from_secs(4);
 pub const FAILED: &str = "No recent image. Check screen access.";
 pub const NO_FOREGROUND: &str =
     "No active app detected. Click the desktop or a window to continue.";
@@ -64,6 +67,7 @@ struct Slot {
     latest: Mutex<Option<Result<Ready>>>,
     changed: Condvar,
     stopped: AtomicBool,
+    captured: AtomicBool,
 }
 pub struct LiveScreen(Reader);
 #[derive(Clone)]
@@ -105,6 +109,7 @@ impl LiveScreen {
             latest: Mutex::new(None),
             changed: Condvar::new(),
             stopped: AtomicBool::new(false),
+            captured: AtomicBool::new(false),
         });
         let reader = Reader(slot.clone());
         thread::spawn(move || {
@@ -128,6 +133,9 @@ impl LiveScreen {
                 });
                 if slot.stopped.load(Ordering::Acquire) {
                     break;
+                }
+                if matches!(frame, Some(Ok(_))) {
+                    slot.captured.store(true, Ordering::Release);
                 }
                 let Ok(mut last) = slot.latest.lock() else {
                     break;
@@ -171,14 +179,26 @@ impl Reader {
         self.read(None, Some(after))
     }
     fn read(&self, pid: Option<i32>, after: Option<Instant>) -> Result<Arc<Frame>> {
-        let deadline = Instant::now() + FRAME_TIMEOUT;
+        let start = Instant::now();
+        let deadline = start + FRAME_TIMEOUT;
         let mut state = self.0.latest.lock().map_err(|_| FAILED)?;
         loop {
             if self.0.stopped.load(Ordering::Acquire) {
                 return Err(FAILED);
             }
-            if let Some(result) = state.as_ref() {
-                let ready = result.as_ref().map_err(|e| *e)?;
+            if let Some(Err(error)) = state.as_ref()
+                && (!self.0.captured.load(Ordering::Acquire) || start.elapsed() >= OUTAGE)
+            {
+                return Err(error);
+            }
+            // Another application came forward since. Do not wait for this one.
+            if let Some(Ok(ready)) = state.as_ref()
+                && pid.is_some_and(|pid| pid != ready.frame.pid)
+                && ready.frame.started >= start
+            {
+                return Err(crate::session::FOCUS);
+            }
+            if let Some(Ok(ready)) = state.as_ref() {
                 let frame = &ready.frame;
                 if pid.is_none_or(|pid| frame.pid == pid)
                     && after.is_none_or(|f| frame.started >= f)
@@ -267,6 +287,27 @@ mod tests {
         assert!(next.number <= first.number + 2);
     }
     #[test]
+    fn a_capture_that_fails_for_a_moment_is_not_a_missing_permission() {
+        let screen = || crate::dictation::tests::frame(1).screen;
+        let mut count = 0;
+        let feed = LiveScreen::produce(move || {
+            count += 1;
+            match count {
+                2..=5 => Err(platform::NO_CAPTURE),
+                _ => Ok(Some((1, screen()))),
+            }
+        });
+        let reader = feed.reader();
+        let first = reader.latest(1, None).unwrap();
+        let next = reader.latest(1, Some(Instant::now() + PERIOD)).unwrap();
+        assert!(next.started >= first.started + PERIOD * 4);
+        let refused = LiveScreen::produce(|| Err(platform::NO_CAPTURE));
+        let start = Instant::now();
+        let result = refused.reader().latest(1, None);
+        assert_eq!(result.err(), Some(platform::NO_CAPTURE));
+        assert!(start.elapsed() < OUTAGE);
+    }
+    #[test]
     fn an_old_image_is_never_used_again() {
         let ready = |started: Duration, at: Duration| Ready {
             frame: Arc::new(Frame {
@@ -278,6 +319,24 @@ mod tests {
         assert!(ready(MAX_AGE * 2, Duration::ZERO).recent());
         assert!(!ready(MAX_AGE * 3, MAX_AGE * 2).recent());
         assert!(!ready(SLOWEST * 2, Duration::ZERO).recent());
+    }
+    #[test]
+    fn an_application_that_left_the_front_is_not_waited_for() {
+        let screen = || crate::dictation::tests::frame(1).screen;
+        let mut app = 1;
+        let feed = LiveScreen::produce(move || {
+            let pid = app;
+            app = 2;
+            Ok(Some((pid, screen())))
+        });
+        let reader = feed.reader();
+        reader.after_input(Instant::now() + PERIOD).unwrap();
+        // The image of the new application is on its way, or it is the one.
+        assert_eq!(reader.latest(2, None).unwrap().pid, 2);
+        let start = Instant::now();
+        let result = reader.latest(1, None);
+        assert_eq!(result.err(), Some(crate::session::FOCUS));
+        assert!(start.elapsed() < PERIOD * 5);
     }
     #[test]
     fn producer_runs_past_blocked_consumer_and_obeys_input_fences() {

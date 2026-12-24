@@ -175,6 +175,7 @@ impl Task<'_> {
             self.watch(&gesture)?;
             return Ok(true);
         }
+        self.guarded |= gesture.consequential;
         let pid = gesture.frame.pid;
         require_front(pid)?;
         let screen = &gesture.frame.screen;
@@ -262,7 +263,11 @@ impl Task<'_> {
             |current| gesture.change(current),
             self.telemetry,
         )?;
-        let Some(why) = changed else { return Ok(true) };
+        let Some(why) = changed else {
+            // The approval itself is a key or a click.
+            self.since = Instant::now();
+            return Ok(true);
+        };
         self.log.trace(format_args!(
             "approval_stale reason={why:?} planned={} current={}",
             gesture.frame.number, fresh.number
@@ -331,7 +336,10 @@ impl Task<'_> {
                 continue;
             }
             let cancelled = |_: &_| self.log.trace(format_args!("cancel reason={why:?}"));
-            if gesture.consequential || platform::front() != Some(pid) {
+            if platform::front() != Some(pid) {
+                return Err(FOCUS).inspect_err(cancelled);
+            }
+            if gesture.consequential {
                 return Err(why.message()).inspect_err(cancelled);
             }
             self.pending
@@ -371,11 +379,14 @@ impl Task<'_> {
             trace: self.telemetry.clone(),
             origin: Origin::Task(reply),
         };
+        self.delivering = true;
         let asked = self.worker.tx.send(Event::Dispatch(request));
         asked.map_err(|_| STOP)?;
         // A long text takes seconds. The UI thread always answers, or
         // drops the request when the task stops.
         let receipt = rx.recv().map_err(|_| STOP)??;
+        self.delivering = false;
+        self.since = Instant::now();
         drop(span);
         self.log.trace(format_args!("sent"));
         if let Some(step) = self.step.take() {

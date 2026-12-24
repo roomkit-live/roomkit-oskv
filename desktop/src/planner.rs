@@ -335,6 +335,23 @@ impl Planner {
         self.history.pop_if(|last| last.starts_with(HELD));
         self.note(format!("{HELD} the window changed in the meantime. No input sent. Check the current image. If the window only moves by itself, such as a log or a video, and the same input is still right, propose exactly the same one again. Otherwise choose another."));
     }
+    /// A program came to the front that OSKV may not have opened.
+    pub fn record_other_application(&mut self, previous: Option<&str>) {
+        let previous = previous.map_or(String::new(), |name| {
+            let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+            format!(" You were working in {name:?}.")
+        });
+        let back = if cfg!(target_os = "macos") {
+            "with cmd+tab or its icon"
+        } else {
+            "with its icon"
+        };
+        self.note(format!("Another application came to the front. No input was sent to it.{previous} If the request still needs that application, go back to it first, {back}, and check the new image. If your own last input opened the new one, go on there."));
+    }
+    /// The delivery of an input failed after it began.
+    pub fn record_interrupted_input(&mut self) {
+        self.note("Your last input was interrupted. A part of it may have been sent. Check the current image before you send any of it again.");
+    }
     /// The screen is still the same after `times` waits in a row.
     pub fn record_wait(&mut self, times: usize) {
         if self.history.last().is_some_and(|e| e.starts_with(WAITED)) {
@@ -1465,6 +1482,8 @@ mod tests {
         model.record_refusal(Refusal::Effect);
         model.record_left_out(2);
         model.record_repetition();
+        model.record_other_application(Some("Notes\n\"2\""));
+        model.record_interrupted_input();
         model.record_held();
         model.record_held();
         let screen = RgbImage::new(16, 16);
@@ -1487,6 +1506,8 @@ mod tests {
                 "The last 2 of them were not sent.",
                 "Your last proposal was not sent: it repeats",
                 "held back: the window changed in the meantime. No input sent.",
+                r#"You were working in "Notes\"2\"". If the request still needs"#,
+                "A part of it may have been sent.",
                 "still open with a modal dialog",
                 "Discard game",
                 "separately for approval",

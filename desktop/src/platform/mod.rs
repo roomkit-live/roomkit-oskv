@@ -15,11 +15,13 @@ use roomkit_tools_foreground::{
 use roomkit_tools_secrets::SecretValue;
 use std::{cell::Cell, path::PathBuf, sync::LazyLock, time::Duration};
 
+mod by_hand;
 mod labels;
 mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
+pub use by_hand::pressed_since;
 pub use labels::{control, focused_effect, focused_secret, focused_text};
 pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 #[cfg(all(test, target_os = "linux"))]
@@ -54,6 +56,8 @@ fn saved_grant() -> Option<PathBuf> {
 }
 
 /// What the user can do about a failure. Its technical cause is in the log.
+pub const NO_CAPTURE: &str = "Cannot capture the screen. Check Screen Recording permission.";
+
 fn message(error: Error) -> &'static str {
     const MAC: bool = cfg!(target_os = "macos");
     match error {
@@ -65,8 +69,8 @@ fn message(error: Error) -> &'static str {
         Error::AccessDenied => "Allow screen sharing, keyboard and pointer access to continue.",
         Error::AccessTimeout => "Desktop sharing timed out.",
         Error::HostWindow => "Desktop control requires a local X11 or XWayland bar.",
-        Error::Capture if MAC => "Cannot capture the screen. Check Screen Recording permission.",
-        Error::Capture => "No recent image. Check screen access.",
+        Error::Capture if MAC => NO_CAPTURE,
+        Error::Capture => crate::frames::FAILED,
         Error::Keyboard => {
             "Keyboard input interrupted. Release any held keys and check the active field."
         }

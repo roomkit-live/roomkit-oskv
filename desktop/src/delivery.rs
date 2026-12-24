@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub const EXPIRED: &str = "Gesture expired. No input sent.";
+pub const OBSCURED: &str = "Area still obscured. Click cancelled.";
+
 // The checks of the caller do not hold for longer.
 const LIFETIME: Duration = Duration::from_millis(500);
 const PAUSE: Duration = Duration::from_millis(8);
@@ -113,11 +116,7 @@ impl Delivery {
             return self.proceed();
         }
         if self.request.created.elapsed() > LIFETIME {
-            return Err(if around.covered {
-                "Area still obscured. Click cancelled."
-            } else {
-                "Gesture expired. No input sent."
-            });
+            return Err(if around.covered { OBSCURED } else { EXPIRED });
         }
         if around.covered {
             return Ok(Step::Wait(Duration::ZERO));
