@@ -13,7 +13,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
 use image::{RgbImage, codecs::jpeg::JpegEncoder};
-pub use refusal::Refusal;
+pub use refusal::{Refusal, TextFault};
 use roomkit_ai::{
     AiContentPart, AiContext, AiImagePart, AiMessage, AiRole, AiTextPart, AiTool, FinishReason,
     ProviderStream, StreamEvent, StreamToolCall,
@@ -372,8 +372,14 @@ impl Planner {
     pub fn record_rejected_press(&mut self) {
         self.note("Unsupported key rejected before delivery. No input sent. For scrolling use scroll over the intended pane. Otherwise use only a supported key for the requested action or explain the limitation. Never repeat the rejected shortcut.");
     }
-    pub fn record_rejected_text(&mut self) {
-        self.note("Text rejected before delivery. No input sent. It was too long or held a line break or another control character. Type it again in shorter parts of one line each.");
+    pub fn record_rejected_text(&mut self, why: TextFault) {
+        let advice = why.advice();
+        self.note(format!(
+            "Text rejected before delivery. No input sent. {advice}"
+        ));
+    }
+    pub fn record_rejected_point(&mut self) {
+        self.note("Gesture rejected before delivery. No input sent. Its position is outside the image. Give pixels of the current image, from its top left corner.");
     }
     /// A secret that could not go where the model wanted it.
     pub fn record_rejected_secret(&mut self, why: &str) {
@@ -837,6 +843,7 @@ fn checked(
     // The model chose the later calls without seeing the effect of the first
     // one. Follow them like the steps of a plan, which checks the screen in
     // between, and leave the others out. A sensitive call is proposed again.
+    let most = most.min(until_key(calls.iter().map(|call| &call.arguments)));
     let steps: Vec<_> = calls
         .iter()
         .take(most)
@@ -888,7 +895,8 @@ fn proposal(call: StreamToolCall, offered: &Value) -> Checked<Decision> {
     // only ends a turn after ordinary gestures.
     let last = match fields.remove("last") {
         None => false,
-        Some(Value::Bool(last)) if offered.get("last").is_some() => last,
+        // Return is still to be pressed.
+        Some(Value::Bool(last)) if offered.get("last").is_some() => last && !expects_key(&fields),
         Some(_) => return Err(Refusal::Arguments),
     };
     if call.name == PLAN {
@@ -929,7 +937,13 @@ fn plan(id: String, mut fields: Map<String, Value>, last: bool, most: &Value) ->
     // Not every provider enforces the limit. The model plans what is left
     // from a fresh image, so nothing is lost and `last` no longer holds.
     let most = most.as_u64().ok_or(Refusal::Tool)? as usize;
-    let last = last && calls.len() <= most;
+    let most = most.min(until_key(calls.iter().filter_map(Value::as_object)));
+    let last = last
+        && calls.len() <= most
+        && !calls
+            .last()
+            .and_then(Value::as_object)
+            .is_some_and(expects_key);
     calls.truncate(most);
     let steps = calls.into_iter().map(|step| {
         let Value::Object(mut fields) = step else {
@@ -947,6 +961,19 @@ fn plan(id: String, mut fields: Map<String, Value>, last: bool, most: &Value) ->
         Ok(PlanStep { action, request })
     });
     Ok(Decision::Plan(id, steps.collect::<Checked<_>>()?, last))
+}
+
+// Some models end a text with a line break or a tab, although a text presses no
+// key. The rest is typed, and the next image shows it in its field. The model
+// then presses the key itself, with its consequence.
+const KEYS: [char; 3] = ['\n', '\r', '\t'];
+fn expects_key(fields: &Map<String, Value>) -> bool {
+    let text = fields.get("text").and_then(Value::as_str);
+    text.is_some_and(|text| text.ends_with(KEYS))
+}
+// How many of these calls to follow. Those after such a text expect the key.
+fn until_key<'a>(mut calls: impl Iterator<Item = &'a Map<String, Value>>) -> usize {
+    calls.position(expects_key).map_or(usize::MAX, |at| at + 1)
 }
 
 // The gestures of one call or step, and the approval it needs.
@@ -967,6 +994,9 @@ fn gestures(
     } else {
         None
     };
+    if let Some(Value::String(text)) = fields.get_mut("text") {
+        text.truncate(text.trim_end_matches(KEYS).len());
+    }
     let gestures = tool
         .decode(Value::Object(fields))
         .map_err(|_| Refusal::Arguments)?;
@@ -1074,7 +1104,7 @@ fn tools(voice: bool, finish: bool, plan: u8) -> Vec<AiTool> {
         if def.name == "type" {
             // The gesture holds 1024 bytes, so 500 letters with accents fit.
             schema["properties"]["text"]["description"] = json!(
-                "One line, up to 500 characters. Type a longer text in several calls. Each one continues exactly where the previous one ended."
+                "One line, up to 500 characters. Type a longer text in several calls. Each one continues exactly where the previous one ended. No line break and no tab, even at the end: use press for these keys."
             );
         }
         if classified(&def.name) {
@@ -1283,6 +1313,83 @@ mod tests {
         assert_eq!(kinds(read(&[&last, &last], 3)), (vec!["click", "click"], 0));
     }
 
+    // The model means Return or Tab after the text, which only press can send.
+    #[test]
+    fn a_text_that_ends_with_a_key_is_typed_without_it_and_nothing_follows() {
+        let text = |text: &str, last: bool| {
+            let args = json!({"text":text,"effect":"normal","target":"","last":last});
+            call("type", args)
+        };
+        let read = |calls: Vec<StreamToolCall>| {
+            let mut events: Vec<_> = calls.into_iter().map(StreamEvent::ToolCall).collect();
+            events.push(done(FinishReason::ToolCalls));
+            read_most(events, &tools(false, true, 3), 3).unwrap()
+        };
+        let typed = |action: &Action| match action {
+            Action::Type { text } => text.clone(),
+            _ => panic!("expected a text"),
+        };
+        for end in ["\n", "\r\n", "\t", "\n\n"] {
+            let Decision::Act(_, actions, last) = read(vec![text(&format!("Ada{end}"), true)])
+            else {
+                panic!("expected a gesture");
+            };
+            assert_eq!((typed(&actions[0]), last), ("Ada".into(), false));
+        }
+        // Everything else stays as it is, and is refused or typed as before.
+        for whole in ["Ada", " Ada ", "Ada\nPaul"] {
+            let Decision::Act(_, actions, true) = read(vec![text(whole, true)]) else {
+                panic!("expected a last gesture");
+            };
+            assert_eq!(typed(&actions[0]), whole);
+        }
+
+        // "Paul" would land in the same field.
+        let two = read(vec![text("Ada\n", false), text("Paul", false)]);
+        assert!(matches!(two, Decision::Partly(start, 1)
+            if matches!(&*start, Decision::Act(_, actions, false) if typed(&actions[0]) == "Ada")));
+        let step = |text: &str| json!({"tool":"type","text":text,"effect":"normal","target":""});
+        let plan = |steps: Vec<Value>| {
+            let args = json!({"steps":steps,"last":true});
+            match read(vec![call(PLAN, args)]) {
+                Decision::Plan(_, steps, last) => {
+                    let texts: Vec<_> = steps.iter().map(|step| typed(&step.action)).collect();
+                    (texts, last)
+                }
+                _ => panic!("expected a plan"),
+            }
+        };
+        let texts = |texts: &[&str]| texts.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            plan(vec![step("Ada\t"), step("Paul")]),
+            (texts(&["Ada"]), false)
+        );
+        assert_eq!(
+            plan(vec![step("Ada"), step("Paul\n")]),
+            (texts(&["Ada", "Paul"]), false)
+        );
+        assert_eq!(
+            plan(vec![step("Ada"), step("Paul")]),
+            (texts(&["Ada", "Paul"]), true)
+        );
+    }
+
+    #[test]
+    fn a_refused_text_says_what_was_wrong_with_it() {
+        for (text, why) in [
+            ("", TextFault::Empty),
+            ("  ", TextFault::Empty),
+            ("Ada\nPaul", TextFault::LineBreak),
+            ("Ada\tPaul", TextFault::Control),
+            ("Ada\u{202e}Paul", TextFault::Control),
+            (&"a".repeat(2000), TextFault::Long),
+        ] {
+            let action = Action::Type { text: text.into() };
+            assert!(action.validate((10, 10)).is_err());
+            assert_eq!(TextFault::of(text), why);
+        }
+    }
+
     #[test]
     fn a_refused_reply_says_why_and_a_marked_consequence_gets_no_other_try() {
         let why = |calls: Vec<StreamToolCall>, said: bool| {
@@ -1467,7 +1574,8 @@ mod tests {
         model.record_sheet_result(SheetResult::WindowGone);
         model.record_rejected_scroll();
         model.record_rejected_press();
-        model.record_rejected_text();
+        model.record_rejected_text(TextFault::LineBreak);
+        model.record_rejected_point();
         model.record(&Action::Scroll {
             x: 8,
             y: 7,

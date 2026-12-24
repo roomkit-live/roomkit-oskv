@@ -13,6 +13,9 @@ const AIM: u32 = 8;
 /// How often in a row the model can answer again after a refused reply.
 const ANSWERS: u8 = 2;
 
+/// How often in a row the model can correct a gesture with a wrong argument.
+const CORRECTIONS: u8 = 2;
+
 /// How often one gesture can be planned again because the screen changed.
 const REFRESHES: u8 = 4;
 /// The same for a gesture that needs an approval.
@@ -24,6 +27,7 @@ const REVIEWED: u8 = 2;
 pub(super) struct PendingInput {
     pub refreshes: u8,
     refusals: u8,
+    corrections: u8,
     needs_confirmation: bool,
     // The last gesture that a moving window held back.
     held: Option<(Arc<Frame>, Action)>,
@@ -44,25 +48,25 @@ impl PendingInput {
         })
     }
 
-    // One fresh proposal before delivery, sharing the stale-frame budget.
-    // Never retry a delivery failure or replace a sensitive action.
-    pub fn replan_invalid(&mut self, actions: &[Action], sensitive: bool) -> Result<()> {
+    // Nothing was sent, and the model hears what was wrong. A correction could
+    // drop the mark of a sensitive action, so that one ends the task.
+    pub fn replan_invalid(&mut self, action: &Action, sensitive: bool) -> Result<()> {
         if sensitive || self.needs_confirmation {
             return Err(crate::action::INVALID);
         }
-        match actions {
-            [Action::Scroll { .. } | Action::Press { .. } | Action::Type { .. }]
-            | [Action::Draw { .. }, ..]
-                if self.refreshes == 0 =>
-            {
-                self.refreshes += 1;
-                Ok(())
-            }
-            [Action::Scroll { .. }] => {
-                Err("Invalid scroll position or distance. Scroll cancelled.")
-            }
-            _ => Err(crate::action::INVALID),
+        if self.corrections >= CORRECTIONS {
+            return Err(match action {
+                Action::Scroll { .. } => "Invalid scroll position or distance. Scroll cancelled.",
+                _ => crate::action::INVALID,
+            });
         }
+        self.corrections += 1;
+        Ok(())
+    }
+
+    /// Whether the next gesture was not planned before.
+    pub fn is_new(&self) -> bool {
+        self.refreshes == 0 && self.corrections == 0
     }
 
     // The requirement for confirmation stays for the next answer. A refused
@@ -178,47 +182,31 @@ mod tests {
     }
 
     #[test]
-    fn only_one_isolated_invalid_scroll_can_request_a_fresh_plan() {
-        let mut pending = PendingInput::default();
+    fn a_gesture_with_a_wrong_argument_can_be_corrected_twice_unless_it_is_sensitive() {
         let scroll = Action::Scroll {
             x: 11,
             y: 8,
             lines: 0,
         };
-        let click = Action::Click { x: 11, y: 8 };
-        assert_eq!(
-            pending.replan_invalid(std::slice::from_ref(&click), false),
-            Err(crate::action::INVALID)
-        );
-        assert!(
-            pending
-                .replan_invalid(&[scroll.clone(), click], false)
-                .is_err()
-        );
-        let single = std::slice::from_ref(&scroll);
-        pending.replan_invalid(single, false).unwrap();
-        assert!(pending.replan_invalid(single, false).is_err());
-
-        let mut stale = PendingInput::default();
-        stale.refresh(Change::Target, true).unwrap();
-        assert!(stale.replan_invalid(single, false).is_err());
-        assert!(stale.needs_confirmation);
-    }
-
-    #[test]
-    fn an_unsupported_key_or_text_can_be_replanned_once_without_sending_input() {
         let key = Action::Press {
             key: "PageDown".into(),
         };
         let long = Action::Type {
             text: "a".repeat(2000),
         };
-        for action in [[key], [long]] {
+        let outside = Action::Click { x: 1920, y: 8 };
+        for action in [scroll, key, long, outside] {
+            assert!(action.validate((1920, 1080)).is_err());
             let mut pending = PendingInput::default();
-            assert!(action[0].validate((1920, 1080)).is_err());
             assert!(pending.replan_invalid(&action, true).is_err());
-            pending.replan_invalid(&action, false).unwrap();
+            assert!(pending.is_new());
+            // An image that changed before leaves both corrections.
+            pending.refresh(Change::Target, false).unwrap();
+            for _ in 0..CORRECTIONS {
+                pending.replan_invalid(&action, false).unwrap();
+            }
             assert!(pending.replan_invalid(&action, false).is_err());
+
             let mut stale = PendingInput::default();
             stale.refresh(Change::Target, true).unwrap();
             assert!(stale.replan_invalid(&action, false).is_err());

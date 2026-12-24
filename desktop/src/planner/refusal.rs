@@ -80,6 +80,43 @@ impl Refusal {
     }
 }
 
+/// Why a text cannot be typed. The log names it, and never holds the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextFault {
+    Empty,
+    LineBreak,
+    Control,
+    Long,
+}
+
+impl TextFault {
+    /// The fault of a text that its gesture refused.
+    pub fn of(text: &str) -> Self {
+        if text.trim().is_empty() {
+            Self::Empty
+        } else if text.contains(['\n', '\r']) {
+            Self::LineBreak
+        } else if text.len() > 1024 {
+            Self::Long
+        } else {
+            Self::Control
+        }
+    }
+    /// What the model reads before its next try.
+    pub(super) fn advice(self) -> &'static str {
+        match self {
+            Self::Empty => "It was empty. For Return, Tab or a space, use press.",
+            Self::LineBreak => {
+                "It held a line break. Type one line in each call. Between two lines use press: return, or shift+return where Return sends."
+            }
+            Self::Control => {
+                "It held a tab or another control character. Type the text around it in separate calls, and use press for a key."
+            }
+            Self::Long => "It was too long. Type it in shorter parts.",
+        }
+    }
+}
+
 /// The name of a gesture as OSKV knows it. An unknown name is text from the
 /// model, so it stays out of the telemetry and the error output.
 pub fn known(name: &str) -> Option<&'static str> {

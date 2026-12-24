@@ -16,7 +16,7 @@ use crate::{
     drawing,
     frames::{Frame, Reader},
     intent::GestureTurn,
-    planner::{Decision, FINISHED, Planner, Refusal},
+    planner::{Decision, FINISHED, Planner, Refusal, TextFault},
     platform,
     telemetry::Trace,
 };
@@ -423,7 +423,7 @@ impl<'a> Task<'a> {
         }
         // A follow-up can plan against this desktop while we check the
         // result. Any further input invalidates that plan in the UI.
-        if (!first && self.sent > 0 && self.pending.refreshes == 0) || (first && !self.review) {
+        if (!first && self.sent > 0 && self.pending.is_new()) || (first && !self.review) {
             let planning = self.worker.tx.send(Event::Planning(pid));
             planning.map_err(|_| STOP)?;
         }
@@ -544,24 +544,31 @@ impl<'a> Task<'a> {
                 action.kind(),
                 self.sent
             ));
-            let sensitive = proposal.request.is_some();
-            self.pending.replan_invalid(&proposal.actions, sensitive)?;
+            // A plan is refused as a whole, with the consequences of its steps.
+            let sensitive = proposal.request.is_some() || self.guarded;
+            self.pending.replan_invalid(action, sensitive)?;
             match action {
                 Action::Press { .. } => {
                     self.log.trace(format_args!("replan reason=InvalidPress"));
                     self.model.record_rejected_press();
                 }
-                Action::Type { .. } => {
-                    self.log.trace(format_args!("replan reason=InvalidText"));
-                    self.model.record_rejected_text();
+                Action::Type { text } => {
+                    let why = TextFault::of(text);
+                    self.log
+                        .trace(format_args!("replan reason=InvalidText why={why:?}"));
+                    self.model.record_rejected_text(why);
                 }
                 Action::Draw { .. } => {
                     self.log.trace(format_args!("replan reason=InvalidDrawing"));
                     self.model.record_rejected_drawing();
                 }
-                _ => {
+                Action::Scroll { .. } => {
                     self.log.trace(format_args!("replan reason=InvalidScroll"));
                     self.model.record_rejected_scroll();
+                }
+                _ => {
+                    self.log.trace(format_args!("replan reason=InvalidPoint"));
+                    self.model.record_rejected_point();
                 }
             }
             return Ok(false);
@@ -734,7 +741,7 @@ pub(super) mod tests {
 
     // A stroke that leaves its window could drop something elsewhere.
     #[test]
-    fn a_drawing_outside_its_window_is_planned_again_once_and_never_sent() {
+    fn a_drawing_outside_its_window_is_planned_again_and_never_sent() {
         let mut frame = crate::dictation::tests::frame(1);
         let (width, height) = frame.screen.pixels.dimensions();
         frame.screen.surfaces = crate::action::Surfaces::Listed;
@@ -762,6 +769,7 @@ pub(super) mod tests {
             for outside in [width / 2, width] {
                 task.pending = PendingInput::default();
                 let outside = drawing(outside);
+                assert_eq!(task.check_arguments(&frame, &outside), Ok(false));
                 assert_eq!(task.check_arguments(&frame, &outside), Ok(false));
                 assert!(task.check_arguments(&frame, &outside).is_err());
             }
