@@ -948,12 +948,13 @@ fn run() {
     // Pointer motion needs the size of the screen stream.
     let video = crate::frames::LiveScreen::start(Default::default());
     let reader = video.reader();
-    assert!(
-        wait(Duration::from_secs(10), || reader
-            .after_input(Instant::now())
-            .is_ok()),
-        "no screen image in the private session"
-    );
+    if !wait(Duration::from_secs(10), || {
+        reader.after_input(Instant::now()).is_ok()
+    }) {
+        // No request was sent yet. scripts/bench-linux.sh tries a new session.
+        fs::write(home.join("no-image"), "").unwrap();
+        panic!("no screen image in the private session");
+    }
     drop((reader, video));
     // GNOME starts in the overview. Leave it away from the hot corner.
     gesture(&Action::Move { x: 719, y: 411 }).unwrap();

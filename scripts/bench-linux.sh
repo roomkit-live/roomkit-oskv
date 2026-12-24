@@ -76,12 +76,15 @@ fi
 export OSKV_BUILD
 out=${out:-${XDG_STATE_HOME:-$HOME/.local/state}/oskv/bench/$(date +%Y%m%d-%H%M%S)}
 source scripts/fixture-session.sh
-fixture_prepare
-status=0
-# The key goes through a pipe on descriptor 3. The session reads it before it
-# starts anything else and gives it to the test process alone.
-fixture_session $((90 + count * runs * 150)) "$fixture_bin" "$tasks" "$runs" "$planner" \
-    "$provider" "$model" "$effort" "$variant" 3< <(printf '%s' "$key") <<'SESSION' || status=$?
+# The portal of a new private session sometimes never opens the screen stream. The
+# test then stops before its first request, so only that case gets a new session.
+for attempt in 1 2 3; do
+    fixture_prepare
+    status=0
+    # The key goes through a pipe on descriptor 3. The session reads it before it
+    # starts anything else and gives it to the test process alone.
+    fixture_session $((90 + count * runs * 150)) "$fixture_bin" "$tasks" "$runs" "$planner" \
+        "$provider" "$model" "$effort" "$variant" 3< <(printf '%s' "$key") <<'SESSION' || status=$?
 key=
 IFS= read -r -u 3 key || true
 exec 3<&-
@@ -92,6 +95,10 @@ OSKV_BENCH_API_KEY=$key OSKV_BENCH_TASKS="$2" OSKV_BENCH_RUNS="$3" OSKV_BENCH_PL
     OSKV_BENCH_PROVIDER="$5" OSKV_BENCH_MODEL="$6" OSKV_BENCH_EFFORT="$7" OSKV_BENCH_VARIANT="$8" \
     "$1" --ignored --exact ui::bench::run --nocapture
 SESSION
+    if ! test -e "$fixture_work/no-image" || test "$attempt" = 3; then break; fi
+    echo "The private session gave no screen image. No request was sent. Trying again ($((attempt + 1)) of 3)." >&2
+    fixture_cleanup
+done
 key=
 kept="$fixture_work/.local/state/oskv/telemetry"
 if test -d "$kept" && test -n "$(ls -A "$kept")"; then

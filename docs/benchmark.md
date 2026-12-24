@@ -116,6 +116,8 @@ It refuses to mix runs with a different planner, `build`, model, reasoning effor
 
 `scripts/bench-linux.sh` starts the same private session as `test-linux-desktop.sh`, then runs the ignored test `ui::bench::run`. Both scripts source `scripts/fixture-session.sh` for the session, so they cannot drift apart.
 
+Sometimes the portal of a new private session never opens the screen stream. The harness then stops before its first request, and the script tries again in a new session, three times at most. Any other failure ends the run.
+
 The harness is test code in the `oskv` crate:
 
 - It checks `WAYLAND_DISPLAY=oskv-fixture` and `XDG_SESSION_ID=oskv-fixture` before anything else, like `isolated_portal`. It cannot run on a real desktop.
