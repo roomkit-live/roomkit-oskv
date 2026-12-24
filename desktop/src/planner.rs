@@ -36,7 +36,12 @@ pub enum Command {
         dialogue: String,
         trace: crate::telemetry::Trace,
     },
-    Text(String, crate::telemetry::Trace),
+    /// Typed in the bar.
+    Text {
+        text: String,
+        dialogue: String,
+        trace: crate::telemetry::Trace,
+    },
     /// Typed by an agent, which only gets the reply.
     Agent(String, crate::telemetry::Trace),
 }
@@ -46,9 +51,18 @@ impl Command {
     }
     pub fn trace(&self) -> crate::telemetry::Trace {
         match self {
-            Self::Transcript { trace, .. } | Self::Text(_, trace) | Self::Agent(_, trace) => {
+            Self::Transcript { trace, .. } | Self::Text { trace, .. } | Self::Agent(_, trace) => {
                 trace.clone()
             }
+        }
+    }
+    /// A typed command without an earlier exchange.
+    #[cfg(test)]
+    pub fn typed(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            dialogue: String::new(),
+            trace: Default::default(),
         }
     }
     // Whether the model can mark its last gesture, and the most steps it can
@@ -155,9 +169,8 @@ impl Planner {
                 dialogue,
                 ..
             } => (true, text, receipts, dialogue),
-            Command::Text(text, _) | Command::Agent(text, _) => {
-                (false, text, vec![], String::new())
-            }
+            Command::Text { text, dialogue, .. } => (false, text, vec![], dialogue),
+            Command::Agent(text, _) => (false, text, vec![], String::new()),
         };
         Self {
             trace,
@@ -1210,7 +1223,7 @@ mod tests {
                 ..Default::default()
             }));
             for command in [
-                Command::Text("Proceed".into(), Default::default()),
+                Command::typed("Proceed"),
                 Command::Transcript {
                     text: "Proceed".into(),
                     receipts: vec![],
@@ -1334,7 +1347,7 @@ mod tests {
     fn the_model_hears_that_an_input_or_a_wait_changed_nothing() {
         let mock = Arc::new(MockAiProvider::new(MockAiProviderOptions::default()));
         let client = providers::Client::new(mock, crate::usage::Access::Api);
-        let mut model = Planner::new(client, Command::Text("Open it".into(), Default::default()));
+        let mut model = Planner::new(client, Command::typed("Open it"));
         let press = Action::Press {
             key: "return".into(),
         };
@@ -1556,10 +1569,7 @@ mod tests {
         let vault = SecretVault::new(entries, vec![Arc::new(Store)]).unwrap();
         let screen = RgbImage::new(8, 8);
         let context = |secrets, partial| {
-            let planner = Planner::new(
-                client(),
-                Command::Text("Sign in".into(), Default::default()),
-            );
+            let planner = Planner::new(client(), Command::typed("Sign in"));
             planner
                 .with_secrets(secrets)
                 .context(&screen, partial)
@@ -1654,7 +1664,7 @@ mod tests {
             dialogue: String::new(),
             trace: Default::default(),
         };
-        let typed = Command::Text("click".into(), Default::default());
+        let typed = Command::typed("click");
         let agent = Command::Agent("click".into(), Default::default());
         assert_eq!(typed.shortcuts(&preferences), (true, 3));
         assert_eq!(agent.shortcuts(&preferences), (false, 3));

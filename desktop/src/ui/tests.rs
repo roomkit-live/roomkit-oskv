@@ -283,7 +283,7 @@ fn audio_device_failure_keeps_a_typed_task_and_its_approval() {
     let mut app = App::initialize(None, Page::Bar, None, None);
     let (mic, source) = Mic::test_input();
     app.call.mic = Some(mic);
-    app.submit(Command::Text("typed".into(), Default::default()));
+    app.submit(Command::typed("typed"));
     let Event::Approval(approval) = app.turn.job.as_ref().unwrap().events.recv().unwrap() else {
         panic!();
     };
@@ -315,7 +315,7 @@ fn approval_remains_available_during_continuous_listening() {
     let mut app = App::initialize(None, Page::Bar, None, None);
     let (mic, _source) = Mic::test_input();
     app.call.mic = Some(mic);
-    app.submit(Command::Text("first".into(), Default::default()));
+    app.submit(Command::typed("first"));
     let Event::Approval(approval) = app.turn.job.as_ref().unwrap().events.recv().unwrap() else {
         panic!();
     };
@@ -374,7 +374,7 @@ fn present(app: &mut App, request: Approval) {
 fn the_bar_is_ready_while_reading_the_result_or_an_error() {
     for result in [Ok("**Done**".to_owned()), Err("Interrupted")] {
         let mut app = App::initialize(None, Page::Bar, None, None);
-        app.submit(Command::Text("test".into(), Default::default()));
+        app.submit(Command::typed("test"));
         app.finish(result);
         app.caption.advance(Instant::now(), true);
         assert!(!app.caption.visible().is_empty());
@@ -410,7 +410,7 @@ fn speculative_followup_is_bound_to_foreground_age_and_desktop() {
 fn a_follow_up_waits_for_success_and_is_discarded_on_stop_or_failure() {
     for mode in 0..3 {
         let mut app = App::initialize(None, Page::Bar, None, None);
-        app.submit(Command::Text("first".into(), Default::default()));
+        app.submit(Command::typed("first"));
         app.queue_followup(spoken(1), None).unwrap();
         assert!(app.turn.queued.is_some());
         let Ok(Event::Approval(a)) = app.turn.job.as_ref().unwrap().events.recv() else {
@@ -433,4 +433,46 @@ fn long_names_are_cut_between_two_characters() {
     assert_eq!(shorten("Montréal", 8), "Montréal");
     assert_eq!(shorten("Montréal", 5), "Montr…");
     assert_eq!(shorten("Montréal", 6), "Montré…");
+}
+
+/// The exchanges sent with this command, once it was typed in the bar.
+fn typed(app: &mut App, text: &str) -> String {
+    let command = app.typed_command(text.into());
+    let Command::Text { dialogue, .. } = &command else {
+        panic!("expected a typed command")
+    };
+    let dialogue = dialogue.clone();
+    app.submit(command);
+    assert!(app.turn.job.is_some());
+    dialogue
+}
+
+#[test]
+fn a_typed_answer_comes_with_the_question_but_not_with_what_was_stopped() {
+    let mut app = App::initialize(None, Page::Bar, None, None);
+    assert!(typed(&mut app, "Open the report").is_empty());
+    app.finish(Ok("Which one?".into()));
+    let context = typed(&mut app, "The second");
+    assert!(context.contains("Open the report") && context.contains("Which one?"));
+    assert!(!context.contains("The second"));
+    app.finish(Err("Interrupted"));
+    assert_eq!(typed(&mut app, "Delete it"), context);
+    app.cancel();
+    assert_eq!(typed(&mut app, "Close it"), context);
+}
+
+#[test]
+fn typed_and_spoken_commands_share_the_open_microphone_until_it_closes() {
+    use crate::dictation::Conversation;
+    let mut app = App::initialize(None, Page::Bar, None, None);
+    typed(&mut app, "Open the report");
+    // The microphone opens while the command runs.
+    app.converse(Conversation::test_input(0).0);
+    app.finish(Ok("Which one?".into()));
+    let spoken = app.call.dictation.as_ref().unwrap().dialogue.snapshot();
+    assert!(spoken.contains("Open the report") && spoken.contains("Which one?"));
+    assert_eq!(typed(&mut app, "The second"), spoken);
+    app.finish(Ok("It is open.".into()));
+    app.cancel();
+    assert!(typed(&mut app, "Close it").is_empty());
 }

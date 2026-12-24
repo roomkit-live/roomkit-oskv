@@ -8,6 +8,7 @@
 - On a Mac, a control that a busy application does not name in time now needs your approval, as on Linux and Windows. Before, OSKV treated it as a control without a name and clicked in automatic mode.
 - A lost connection or a busy provider no longer ends a command at once. OSKV asks again after 1 second, then after 3 more, on a new image of the screen. Nothing is sent twice, and **Stop** works during the wait. A refused key, a missing model or a request lost after more than 15 seconds still stops the command.
 - Clicks land where Claude points on a large screen. Claude shrinks a large image before it reads it and gives coordinates for its own copy, so clicks fell short, more so toward the right and the bottom. OSKV now sends an image that Claude keeps as it is and converts the coordinates. This affected models before Claude 4.7 from 1,440 × 900 points, a usual laptop screen, and later ones above 2,560 × 1,440. It also applies to Claude through OpenRouter.
+- A typed command now comes with the exchanges before it, as a spoken one does. You can answer “The second” when OSKV asks “Which file?”. OSKV keeps up to eight exchanges in memory, together with those of the open microphone. It forgets them five minutes after the last command, when the microphone closes, and when you change the provider, its model or the ChatGPT account. Commands from an agent still stand alone, and nothing passes between the bar and a phone on WhatsApp.
 
 ## 0.3.0 - 2026-12-23
 

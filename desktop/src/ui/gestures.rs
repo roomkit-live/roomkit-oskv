@@ -92,6 +92,7 @@ impl App {
                 }
             }
             Origin::Task(reply) => {
+                self.typed.sent();
                 if let Some(call) = &mut self.call.dictation {
                     call.dialogue.sent();
                     call.dialogue.refresh(&mut self.turn.queued);

@@ -382,6 +382,7 @@ impl App {
             Ok(()) => {
                 self.preferences.model.clone_from(&self.draft.model);
                 self.preferences.effort = self.draft.effort;
+                self.typed = Default::default();
                 self.navigate(Page::Keys);
             }
             Err(message) => self.notice = Some(message),

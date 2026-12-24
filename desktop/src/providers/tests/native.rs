@@ -110,7 +110,7 @@ fn replay(
     };
     let mut planner = Planner::new(
         local(&selected).into_client(),
-        Command::Text("Open this folder".into(), Default::default()),
+        Command::typed("Open this folder"),
     );
     planner.record(&Action::Click { x, y });
     let screen = image::RgbImage::new(3840, 2160);

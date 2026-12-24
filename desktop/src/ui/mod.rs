@@ -22,6 +22,7 @@ use super::{
     caption::Caption,
     config::{Damaged, Preferences, Profile, Provider, Result, Secret},
     delivery::{Delivery, InputReceipt, Origin, Request, Step, Surroundings},
+    dialogue::Dialogue,
     dictation::Prepared,
     i18n::tr,
     planner::Command,
@@ -102,6 +103,8 @@ pub struct App {
     call: Call,
     // The listening that an agent interrupted. It comes back after the command.
     held: Option<Call>,
+    // The exchanges typed while the microphone was closed.
+    typed: Dialogue,
     phone: Option<phone::Phone>,
     turn: Turn,
     /// The agent that started this process. The window closes with it.
@@ -181,6 +184,7 @@ impl App {
             recording_shortcut: false,
             call: Call::default(),
             held: None,
+            typed: Dialogue::default(),
             phone,
             turn: Turn::default(),
             agent: None,
@@ -319,6 +323,7 @@ impl App {
         if self.turn.planning.is_some() && self.turn.planning != platform::front() {
             self.invalidate_lookahead();
         }
+        self.typed.expire(Instant::now());
         self.poll_phone();
         self.resume_call();
         self.poll_mic(ctx);

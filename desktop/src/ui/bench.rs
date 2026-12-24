@@ -805,7 +805,11 @@ fn run_once(
     let ctx = Context::default();
     super::theme::setup(&ctx);
     let trace = app.command_trace().turn("text");
-    app.submit(Command::Text(task.command.clone(), trace));
+    app.submit(Command::Text {
+        text: task.command.clone(),
+        dialogue: String::new(),
+        trace,
+    });
     let until = Instant::now() + Duration::from_secs(task.max_seconds);
     let (mut approvals, mut asked, mut unexpected) = (0, false, false);
     let mut timed_out = false;

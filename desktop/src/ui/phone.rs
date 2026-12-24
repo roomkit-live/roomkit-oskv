@@ -433,6 +433,26 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_and_the_person_at_the_desk_share_no_exchange() {
+        use crate::dictation::Conversation;
+        let (mut app, _peer) = call(Phase::Live);
+        let context = |app: &mut App, text: &str| match app.typed_command(text.into()) {
+            Command::Text { dialogue, .. } => dialogue,
+            _ => panic!("expected a typed command"),
+        };
+        let phone = app.call.phone.take();
+        context(&mut app, "Open my report");
+        app.finish(Ok("Which one?".into()));
+        app.call.phone = phone;
+        app.converse(Conversation::test_input(0).0);
+        let heard = |app: &App| app.call.dictation.as_ref().unwrap().dialogue.snapshot();
+        assert!(heard(&app).is_empty());
+        assert!(context(&mut app, "The second").is_empty());
+        app.finish(Ok("It is open.".into()));
+        assert!(heard(&app).is_empty());
+    }
+
+    #[test]
     fn the_end_of_the_call_stops_spoken_work_only() {
         for spoken in [true, false] {
             let (mut app, peer) = call(Phase::Live);

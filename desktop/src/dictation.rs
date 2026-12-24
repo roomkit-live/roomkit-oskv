@@ -1,7 +1,6 @@
 //! Voice turns, speculative proposals and handoff to the single UI writer.
 mod control;
 mod decoder;
-mod dialogue;
 mod handoff;
 mod rolling;
 mod segments;
@@ -10,7 +9,6 @@ mod tests;
 mod turn;
 
 use decoder::Decoder;
-use dialogue::Dialogue;
 pub(crate) use handoff::Prepared;
 use segments::{join_fragment, priority};
 use turn::Turn;
@@ -19,6 +17,7 @@ use crate::{
     action::{Action, ActionExt, Control},
     config::Result,
     delivery::Request,
+    dialogue::Dialogue,
     frames::{Frame, Reader},
     planner::{Command, Decision, Planner},
     platform,

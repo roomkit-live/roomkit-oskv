@@ -2,13 +2,13 @@
 //! are sent before the last word.
 use super::{
     Event, MAX_AGE, Mode, Prepared,
-    dialogue::Dialogue,
     rolling::{self, Reply, Rolling, Ticket},
 };
 use crate::{
     action::{Action, ActionExt, Control},
     config::Result,
     delivery::{Origin, Request},
+    dialogue::Dialogue,
     frames::Frame,
     planner::{Command, Decision, Note, Planner},
     platform,

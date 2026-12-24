@@ -60,6 +60,7 @@ impl App {
         };
         self.credentials.account_task = None;
         self.credentials.account = chatgpt::account();
+        self.typed = Default::default();
         self.settings.listing = None;
         self.settings.models.clear();
         self.notice = self

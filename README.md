@@ -103,7 +103,7 @@ OSKV can answer a WhatsApp video call from your phone. This is experimental and 
 - If you disable full review, ordinary clicks can happen while you speak. Recognized send, delete, discard, payment and publish actions still require approval. Detection can miss consequences. Watch the target and content before approving.
 - Say “stop” or “wait” to interrupt the current task and keep listening. Use the on-screen stop or hang-up control if speech recognition is delayed. Stopping cannot undo input already sent.
 - To let a spoken command plan several gestures at once, as a typed one does, turn on **Faster voice commands** in **Settings → Experimental**. OSKV stops the series when it hears you speak. A gesture that it already sent cannot be taken back.
-- Voice context covers up to eight recent successful exchanges, including the full replies shown. Details visible only on a previous screen may need to be checked again. Muting or hanging up clears this context. Local preferences and saved connections persist.
+- A command can refer to the ones before it, typed or spoken: OSKV sends up to eight recent successful exchanges with it, including the full replies shown. Details visible only on a previous screen may need to be checked again. Muting or hanging up clears this context. With the microphone closed, OSKV forgets what you typed five minutes after the last command. Local preferences and saved connections persist.
 
 ## Let OSKV fill in a password
 

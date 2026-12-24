@@ -55,6 +55,7 @@ impl App {
             profile.save_connections(&next)?;
         }
         self.preferences = next;
+        self.typed = Default::default();
         self.navigate(Page::Keys);
         if !self.demo() {
             self.reload();
@@ -455,6 +456,27 @@ mod tests {
         app.save_connection();
         assert_eq!(app.page, Page::Keys);
         assert_eq!(app.preferences, Preferences::default());
+    }
+
+    #[test]
+    fn another_provider_or_model_never_gets_the_typed_exchanges() {
+        type Change = fn(&mut App);
+        let changes: [Change; 2] = [
+            |app| app.apply_connections(Preferences::default()).unwrap(),
+            |app| {
+                app.navigate(Page::Model);
+                app.draft.model = "example-1".into();
+                app.save_model();
+            },
+        ];
+        for change in changes {
+            let mut app = App::initialize(None, Page::Bar, None, None);
+            app.typed_command("Open the report".into());
+            app.finish(Ok("Which one?".into()));
+            assert!(app.typed.snapshot().contains("Which one?"));
+            change(&mut app);
+            assert!(app.typed.snapshot().is_empty());
+        }
     }
 
     #[test]

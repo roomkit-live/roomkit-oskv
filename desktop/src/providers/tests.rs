@@ -194,7 +194,11 @@ fn plan_usage_resolves_each_token_and_never_reads_or_falls_back_to_a_key() {
     let recording = crate::telemetry::Recording::in_dir(logs.path(), Default::default()).unwrap();
     let planner = Planner::new(
         Client::new(Arc::new(client), Access::ChatGpt),
-        Command::Text("Open the menu".into(), recording.trace.turn("text")),
+        Command::Text {
+            text: "Open the menu".into(),
+            dialogue: String::new(),
+            trace: recording.trace.turn("text"),
+        },
     );
     let frame = image::RgbImage::new(12, 12);
     let decide = || planner.decide(&frame, |_| Ok(()));
@@ -268,7 +272,11 @@ fn api_key_mode_still_uses_the_same_responses_planner() {
     let recording = crate::telemetry::Recording::in_dir(logs.path(), Default::default()).unwrap();
     let planner = Planner::new(
         Client::new(Arc::new(client), Access::Api).with_effort(Effort::High),
-        Command::Text("Open the menu".into(), recording.trace.turn("text")),
+        Command::Text {
+            text: "Open the menu".into(),
+            dialogue: String::new(),
+            trace: recording.trace.turn("text"),
+        },
     );
     let frame = image::RgbImage::new(12, 12);
     assert!(
@@ -508,8 +516,8 @@ impl HttpTransport for Conversation {
             assert_eq!(body["store"], false);
             assert_eq!(body["stream"], true);
             let tools = body["tools"].as_array().unwrap();
+            assert!(input.contains("Canada"));
             if self.voice {
-                assert!(input.contains("Canada"));
                 assert_eq!(tools.len(), 1);
                 assert_eq!(tools[0]["name"], "end_voice_session");
             } else {
@@ -566,7 +574,11 @@ fn conversation_streams_typed_and_spoken_replies_without_desktop_tools_or_images
                     trace: Default::default(),
                 }
             } else {
-                Command::Text(text, Default::default())
+                Command::Text {
+                    text,
+                    dialogue: "Canada".into(),
+                    trace: Default::default(),
+                }
             };
             Ok(
                 Planner::new(Client::new(Arc::new(client), Access::Api), command)
@@ -695,7 +707,12 @@ fn cutting_server() -> Client {
 }
 
 fn text_planner(client: Client, trace: crate::telemetry::Trace) -> Planner {
-    Planner::new(client, Command::Text("Ready?".into(), trace))
+    let command = Command::Text {
+        text: "Ready?".into(),
+        dialogue: String::new(),
+        trace,
+    };
+    Planner::new(client, command)
 }
 
 #[test]

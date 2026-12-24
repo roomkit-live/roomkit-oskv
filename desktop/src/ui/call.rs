@@ -107,11 +107,19 @@ impl App {
             crate::providers::Session::new(&self.preferences),
         ) {
             Ok(session) => {
-                self.call.dictation = Some(session);
+                self.converse(session);
                 platform::restore(self.target);
             }
             Err(e) => self.voice_failure(e),
         }
+    }
+
+    // What was typed just before goes on by voice, but not with a phone.
+    pub(super) fn converse(&mut self, mut session: Conversation) {
+        if self.call.phone.is_none() {
+            session.dialogue = std::mem::take(&mut self.typed);
+        }
+        self.call.dictation = Some(session);
     }
 
     pub(super) fn toggle_mute(&mut self) {
@@ -152,9 +160,6 @@ impl App {
         // poll_mic runs before dispatch. Disconnect the old writer, including
         // any gesture already travelling, before the event loop can send it.
         // Keep the decoder and the interrupting utterance alive.
-        if let Some(dictation) = &mut self.call.dictation {
-            dictation.dialogue.finish(false, None);
-        }
         self.clear_turn();
         self.turn.queued = None;
         self.turn.attempts = 0;

@@ -421,7 +421,7 @@ mod tests {
     fn a_command_never_replaces_what_the_person_is_doing() {
         type Activity = fn(&mut App);
         let activities: [Activity; 4] = [
-            |app| app.submit(Command::Text("typed".into(), Default::default())),
+            |app| app.submit(Command::typed("typed")),
             |app| {
                 // Words that are not transcribed yet.
                 let (spoken, _) = crate::dictation::Conversation::test_input(1);

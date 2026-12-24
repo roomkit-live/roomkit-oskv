@@ -287,7 +287,7 @@ fn a_demo_request_uses_the_same_keyboard_path_without_global_keys() {
     let mut app = App::initialize(None, Page::Bar, None, None);
     let ctx = Context::default();
     setup(&ctx);
-    app.submit(Command::Text("Delete · draft".into(), Default::default()));
+    app.submit(Command::typed("Delete · draft"));
     let job = app.turn.job.as_ref().unwrap();
     let Event::Approval(request) = job.events.recv_timeout(Duration::from_secs(1)).unwrap() else {
         panic!();

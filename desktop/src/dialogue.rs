@@ -1,10 +1,17 @@
-//! Short-lived context for one open microphone. Only the UI knows which
-//! commands actually ran and which replies were shown.
+//! Short-lived context: the last exchanges of an open microphone, or those typed
+//! in the bar while it is closed. Only the UI knows which commands actually ran
+//! and which replies were shown.
 use crate::planner::Command;
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 const TURNS: usize = 8;
+/// Closing the microphone ends a conversation. Nothing tells when a typed one
+/// ends, so it is forgotten this long after its last command.
+const IDLE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Serialize)]
 struct Exchange {
@@ -18,6 +25,8 @@ struct Exchange {
 pub(crate) struct Dialogue {
     recent: VecDeque<Exchange>,
     active: Option<Exchange>,
+    // When the last command ended.
+    ended: Option<Instant>,
 }
 
 // Preserve the initial subject and the latest correction on long spoken requests.
@@ -38,12 +47,25 @@ fn request_excerpt(text: &str) -> String {
 
 impl Dialogue {
     pub(crate) fn begin(&mut self, command: &Command) {
-        if let Command::Transcript { text, receipts, .. } = command {
-            self.active = Some(Exchange {
-                user: request_excerpt(text),
-                sent_inputs: receipts.len(),
-                oskv: None,
-            });
+        let (text, sent_inputs) = match command {
+            Command::Transcript { text, receipts, .. } => (text, receipts.len()),
+            Command::Text { text, .. } => (text, 0),
+            // Each command of an agent stands alone.
+            Command::Agent(..) => return,
+        };
+        self.active = Some(Exchange {
+            user: request_excerpt(text),
+            sent_inputs,
+            oskv: None,
+        });
+    }
+
+    /// Forget exchanges that ended long before `now`.
+    pub(crate) fn expire(&mut self, now: Instant) {
+        let idle = |ended: Instant| now.saturating_duration_since(ended) >= IDLE;
+        if self.active.is_none() && self.ended.is_some_and(idle) {
+            timing!("OSKV text · dialogue forgotten turns={}", self.recent.len());
+            *self = Self::default();
         }
     }
 
@@ -69,6 +91,7 @@ impl Dialogue {
         let Some(mut turn) = self.active.take() else {
             return;
         };
+        self.ended = Some(Instant::now());
         if success {
             // The planner already bounds replies to caption::MAX_CHARS. Cutting
             // out the middle can silently remove or corrupt an exact value.
@@ -79,7 +102,7 @@ impl Dialogue {
             self.recent.push_back(turn);
         }
         timing!(
-            "OSKV voice · dialogue turns={} displayed={} reply_chars={}",
+            "OSKV turn · dialogue turns={} displayed={} reply_chars={}",
             self.recent.len(),
             displayed.is_some(),
             displayed.map_or(0, |reply| reply.chars().count())
@@ -127,6 +150,39 @@ mod tests {
         assert_eq!(history.snapshot(), saved);
         history.finish(true, Some("Response without a spoken request"));
         assert_eq!(history.snapshot(), saved);
+    }
+
+    #[test]
+    fn typed_commands_leave_an_exchange_and_those_of_an_agent_do_not() {
+        let mut history = Dialogue::default();
+        history.begin(&Command::typed("Open the report"));
+        history.finish(true, Some("Which one?"));
+        let saved = history.snapshot();
+        assert!(saved.contains("Open the report") && saved.contains("Which one?"));
+        history.begin(&Command::Agent("Close it".into(), Default::default()));
+        history.sent();
+        history.finish(true, Some("Closed."));
+        assert_eq!(history.snapshot(), saved);
+    }
+
+    #[test]
+    fn exchanges_are_forgotten_five_minutes_after_the_last_command() {
+        let mut history = Dialogue::default();
+        let after = |seconds| Instant::now() + Duration::from_secs(seconds);
+        history.expire(after(3600));
+        history.begin(&Command::typed("Open the report"));
+        history.finish(true, Some("Which one?"));
+        history.expire(after(290));
+        assert!(!history.snapshot().is_empty());
+        // A command that lasts is not idle, and one that fails counts too.
+        history.begin(&Command::typed("The second"));
+        history.expire(after(3600));
+        assert!(history.snapshot().contains("The second"));
+        history.finish(false, None);
+        history.expire(after(290));
+        assert!(history.snapshot().contains("Which one?"));
+        history.expire(after(301));
+        assert!(history.snapshot().is_empty());
     }
 
     #[test]

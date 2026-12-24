@@ -43,6 +43,8 @@ Check the approval prompt on GNOME with a mock form that has a recipient, a draf
 
 To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` that holds an invalid `oskv/preferences.json`. The panel must show its path and the bar must refuse to send. Correct the file and choose **Read again**. Damage `providers.json` and choose **Reset**. Verify that a copy remains, the other file is unchanged and **Providers and keys** opens.
 
+To check that a typed command can refer to the previous one, prepare two files with similar names and type “Open the report”. If OSKV asks which one, type “The second”. It should open that file. Type the same words after five minutes, or after choosing another provider: OSKV should no longer know what they refer to.
+
 ## Faster voice commands
 
 Open a local form with a few text fields and a button that shows how often it was pressed. Turn on **Faster voice commands** in **Settings → Experimental**, turn off **Review every gesture** and turn on local telemetry.

@@ -54,6 +54,36 @@ impl App {
             .reader()
     }
 
+    /// The exchanges that the next command can refer to. While the microphone
+    /// is open, what is typed belongs to the same conversation.
+    fn dialogue(&mut self) -> &mut Dialogue {
+        match &mut self.call.dictation {
+            Some(dictation) => &mut dictation.dialogue,
+            None => &mut self.typed,
+        }
+    }
+
+    /// What was typed in the bar, with the exchanges before it.
+    pub(super) fn typed_command(&mut self, text: String) -> Command {
+        let trace = self.command_trace().turn("text");
+        // The person at the computer may not be the one on the phone.
+        let alone = self.call.phone.is_some();
+        let dialogue = if alone {
+            String::new()
+        } else {
+            self.dialogue().snapshot()
+        };
+        let command = Command::Text {
+            text,
+            dialogue,
+            trace,
+        };
+        if !alone {
+            self.dialogue().begin(&command);
+        }
+        command
+    }
+
     pub(super) fn submit(&mut self, command: Command) {
         self.submit_with_plan(command, None);
     }
@@ -66,7 +96,7 @@ impl App {
         let spoken = command.spoken();
         let mut job = if self.demo() {
             Job::demo(match command {
-                Command::Text(label, _) | Command::Agent(label, _) => label,
+                Command::Text { text, .. } | Command::Agent(text, _) => text,
                 _ => tr("Try approval").into(),
             })
         } else if !self.controls_desktop() {
@@ -229,11 +259,9 @@ impl App {
         }
         let interrupted =
             self.turn.job.is_some() && (self.speaking() || self.turn.queued.is_some());
-        if let Some(dictation) = &mut self.call.dictation {
-            // The early returns below suppress the reply, not the user's words.
-            let displayed = outcome.as_deref().ok().filter(|_| !interrupted);
-            dictation.dialogue.finish(outcome.is_ok(), displayed);
-        }
+        // The early returns below suppress the reply, not the user's words.
+        let displayed = outcome.as_deref().ok().filter(|_| !interrupted);
+        self.dialogue().finish(outcome.is_ok(), displayed);
         let prepared = self.turn.lookahead.take();
         self.clear_turn();
         let next = self.turn.queued.take();
@@ -412,6 +440,10 @@ impl App {
             job.trace.mark("job.closed");
         }
         self.turn.job = None;
+        // A command that did not end normally leaves no exchange. A microphone
+        // or a phone may have opened since it was typed.
+        self.dialogue().finish(false, None);
+        self.typed.finish(false, None);
         if let Some(delivery) = self.turn.pending.take() {
             self.tell_agent_stopped(&delivery);
         }
