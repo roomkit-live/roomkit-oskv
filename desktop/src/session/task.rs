@@ -55,6 +55,9 @@ pub(super) struct Task<'a> {
     pub dispatched: Option<PostInput>,
     // The last gesture, until the model hears that nothing changed after it.
     pub reaction: Option<Reaction>,
+    // The application and the point of the last click, once the model has the
+    // screen that followed it. Only text was sent since.
+    pub active: Option<(i32, (u32, u32))>,
     // How often in a row a wait ended on the same screen.
     pub waits: usize,
     pub after_quit: bool,
@@ -123,6 +126,7 @@ impl<'a> Task<'a> {
             fence: None,
             dispatched: None,
             reaction: None,
+            active: None,
             waits: 0,
             after_quit: false,
             finishing: None,
@@ -278,10 +282,16 @@ impl<'a> Task<'a> {
 
     // The model sees one image at a time, so it cannot tell by itself that a
     // gesture changed nothing. It would send it again, or wait for its effect.
-    fn record_reaction(&mut self, frame: &Frame) {
-        let Some(last) = self.reaction.take().filter(|last| last.missing(frame)) else {
+    pub fn record_reaction(&mut self, frame: &Frame) {
+        let Some(last) = self.reaction.take() else {
             return;
         };
+        if let Action::Click { x, y } = last.action {
+            self.active = Some((frame.pid, (x, y)));
+        }
+        if !last.missing(frame) {
+            return;
+        }
         self.model.record_no_reaction(&last.action);
         self.progress.no_reaction();
         self.telemetry.mark("input.no_reaction");
@@ -498,18 +508,22 @@ impl<'a> Task<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{frames::LiveScreen, planner::Command};
     use std::sync::{atomic::AtomicBool, mpsc};
 
-    // What was said after the last reply of the model, by its end or not yet.
-    #[test]
-    fn speech_during_a_gesture_leaves_the_rest_to_another_request() {
+    pub struct Outside {
+        events: Receiver<Event>,
+        say: mpsc::Sender<String>,
+        speaking: Arc<AtomicBool>,
+    }
+
+    pub fn with_task(text: &str, test: impl FnOnce(&mut Task, Outside)) {
         let provider = Arc::new(roomkit_ai::MockAiProvider::new(Default::default()));
         let client = crate::providers::Client::new(provider, crate::usage::Access::Api);
         let command = Command::Transcript {
-            text: "Type Ada, then Paul".into(),
+            text: text.into(),
             receipts: vec![],
             dialogue: String::new(),
             trace: Default::default(),
@@ -527,13 +541,27 @@ mod tests {
             speaking: speaking.clone(),
         };
         let mut task = Task::new(&worker, &mut model, &reader, &telemetry, false);
-        assert_eq!(task.interrupted(), Ok(false));
-        speaking.store(true, Ordering::Release);
-        assert_eq!(task.interrupted(), Ok(true));
-        say.send("No, Pierre".to_owned()).unwrap();
-        speaking.store(false, Ordering::Release);
-        assert_eq!(task.interrupted(), Ok(true));
-        assert!(matches!(events.try_recv(), Ok(Event::Incorporated(text)) if text == "No, Pierre"));
-        assert_eq!(task.interrupted(), Ok(false));
+        let outside = Outside {
+            events,
+            say,
+            speaking,
+        };
+        test(&mut task, outside);
+    }
+
+    // What was said after the last reply of the model, by its end or not yet.
+    #[test]
+    fn speech_during_a_gesture_leaves_the_rest_to_another_request() {
+        with_task("Type Ada, then Paul", |task, outside| {
+            assert_eq!(task.interrupted(), Ok(false));
+            outside.speaking.store(true, Ordering::Release);
+            assert_eq!(task.interrupted(), Ok(true));
+            outside.say.send("No, Pierre".to_owned()).unwrap();
+            outside.speaking.store(false, Ordering::Release);
+            assert_eq!(task.interrupted(), Ok(true));
+            let heard = outside.events.try_recv();
+            assert!(matches!(heard, Ok(Event::Incorporated(text)) if text == "No, Pierre"));
+            assert_eq!(task.interrupted(), Ok(false));
+        });
     }
 }

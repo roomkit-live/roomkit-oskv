@@ -26,6 +26,8 @@ const LAYOUT_PERCENT: usize = 2;
 const ROW: u32 = 20;
 // The most columns of a row that focus borders can change.
 const SIDES: usize = 16;
+// Two clicks this close, in pixels, are on the same control.
+const SAME_POINT: u32 = 8;
 // Enough for a caret, as in a review.
 pub(super) const TOLERANCE: usize = REVIEW_TOLERANCE as usize;
 
@@ -122,6 +124,14 @@ fn after_step(before: &Frame, after: &Frame) -> Option<Stop> {
     everywhere(old, new).nth(most).map(|_| Stop::Layout)
 }
 
+// The model often clicks again on the field that its last click activated, even
+// when it was told that nothing changed. The keyboard is where the plan expects
+// it.
+pub(super) fn clicks_again(active: Option<(i32, (u32, u32))>, pid: i32, action: &Action) -> bool {
+    matches!((active, action), (Some((app, (left, top))), Action::Click { x, y })
+        if app == pid && x.abs_diff(left) <= SAME_POINT && y.abs_diff(top) <= SAME_POINT)
+}
+
 // Rows of a list look alike: after one is removed, the same button is under
 // the point but belongs to the next row. So compare the whole row, except the
 // sides of a field that gained or lost the focus.
@@ -178,9 +188,13 @@ impl Task<'_> {
             return Ok(None);
         }
         let mut current = planned.clone();
+        let mut again = false;
         for (index, proposal) in proposals.iter().enumerate() {
             self.worker.check()?;
-            if index > 0 && self.interrupted()? {
+            // A second click on the active field belongs with the text that
+            // follows. Alone, it would be all that each new plan sends while
+            // the person speaks.
+            if index > 0 && !again && self.interrupted()? {
                 return self.stop_plan(index, total, Stop::Speech);
             }
             if index > 0 && target_moved(&planned.screen, &current.screen, &actions[index]) {
@@ -188,6 +202,7 @@ impl Task<'_> {
             }
             let gesture = self.classify(&current, proposal, 0)?;
             let asked = gesture.asks();
+            again = clicks_again(self.active, current.pid, &actions[index]);
             if !self.perform(gesture)? {
                 return self.stop_plan(index, total, Stop::Step);
             }
@@ -200,8 +215,19 @@ impl Task<'_> {
             if asked || self.closing.is_some() {
                 return self.stop_plan(sent, total, Stop::Step);
             }
+            if again {
+                self.log.trace(format_args!("clicked_again"));
+                // Do not wait for a change.
+                self.reaction = None;
+            }
             current = match self.settled(&current)? {
-                Ok(after) => after,
+                Ok(after) => {
+                    if let Action::Click { x, y } = actions[index] {
+                        self.active = Some((after.pid, (x, y)));
+                    }
+                    after
+                }
+                Err(Stop::Unchanged) if again => current,
                 Err(stop) => return self.stop_plan(sent, total, stop),
             };
         }
@@ -215,8 +241,10 @@ impl Task<'_> {
             .trace(format_args!("plan_stop sent={sent} of={total} why={why:?}"));
         // Nothing to say about a plan that was sent in full.
         if sent < total {
-            self.reaction = None;
+            // The next image also tells the model not to send this step again.
+            self.reaction = self.reaction.take().filter(|_| why == Stop::Unchanged);
             self.model.record_plan_stop(sent, total, why.reason());
+            self.progress.cut(sent);
         }
         Ok(None)
     }
@@ -251,7 +279,10 @@ impl Task<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::action::{Surfaces, Window};
+    use crate::{
+        action::{Surfaces, Window},
+        session::{reaction::Reaction, task::tests::with_task},
+    };
     use image::{Rgb, RgbImage};
 
     const GREY: Rgb<u8> = Rgb([90, 90, 90]);
@@ -308,6 +339,56 @@ mod tests {
             bottom: 220,
         });
         assert_eq!(after_step(&before, &other), Some(Stop::Window));
+    }
+
+    #[test]
+    fn a_second_click_on_the_same_point_is_recognized() {
+        let click = |x, y| Action::Click { x, y };
+        let last = Some((15, (300, 200)));
+        assert!(clicks_again(last, 15, &click(300, 200)));
+        assert!(clicks_again(last, 15, &click(306, 195)));
+        // The next field, another application, or no click before.
+        assert!(!clicks_again(last, 15, &click(300, 240)));
+        assert!(!clicks_again(last, 16, &click(300, 200)));
+        assert!(!clicks_again(None, 15, &click(300, 200)));
+        let twice = Action::DoubleClick { x: 300, y: 200 };
+        assert!(!clicks_again(last, 15, &twice));
+    }
+
+    // Until the model has the screen after a click, a second one says nothing.
+    #[test]
+    fn a_field_is_active_once_the_model_has_the_screen_after_the_click() {
+        with_task("Fill in the form", |task, _| {
+            let before = Arc::new(frame());
+            let mut focused = frame();
+            paint(&mut focused, 200, 180, 200, 2);
+            // The field already had the keyboard, or shows that it gets it.
+            for after in [frame(), focused] {
+                let click = Action::Click { x: 300, y: 200 };
+                task.active = None;
+                task.reaction = Some(Reaction {
+                    before: before.clone(),
+                    action: click.clone(),
+                });
+                assert!(!clicks_again(task.active, 15, &click));
+                task.record_reaction(&after);
+                assert!(clicks_again(task.active, 15, &click));
+            }
+        });
+    }
+
+    #[test]
+    fn the_model_hears_that_a_step_changed_nothing() {
+        with_task("Fill in the form", |task, _| {
+            for (why, kept) in [(Stop::Unchanged, true), (Stop::Layout, false)] {
+                task.reaction = Some(Reaction {
+                    before: Arc::new(frame()),
+                    action: Action::Click { x: 300, y: 200 },
+                });
+                assert!(task.stop_plan(1, 3, why).unwrap().is_none());
+                assert_eq!(task.reaction.is_some(), kept);
+            }
+        });
     }
 
     #[test]

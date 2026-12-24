@@ -225,6 +225,16 @@ impl Progress {
         self.steps.push_back(step);
     }
 
+    /// Only the first gestures of the last step were sent. The others are not a
+    /// repetition when the model proposes them again.
+    pub(super) fn cut(&mut self, sent: usize) {
+        if sent > 0
+            && let Some(last) = self.steps.back_mut()
+        {
+            last.actions.truncate(sent);
+        }
+    }
+
     #[cfg(test)]
     fn input(&mut self, frame: &Frame, actions: &[Action]) -> Result<(), Stuck> {
         let step = self.propose(frame, actions)?;
@@ -442,6 +452,20 @@ mod tests {
         track.input(&frame(1), &save(80)).unwrap();
         // That one showed something, so the first one can follow it.
         track.input(&frame(1), &save(50)).unwrap();
+    }
+
+    #[test]
+    fn the_steps_of_a_stopped_plan_are_not_a_repetition() {
+        let plan = [click(50), Action::Type { text: "Ada".into() }];
+        let mut track = Progress::default();
+        // Only the click was sent, three times, on a field that shows nothing.
+        for _ in 0..3 {
+            track.input(&frame(2), &plan).unwrap();
+            track.cut(1);
+            track.no_reaction();
+        }
+        assert!(track.propose(&frame(2), &plan).is_ok());
+        assert_eq!(track.input(&frame(2), &plan[..1]), Err(Stuck::Loop));
     }
 
     #[test]

@@ -206,7 +206,7 @@ How it is built:
 - Before a later click, OSKV compares the whole row around the target with the image the model planned on. In a list, removing a row puts the same button of the next row under the point, and the pixels around the point alone would not show it.
 - A plan also stops after an approval, and after a gesture that closes a window.
 - When it stops, the model is told how many steps were sent and why. The trace has `plan.steps`, `plan.sent` and a `plan.stop.` reason.
-- A click on a field that already has the focus changes nothing, so it stops the plan. This costs a request, not a wrong input.
+- A click on a field that already has the focus changes nothing, so it stops the plan. The model gets the new image and is told not to send that step again. If its next plan still begins with a click on the same point, the plan goes on, even while the person speaks. This costs a request at most, not one for each plan.
 - The scripted planner groups the steps whose colors are already on the screen, and takes back the steps of a plan that OSKV stopped.
 
 ### Spoken commands

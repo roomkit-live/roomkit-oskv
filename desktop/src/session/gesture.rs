@@ -5,6 +5,7 @@ use super::{
     effects::QuitState,
     foreground,
     pending::PendingInput,
+    plan::clicks_again,
     reaction::{self, Reaction},
     require_front,
     task::{Proposal, Task},
@@ -388,6 +389,10 @@ impl Task<'_> {
             self.closing = Some((frame.pid, window.map(|w| w.id)));
         }
         self.model.record(action);
+        // A text leaves the keyboard in its field.
+        if !matches!(action, Action::Type { .. }) && !clicks_again(self.active, frame.pid, action) {
+            self.active = None;
+        }
         // After an approval, never suggest another way to the same effect.
         self.reaction = (!gesture.sensitive).then(|| Reaction {
             before: frame.clone(),
