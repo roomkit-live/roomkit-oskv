@@ -16,7 +16,10 @@ use std::{
 };
 
 const PERIOD: Duration = Duration::from_millis(100);
+// How long an image stays usable once it is ready. A busy computer can take
+// longer than this to capture one: that time has its own limit.
 const MAX_AGE: Duration = Duration::from_millis(350);
+const SLOWEST: Duration = Duration::from_millis(1500);
 pub const FAILED: &str = "No recent image. Check screen access.";
 pub const NO_FOREGROUND: &str =
     "No active app detected. Click the desktop or a window to continue.";
@@ -27,11 +30,6 @@ pub struct Frame {
     pub screen: Screen,
     pub pid: i32,
     pub started: Instant,
-}
-impl Frame {
-    pub fn recent(&self) -> bool {
-        self.started.elapsed() <= MAX_AGE
-    }
 }
 /// The same image, smaller. A sharper filter keeps small text readable.
 pub fn shrink(
@@ -52,8 +50,18 @@ pub fn shrink(
     Ok(smaller)
 }
 
+struct Ready {
+    frame: Arc<Frame>,
+    at: Instant,
+}
+impl Ready {
+    fn recent(&self) -> bool {
+        self.at.elapsed() <= MAX_AGE && self.frame.started.elapsed() <= SLOWEST
+    }
+}
+
 struct Slot {
-    latest: Mutex<Option<Result<Arc<Frame>>>>,
+    latest: Mutex<Option<Result<Ready>>>,
     changed: Condvar,
     stopped: AtomicBool,
 }
@@ -108,12 +116,14 @@ impl LiveScreen {
                 let frame = capture().transpose().map(|result| {
                     result.map(|(pid, screen)| {
                         number += 1;
-                        Arc::new(Frame {
+                        let frame = Arc::new(Frame {
                             number,
                             started,
                             pid,
                             screen,
-                        })
+                        });
+                        let at = Instant::now();
+                        Ready { frame, at }
                     })
                 });
                 if slot.stopped.load(Ordering::Acquire) {
@@ -168,10 +178,11 @@ impl Reader {
                 return Err(FAILED);
             }
             if let Some(result) = state.as_ref() {
-                let frame = result.as_ref().map_err(|e| *e)?;
+                let ready = result.as_ref().map_err(|e| *e)?;
+                let frame = &ready.frame;
                 if pid.is_none_or(|pid| frame.pid == pid)
                     && after.is_none_or(|f| frame.started >= f)
-                    && frame.recent()
+                    && ready.recent()
                 {
                     return Ok(frame.clone());
                 }
@@ -196,8 +207,9 @@ impl Reader {
         }
     }
     pub fn current(&self) -> Option<Arc<Frame>> {
-        let frame = self.0.latest.lock().ok()?.as_ref()?.as_ref().ok()?.clone();
-        frame.recent().then_some(frame)
+        let latest = self.0.latest.lock().ok()?;
+        let ready = latest.as_ref()?.as_ref().ok()?;
+        ready.recent().then(|| ready.frame.clone())
     }
     pub fn number(&self) -> u64 {
         self.current().map_or(0, |f| f.number)
@@ -228,6 +240,44 @@ mod tests {
         let reader = feed.reader();
         let first = reader.after_input(Instant::now() + PERIOD).unwrap();
         assert_eq!(first.pid, 2);
+    }
+    // Under a heavy load, a capture can last longer than MAX_AGE. Its image was
+    // then too old as soon as it was ready, and each gesture waited for luck.
+    #[test]
+    fn a_slow_capture_still_gives_an_image_that_can_be_used() {
+        let feed = LiveScreen::produce(|| {
+            thread::sleep(MAX_AGE + Duration::from_millis(50));
+            Ok(Some((
+                1,
+                Screen {
+                    keyboard_owner: None,
+                    pixels: image::RgbImage::new(2, 2),
+                    surfaces: crate::action::Surfaces::Listed,
+                    windows: vec![],
+                    background: vec![],
+                    panels: vec![],
+                },
+            )))
+        });
+        let reader = feed.reader();
+        let first = reader.latest(1, None).unwrap();
+        assert!(reader.current().is_some());
+        let next = reader.latest(1, Some(Instant::now())).unwrap();
+        // The capture that was already running does not count.
+        assert!(next.number <= first.number + 2);
+    }
+    #[test]
+    fn an_old_image_is_never_used_again() {
+        let ready = |started: Duration, at: Duration| Ready {
+            frame: Arc::new(Frame {
+                started: Instant::now() - started,
+                ..crate::dictation::tests::frame(1)
+            }),
+            at: Instant::now() - at,
+        };
+        assert!(ready(MAX_AGE * 2, Duration::ZERO).recent());
+        assert!(!ready(MAX_AGE * 3, MAX_AGE * 2).recent());
+        assert!(!ready(SLOWEST * 2, Duration::ZERO).recent());
     }
     #[test]
     fn producer_runs_past_blocked_consumer_and_obeys_input_fences() {
