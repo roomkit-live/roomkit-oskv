@@ -306,6 +306,10 @@ impl ActionExt for Action {
             Self::DoubleClick { x, y } => format!("{} ({x}, {y})", tr("Double-click at")),
             Self::RightClick { x, y } => format!("{} ({x}, {y})", tr("Right-click at")),
             Self::LongPress { x, y } => format!("{} ({x}, {y})", tr("Long press at")),
+            Self::Draw { points, .. } => {
+                let (x, y) = points.first().copied().unwrap_or_default();
+                format!("{} ({x}, {y})", tr("Draw from"))
+            }
             Self::Move { x, y } => format!("{} ({x}, {y})", tr("Move pointer to")),
             Self::Scroll { lines, .. } => format!(
                 "{} {} {} {}",

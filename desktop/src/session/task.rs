@@ -13,6 +13,7 @@ use crate::{
     config::Result,
     confirmation::{Confirmation, SheetWatch},
     dictation::Prepared,
+    drawing,
     frames::{Frame, Reader},
     intent::GestureTurn,
     planner::{Decision, FINISHED, Planner, Refusal},
@@ -477,6 +478,9 @@ impl<'a> Task<'a> {
             let gesture = self.classify(frame, &proposal, index)?;
             asked |= gesture.asks();
             if !self.perform(gesture)? {
+                if index > 0 {
+                    self.stop_plan(index, actions.len(), Stop::Step)?;
+                }
                 return Ok(false);
             }
         }
@@ -497,7 +501,7 @@ impl<'a> Task<'a> {
                     "scroll point=({x}, {y}) lines={lines} display={size:?}"
                 ));
             }
-            if action.validate(size).is_ok() {
+            if action.validate(size).is_ok() && drawing::stays_inside(&frame.screen, action) {
                 continue;
             }
             self.log.trace(format_args!(
@@ -515,6 +519,10 @@ impl<'a> Task<'a> {
                 Action::Type { .. } => {
                     self.log.trace(format_args!("replan reason=InvalidText"));
                     self.model.record_rejected_text();
+                }
+                Action::Draw { .. } => {
+                    self.log.trace(format_args!("replan reason=InvalidDrawing"));
+                    self.model.record_rejected_drawing();
                 }
                 _ => {
                     self.log.trace(format_args!("replan reason=InvalidScroll"));
@@ -677,6 +685,42 @@ pub(super) mod tests {
             outside.voice.redirecting.store(true, Ordering::Release);
             task.worker.cancelled.store(true, Ordering::Release);
             assert_eq!(task.superseded(&planned, &click()), Err(STOP));
+        });
+    }
+
+    // A stroke that leaves its window could drop something elsewhere.
+    #[test]
+    fn a_drawing_outside_its_window_is_planned_again_once_and_never_sent() {
+        let mut frame = crate::dictation::tests::frame(1);
+        let (width, height) = frame.screen.pixels.dimensions();
+        frame.screen.surfaces = crate::action::Surfaces::Listed;
+        frame.screen.windows = vec![crate::action::Window {
+            owner: frame.pid,
+            id: 1,
+            left: 0,
+            top: 0,
+            right: width / 2,
+            bottom: height,
+        }];
+        let drawing = |last: u32| Proposal {
+            id: "1".into(),
+            actions: [3, last]
+                .map(|x| Action::Draw {
+                    points: vec![(2, 2), (x, 5)],
+                    curved: false,
+                })
+                .to_vec(),
+            request: None,
+        };
+        with_task("Draw a cat", |task, _outside| {
+            let inside = drawing(width / 2 - 1);
+            assert_eq!(task.check_arguments(&frame, &inside), Ok(true));
+            for outside in [width / 2, width] {
+                task.pending = PendingInput::default();
+                let outside = drawing(outside);
+                assert_eq!(task.check_arguments(&frame, &outside), Ok(false));
+                assert!(task.check_arguments(&frame, &outside).is_err());
+            }
         });
     }
 

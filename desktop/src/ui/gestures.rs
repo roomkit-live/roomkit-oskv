@@ -53,6 +53,11 @@ impl App {
                 if around.covered {
                     self.previous_size = Vec2::ZERO;
                 }
+                if delivery.draws()
+                    && let Some(cursor) = &mut self.cursor
+                {
+                    cursor.follow_mouse();
+                }
                 self.turn.pending = Some(delivery);
                 ctx.request_repaint_after(pause);
             }
@@ -80,6 +85,7 @@ impl App {
                 Action::DoubleClick { .. } => tr("Double-click"),
                 Action::RightClick { .. } => tr("Right-click"),
                 Action::LongPress { .. } => tr("Long press"),
+                Action::Draw { .. } => tr("Drawing"),
                 Action::Move { .. } => tr("Pointer"),
                 _ => tr("Scroll"),
             });

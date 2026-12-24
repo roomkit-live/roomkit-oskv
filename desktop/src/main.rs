@@ -28,6 +28,7 @@ mod confirmation;
 mod delivery;
 mod dialogue;
 mod dictation;
+mod drawing;
 mod frames;
 mod i18n;
 mod intent;

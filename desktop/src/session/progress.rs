@@ -112,7 +112,8 @@ impl Step {
                 .zip(&other.actions)
                 .all(|(a, b)| match (a.point(), b.point()) {
                     (Some((x, y)), Some((u, v)))
-                        if a.kind() == b.kind() && !matches!(a, Action::Scroll { .. }) =>
+                        if a.kind() == b.kind()
+                            && !matches!(a, Action::Scroll { .. } | Action::Draw { .. }) =>
                     {
                         x.abs_diff(u) <= 6 && y.abs_diff(v) <= 6
                     }

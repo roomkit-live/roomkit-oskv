@@ -78,6 +78,12 @@ impl View {
                 *x = scale(*x, self.shown.0, self.screen.0);
                 *y = scale(*y, self.shown.1, self.screen.1);
             }
+            Action::Draw { points, .. } => {
+                for (x, y) in points {
+                    *x = scale(*x, self.shown.0, self.screen.0);
+                    *y = scale(*y, self.shown.1, self.screen.1);
+                }
+            }
             Action::Observe | Action::Type { .. } | Action::Press { .. } | Action::Fill { .. } => {}
         }
     }
@@ -237,6 +243,14 @@ mod tests {
             }],
             false,
         );
+        let stroke = |points: [(u32, u32); 2]| Action::Draw {
+            points: points.to_vec(),
+            curved: true,
+        };
+        let drawing = vec![stroke([(728, 409), (0, 0)]), click()];
+        let act = Decision::Act("1".into(), drawing, false);
+        assert!(matches!(view.locate(act), Decision::Act(_, a, _)
+            if a == [stroke([(1921, 1080), (1, 1)]), expected.clone()]));
         // The distance is in lines and does not change.
         assert!(matches!(view.locate(scroll), Decision::Act(_, a, _)
             if a == [Action::Scroll { x: 1, y: 1, lines: 3 }]));

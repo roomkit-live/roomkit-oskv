@@ -25,6 +25,7 @@ impl PendingInput {
         }
         match actions {
             [Action::Scroll { .. } | Action::Press { .. } | Action::Type { .. }]
+            | [Action::Draw { .. }, ..]
                 if self.refreshes == 0 =>
             {
                 self.refreshes += 1;

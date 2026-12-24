@@ -145,6 +145,7 @@ pub const UNCLEAR: &str = "The model did not say clearly what it wanted to delet
 /// A request lost after this long is not sent again.
 const PATIENCE: Duration = Duration::from_secs(15);
 const WAITED: &str = "Waited";
+const DREW: &str = "Drew strokes:";
 const INTERRUPTED: &str = "Response interrupted. Check the result on screen.";
 /// Shown when a turn ends after a gesture the model marked as its last. The
 /// model wrote nothing about a result it had not seen yet.
@@ -167,6 +168,8 @@ pub struct Planner {
     voice: bool,
     command: String,
     history: Vec<Note>,
+    // How many the last line of the history stands for, if it is a drawing.
+    strokes: usize,
     dialogue: String,
     preferences: String,
     // Once a follow-up does not fit, later ones wait for the next turn too.
@@ -199,6 +202,7 @@ impl Planner {
             voice,
             command,
             history,
+            strokes: 0,
             dialogue,
             preferences: String::new(),
             full: false,
@@ -267,6 +271,20 @@ impl Planner {
     }
     pub fn record(&mut self, action: &Action) {
         let entry = match action {
+            // A drawing takes one line, however many strokes it has.
+            Action::Draw { points, .. } => {
+                let earlier = self.history.pop_if(|last| last.starts_with(DREW));
+                self.strokes = if earlier.is_some() {
+                    self.strokes + 1
+                } else {
+                    1
+                };
+                let (x, y) = points.first().copied().unwrap_or_default();
+                format!(
+                    "{DREW} {} so far, the last one from ({x}, {y}).",
+                    self.strokes
+                )
+            }
             Action::Scroll { x, y, lines } => {
                 let direction = if *lines > 0 { "down" } else { "up" };
                 format!("Sent scroll {direction} ({lines:+} lines) at ({x}, {y}).")
@@ -296,6 +314,9 @@ impl Planner {
             Action::Press { .. } | Action::Type { .. } => {
                 "A copy or a save shows nothing: then go on. If the step is clearly not done, try another way."
             }
+            Action::Draw { .. } => {
+                return self.note("The screen did not change after these strokes. No pen or brush was active, or its color does not show on this canvas. Choose one, check that it is selected, then draw again.");
+            }
             _ => {
                 "A field that was already active or a button that saves shows nothing: then go on with the next step. If none is left, finish, and say that the screen shows no confirmation."
             }
@@ -315,6 +336,9 @@ impl Planner {
     }
     pub fn record_rejected_scroll(&mut self) {
         self.note("Scroll rejected before delivery. No input sent. Choose a point inside the visible content and a nonzero distance within the scroll tool's limits.");
+    }
+    pub fn record_rejected_drawing(&mut self) {
+        self.note("Drawing rejected before delivery. No input sent. A stroke has 1 to 64 points, and all of them must be on the canvas of the window in front.");
     }
     pub fn record_rejected_press(&mut self) {
         self.note("Unsupported key rejected before delivery. No input sent. For scrolling use scroll over the intended pane. Otherwise use only a supported key for the requested action or explain the limitation. Never repeat the rejected shortcut.");
@@ -1544,6 +1568,7 @@ mod tests {
             ("click_sequence", json!({"points":[point,point]})),
             ("double_click", point.clone()),
             ("right_click", point.clone()),
+            ("draw", json!({"strokes":[{"points":"1,1","curved":false}]})),
             ("long_press", point),
             ("type", json!({"text":"message"})),
         ] {
@@ -1594,6 +1619,74 @@ mod tests {
             assert!(plan(points).is_err());
         }
     }
+    #[test]
+    fn a_drawing_has_one_gesture_for_each_stroke_and_never_a_consequence() {
+        let line = json!({"points":"5,7 9,7","curved":false});
+        let dot = json!({"points":"2,3","curved":true});
+        let draw = |effect: &str, target: &str| {
+            let args = json!({"strokes":[line,dot],"effect":effect,"target":target});
+            proposal("draw", args)
+        };
+        let Ok(Decision::Act(_, actions, false)) = draw("normal", "") else {
+            panic!("expected strokes");
+        };
+        assert_eq!(
+            actions,
+            [
+                Action::Draw {
+                    points: vec![(5, 7), (9, 7)],
+                    curved: false
+                },
+                Action::Draw {
+                    points: vec![(2, 3)],
+                    curved: true
+                },
+            ]
+        );
+        assert!(draw("delete", "Draft").is_err());
+        // Not one step among others: its strokes need the image of the canvas.
+        assert!(!PLAN_STEPS.contains(&"draw"));
+    }
+
+    #[test]
+    fn a_drawing_takes_one_line_of_the_history() {
+        let provider = MockAiProvider::new(MockAiProviderOptions::default());
+        let client = providers::Client::new(Arc::new(provider), crate::usage::Access::Api);
+        let command = Command::Text {
+            text: "Draw a cat".into(),
+            dialogue: String::new(),
+            trace: Default::default(),
+        };
+        let mut planner = Planner::new(client, command);
+        let stroke = |x| Action::Draw {
+            points: vec![(x, 9), (50, 50)],
+            curved: true,
+        };
+        let click = Action::Click { x: 1, y: 1 };
+        planner.record(&click);
+        (1..=20).for_each(|x| planner.record(&stroke(x)));
+        planner.record(&click);
+        planner.record(&stroke(4));
+        assert_eq!(
+            planner.history,
+            [
+                Note::about(&click, click.description()),
+                Note::about(
+                    &stroke(20),
+                    "Drew strokes: 20 so far, the last one from (20, 9).".into()
+                ),
+                Note::about(&click, click.description()),
+                Note::about(
+                    &stroke(4),
+                    "Drew strokes: 1 so far, the last one from (4, 9).".into()
+                ),
+            ]
+        );
+        planner.record_no_reaction(&stroke(4));
+        let advice = planner.history.last().unwrap();
+        assert!(advice.starts_with("The screen did not change after these strokes."));
+    }
+
     #[test]
     fn strict_gesture_schemas_add_local_consent_without_changing_the_catalog() {
         for tool in [tools(true, false, 0), tools(true, true, 0)].concat() {
@@ -2062,6 +2155,7 @@ mod tests {
                 "double_click",
                 "right_click",
                 "long_press",
+                "draw",
                 "move",
                 "scroll",
                 "press",

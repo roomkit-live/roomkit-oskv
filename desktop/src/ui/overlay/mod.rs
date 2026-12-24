@@ -140,6 +140,11 @@ impl Cursor {
         });
     }
 
+    /// Leave the target: the mouse itself moves along a stroke.
+    pub(super) fn follow_mouse(&mut self) {
+        self.pointer.follow_mouse();
+    }
+
     pub(super) fn pulse(&mut self, label: &'static str) {
         let target = self
             .pointer
@@ -223,6 +228,10 @@ struct Motion {
 }
 
 impl Pointer {
+    fn follow_mouse(&mut self) {
+        self.motion = None;
+    }
+
     fn advance(
         &mut self,
         mouse: Option<Pos2>,

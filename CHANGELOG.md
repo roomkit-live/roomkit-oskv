@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- OSKV can draw freehand in an application such as Freeform or Paint: “draw a cat”, “write my name by hand”. The model chooses a pen, then sends the strokes of the figure, straight or curved, and the pointer follows them with the button down. One approval covers the strokes sent together. **Stop** ends the drawing in the middle of a stroke and releases the button. On a Mac and on Windows, so do Esc and moving the mouse. A stroke stays in one window. On Linux OSKV cannot check that, since it does not know the windows. This does not add drag and drop.
 - An approval now starts with the gesture that OSKV is about to send, the control under it and the application, such as “Press cmd+return in Mail”. What the model says it leads to comes below. Before, only the description written by the model was shown for a deletion, a discard or a message.
 - “Stop” works after other words, as in “No, not that one, stop!”, and “stop it” or “cancel that” no longer starts a new command.
 - More buttons need your approval even when the model does not report them: “Send (Ctrl+Enter)”, “Move to Bin”, “Delete 3 messages”, and buttons that pay, order or publish.

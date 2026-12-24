@@ -15,6 +15,7 @@ use crate::{
     config::Result,
     confirmation::{Observed, Place, Review, SheetWatch, review},
     delivery::{InputReceipt, Origin, Request},
+    drawing,
     frames::Frame,
     platform,
 };
@@ -32,6 +33,8 @@ pub(super) struct Gesture<'a> {
     index: usize,
     // It belongs to a sequence.
     multi: bool,
+    // The strokes of the same drawing that were already sent.
+    drawn: &'a [Action],
     observed: Option<Observed>,
     // The control under a click.
     name: Option<String>,
@@ -51,7 +54,7 @@ impl Gesture<'_> {
         self.review.is_some()
     }
     fn change(&self, current: &Screen) -> Option<Change> {
-        let planned = &self.frame.screen;
+        let planned = &drawing::with_ink(&self.frame.screen, current, self.drawn);
         if self.sensitive {
             self.action.review_change(planned, current, self.control)
         } else {
@@ -110,7 +113,7 @@ impl Task<'_> {
             && (multi
                 || matches!(
                     action,
-                    Action::DoubleClick { .. } | Action::LongPress { .. }
+                    Action::DoubleClick { .. } | Action::LongPress { .. } | Action::Draw { .. }
                 ))
         {
             self.log.trace(format_args!(
@@ -124,11 +127,16 @@ impl Task<'_> {
             control: name.clone(),
             application: platform::application_name(frame.pid),
         };
+        let drawn = drawing::strokes_before(&proposal.actions, index);
+        // The approval of the first stroke is for the whole drawing.
+        let all = self.review && drawn.is_empty();
         let review = match action {
             Action::Fill { secret } => {
                 Some(Review::of(self.secret_label(frame.pid, secret, observed)?))
             }
-            _ => review(action, self.review, request, observed, place)?,
+            Action::Draw { .. } if index == 0 => review(action, all, request, observed, place)?
+                .map(|review| review.for_strokes(proposal.actions.len())),
+            _ => review(action, all, request, observed, place)?,
         };
         timing!(
             "OSKV +{} ms · gesture · job={} round={} index={} kind={} point={:?} review={} sensitive={sensitive} observed={observed:?}",
@@ -146,6 +154,7 @@ impl Task<'_> {
             id: &proposal.id,
             index,
             multi,
+            drawn,
             observed,
             name,
             review,

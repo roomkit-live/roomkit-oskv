@@ -156,6 +156,10 @@ fn describe(request: &Request) -> String {
         Action::DoubleClick { x, y } => format!("double-clicked {name}at ({x}, {y})"),
         Action::RightClick { x, y } => format!("right-clicked at ({x}, {y})"),
         Action::LongPress { x, y } => format!("long-pressed {name}at ({x}, {y})"),
+        Action::Draw { points, .. } => match points.first() {
+            Some((x, y)) => format!("drew a stroke from ({x}, {y})"),
+            None => "drew nothing".into(),
+        },
         Action::Move { x, y } => format!("moved the pointer to ({x}, {y})"),
         Action::Scroll { x, y, lines } => {
             let way = if *lines > 0 { "down" } else { "up" };

@@ -245,3 +245,26 @@ fn a_captured_pointer_does_not_cover_the_next_scroll_target() {
     app.update_overlay(&ctx, false);
     assert!(shown.get().is_some());
 }
+
+#[test]
+fn the_pointer_leaves_its_target_to_follow_a_stroke() {
+    let (start, along) = (pos2(20., 20.), pos2(60., 40.));
+    let motion = |clicked| Motion {
+        start,
+        end: start,
+        since: Instant::now(),
+        label: "Target",
+        clicked,
+    };
+    let mut pointer = Pointer {
+        motion: Some(motion(false)),
+        ..Pointer::default()
+    };
+    let shown = |pointer: &mut Pointer| {
+        let shown = pointer.advance(Some(along), Phase::Approaching, true);
+        shown.unwrap().0
+    };
+    assert_eq!(shown(&mut pointer), start);
+    pointer.follow_mouse();
+    assert_eq!(shown(&mut pointer), along);
+}

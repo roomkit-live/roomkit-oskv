@@ -24,9 +24,9 @@ roomkit-providers-openai = { version = "=0.1.0-alpha.1", git = "https://github.c
 roomkit-providers-local-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "9e8a00814b302f7daf9ad32d7d50a1e5126cc65a" }
 roomkit-providers-overlay = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "9e8a00814b302f7daf9ad32d7d50a1e5126cc65a" }
 roomkit-providers-whatsapp-personal = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "9e8a00814b302f7daf9ad32d7d50a1e5126cc65a" }
-roomkit-tools-foreground = { version = "=0.7.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "97d053b9b490e4d1c3d303554b75288a0e7fc40a" }
-roomkit-tools-desktop = { version = "=0.7.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "97d053b9b490e4d1c3d303554b75288a0e7fc40a" }
-roomkit-tools-secrets = { version = "=0.7.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "97d053b9b490e4d1c3d303554b75288a0e7fc40a", features = ["keychain", "one-password"] }
+roomkit-tools-foreground = { version = "=0.8.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "16dad7c5bfce6498925a7219b9fab21bd2ebc899" }
+roomkit-tools-desktop = { version = "=0.8.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "16dad7c5bfce6498925a7219b9fab21bd2ebc899" }
+roomkit-tools-secrets = { version = "=0.8.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "16dad7c5bfce6498925a7219b9fab21bd2ebc899", features = ["keychain", "one-password"] }
 rmcp = { version = "3.16", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "process", "io-util", "net", "fs"] }
 tokio-util = "0.7"
@@ -94,7 +94,7 @@ roomkit-providers-gemini = { version = "=0.1.0-alpha.1", git = "https://github.c
 http = "1"
 reqwest = { version = "0.13", default-features = false }
 # A store of made-up passwords.
-roomkit-tools-core = { version = "=0.7.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "97d053b9b490e4d1c3d303554b75288a0e7fc40a" }
+roomkit-tools-core = { version = "=0.8.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "16dad7c5bfce6498925a7219b9fab21bd2ebc899" }
 # Play the agent in the tests of the MCP server.
 rmcp = { version = "3.16", default-features = false, features = ["client"] }
 
@@ -103,4 +103,4 @@ winresource = "0.1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Hooks for the test in a disposable GNOME session.
-roomkit-tools-foreground = { version = "=0.7.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "97d053b9b490e4d1c3d303554b75288a0e7fc40a", features = ["fixture"] }
+roomkit-tools-foreground = { version = "=0.8.0", git = "https://github.com/roomkit-live/roomkit-tools", rev = "16dad7c5bfce6498925a7219b9fab21bd2ebc899", features = ["fixture"] }

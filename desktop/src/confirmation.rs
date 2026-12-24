@@ -255,6 +255,19 @@ impl Observed {
             Action::Click { x, y } | Action::DoubleClick { x, y } | Action::LongPress { x, y } => {
                 platform::control((*x, *y))
             }
+            // The button goes down on the first point and up on the last one.
+            Action::Draw { points, .. } => {
+                let mut ends = [points.last(), points.first()]
+                    .into_iter()
+                    .flatten()
+                    .map(|point| platform::control(*point));
+                let end = ends.next().unwrap_or_default();
+                if end.0.is_some() {
+                    end
+                } else {
+                    ends.next().unwrap_or(end)
+                }
+            }
             _ => (Self::detect_key(action), None),
         }
     }
@@ -386,6 +399,14 @@ impl Review {
             gesture,
             consequence: None,
         }
+    }
+
+    /// The same prompt for a drawing of several strokes.
+    pub fn for_strokes(mut self, count: usize) -> Self {
+        if count > 1 {
+            self.gesture += &format!(" · {count} {}", tr("strokes"));
+        }
+        self
     }
 
     /// The gesture comes first: a long target must not push it out of sight.
@@ -559,6 +580,17 @@ mod tests {
     fn native_controls_force_review_even_in_automatic_mode() {
         let click = Action::Click { x: 1, y: 2 };
         assert_eq!(review_label(&click, false, None, None).unwrap(), None);
+        let stroke = Action::Draw {
+            points: vec![(1, 2), (5, 5)],
+            curved: true,
+        };
+        let prompt = |count| {
+            let review = review(&stroke, true, None, None, Place::default).unwrap();
+            review.unwrap().for_strokes(count).text()
+        };
+        assert_eq!(prompt(1), stroke.description());
+        let whole = format!("{} · 8 {}", stroke.description(), tr("strokes"));
+        assert_eq!(prompt(8), whole);
         assert_eq!(
             review_label(&click, true, None, None).unwrap(),
             Some(click.description())

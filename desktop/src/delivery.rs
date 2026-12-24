@@ -92,6 +92,11 @@ impl Delivery {
         self.begun
     }
 
+    /// The pointer is on its way along a stroke.
+    pub fn draws(&self) -> bool {
+        self.ongoing.is_some() && matches!(self.request.action, Action::Draw { .. })
+    }
+
     #[cfg(test)]
     pub fn test_begun(mut self) -> Self {
         self.begun = true;
