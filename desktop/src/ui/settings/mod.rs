@@ -68,7 +68,7 @@ const SECTIONS: [Section; 9] = [
         title: "Providers and keys",
         group: WORKSPACE,
         glyph: Icon::Key,
-        keywords: "api openai compatible openrouter chatgpt sign in keychain model token url anthropic claude google gemini advanced effort reasoning",
+        keywords: "api openai compatible openrouter chatgpt sign in keychain model token url anthropic claude google gemini advanced effort reasoning longest reply",
     },
     Section {
         page: Page::Voice,

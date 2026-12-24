@@ -11,6 +11,15 @@ const BAD_URL: &str =
 const MISSING: &str = "Add a token for the selected provider.";
 const UNKNOWN: &str = "Unknown provider. Check Settings.";
 
+/// The most tokens of a reply, with the reasoning before it. It is a ceiling: a
+/// request costs what the model writes, and the planner stops it after a time.
+const REPLY_TOKENS: u32 = 16_000;
+/// Another server can have a small context, and refuse a request that reserves
+/// too much of it.
+const SERVER_REPLY_TOKENS: u32 = 1024;
+/// What the settings offer.
+pub const REPLY_CHOICES: [u32; 4] = [1024, 4096, 8192, REPLY_TOKENS];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
@@ -64,9 +73,34 @@ pub struct Connection {
     pub model: String,
     #[serde(default, skip_serializing_if = "super::Effort::is_low")]
     pub effort: super::Effort,
+    /// The choice of the user, if any. Read it with [`Self::reply_tokens`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longest_reply: Option<u32>,
 }
 
 impl Connection {
+    /// Whether the user can choose the longest reply. Every model of Anthropic
+    /// and Google has room for the usual one. A model of OpenRouter or of another
+    /// server may not.
+    pub fn chooses_reply(&self) -> bool {
+        matches!(self.preset, None | Some(Preset::OpenRouter))
+    }
+    fn usual_reply(&self) -> u32 {
+        match self.preset {
+            Some(_) => REPLY_TOKENS,
+            None => SERVER_REPLY_TOKENS,
+        }
+    }
+    pub fn reply_tokens(&self) -> u32 {
+        // The file can hold any number.
+        self.longest_reply
+            .filter(|_| self.chooses_reply())
+            .map_or(self.usual_reply(), |tokens| tokens.clamp(256, 128_000))
+    }
+    pub fn set_reply_tokens(&mut self, tokens: u32) {
+        self.longest_reply = (tokens != self.usual_reply()).then_some(tokens);
+    }
+
     pub fn endpoint(&self) -> Result<String> {
         if let Some(preset) = self.preset {
             let fixed = preset.connection();
@@ -383,6 +417,35 @@ mod tests {
         assert_eq!(profile.account().unwrap(), before);
         assert_eq!(profile.effort, Effort::Auto);
         assert_eq!(profile.effort.request(), None);
+    }
+
+    #[test]
+    fn the_longest_reply_is_a_choice_for_a_server_and_for_openrouter() {
+        let mut server = fixture();
+        assert_eq!(server.reply_tokens(), 1024);
+        let usual = serde_json::to_string(&server).unwrap();
+        for tokens in REPLY_CHOICES {
+            server.set_reply_tokens(tokens);
+            assert_eq!(server.reply_tokens(), tokens);
+            let json = serde_json::to_string(&server).unwrap();
+            assert_eq!(json == usual, tokens == 1024);
+            assert_eq!(serde_json::from_str::<Connection>(&json).unwrap(), server);
+        }
+        let mut router = Preset::OpenRouter.connection();
+        assert_eq!(router.reply_tokens(), 16_000);
+        router.set_reply_tokens(4096);
+        assert_eq!(router.reply_tokens(), 4096);
+        for preset in [Preset::Anthropic, Preset::Google] {
+            let mut native = preset.connection();
+            native.longest_reply = Some(1024);
+            assert!(!native.chooses_reply());
+            assert_eq!(native.reply_tokens(), 16_000);
+        }
+        // A file edited by hand.
+        for (written, used) in [(0, 256), (32_000, 32_000), (u32::MAX, 128_000)] {
+            server.longest_reply = Some(written);
+            assert_eq!(server.reply_tokens(), used);
+        }
     }
 
     #[test]

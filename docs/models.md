@@ -24,9 +24,11 @@ Choose **Save and use** to activate a named connection. **Manage** opens the set
 
 OSKV keeps connection names, base URLs, model IDs, reasoning preferences and the active selection in `providers.json`. Each key stays in the system keychain, bound to its connection and endpoint. ChatGPT credentials, the OpenAI key and the `OSKV_MODEL` override apply only to OpenAI.
 
+**Longest reply** is the most tokens that a model can write in one reply, reasoning included. A drawing with many strokes needs several thousand. You pay for what the model writes, not for the limit. It is 16,000 with Anthropic, Google and OpenRouter, and OSKV sets none for OpenAI. You can change it for OpenRouter, where a model or a provider with shorter replies is left out, and for [your own server](#openai-compatible-providers). A model has 90 seconds to finish, whatever the limit.
+
 ## OpenAI-compatible providers
 
-Choose **Advanced → Add provider** for a server that implements Chat Completions. Enter its name and API base URL. Use HTTPS or a loopback HTTP address. Leave off the final `/models` or `/chat/completions` path. Enter the API key, choose a model and select **Save and use**. Changing the URL requires a key for the new address. A gateway can forward requests to another service.
+Choose **Advanced → Add provider** for a server that implements Chat Completions. Enter its name and API base URL. Use HTTPS or a loopback HTTP address. Leave off the final `/models` or `/chat/completions` path. Enter the API key, choose a model and select **Save and use**. Changing the URL requires a key for the new address. **Longest reply** starts at 1,024 tokens, because a server can have a small context and refuse a request that reserves too much of it. Raise it if yours has room, for example to draw. A gateway can forward requests to another service.
 
 Existing manual connections remain under **Advanced**, including any named OpenRouter. Their saved URLs, model IDs and keys still work independently of the built-in entries.
 
@@ -51,7 +53,7 @@ The effective ID comes from `OSKV_MODEL`, then the saved preference, then the bu
 | Access denied or unknown model | Check plan access or select a model enabled for your API project. |
 | Request rejected | Verify support for the complete request format. OSKV keeps its tool constraints when you change models. |
 | List empty or timed out | Enter the exact model ID manually. |
-| Not enough credit | Add credit to your account. OpenRouter counts the longest possible reply, up to 16,000 tokens, before it accepts a request. |
+| Not enough credit | Add credit to your account. OpenRouter counts the longest possible reply before it accepts a request, so you can also lower **Longest reply**. |
 | Request limit reached | OSKV already asked again twice. Check your account limits before retrying. |
 | Provider unavailable | OSKV already asked again twice, after 1 second and then 3. Check your connection and the status page of the provider. |
 

@@ -4,7 +4,7 @@ mod connections;
 mod store;
 mod whatsapp;
 use crate::cause::logged;
-pub use connections::{Connection, ConnectionId, Preset, validate_compatible_model};
+pub use connections::{Connection, ConnectionId, Preset, REPLY_CHOICES, validate_compatible_model};
 use directories::ProjectDirs;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use keyring::{Entry, Error};

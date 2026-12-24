@@ -1,6 +1,9 @@
 //! Profile selection and editing. Network requests only follow a button press.
 use super::*;
-use crate::providers;
+use crate::{
+    config::{Connection, REPLY_CHOICES},
+    providers,
+};
 use std::sync::mpsc;
 
 fn field(
@@ -46,6 +49,37 @@ fn field(
         focus_ring(ui, r);
     }
     response
+}
+
+fn reply_control(ui: &mut Ui, connection: &mut Connection) {
+    ui.add_space(16.);
+    let r = block(ui, 38.);
+    label(
+        ui,
+        r.left_top() + vec2(0., 9.),
+        tr("Longest reply, in tokens"),
+        strong(13.),
+        TEXT,
+    );
+    let hint = if connection.preset.is_some() {
+        tr("Lower it if requests are refused.")
+    } else {
+        tr("Raise it if drawings are cut.")
+    };
+    label(ui, r.left_top() + vec2(0., 29.), hint, body(12.), SECONDARY);
+    let mut tokens = connection.reply_tokens();
+    let names = REPLY_CHOICES.map(|tokens| tokens.to_string());
+    segmented(
+        ui,
+        r.with_min_x(r.right() - 352.),
+        &mut tokens,
+        std::array::from_fn::<_, { REPLY_CHOICES.len() }, _>(|i| {
+            (REPLY_CHOICES[i], names[i].as_str())
+        }),
+    );
+    if tokens != connection.reply_tokens() {
+        connection.set_reply_tokens(tokens);
+    }
 }
 
 impl App {
@@ -109,6 +143,9 @@ impl App {
         ui.add_space(14.);
         self.model_field(ui);
         self.model_options(ui);
+        if self.settings.connection.chooses_reply() {
+            reply_control(ui, &mut self.settings.connection);
+        }
         if !self.settings.connection.id.is_nil() {
             ui.add_space(16.);
             let r = block(ui, 34.);
@@ -281,7 +318,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Connection;
 
     #[test]
     fn select_a_filtered_model_then_switch_back_to_the_builtin_provider() {
@@ -391,6 +427,8 @@ mod tests {
         click(&mut app, tr("High"));
         click(&mut app, "Vision 349");
         assert_eq!(app.settings.connection.model, "vendor/model-349");
+        assert_eq!(app.settings.connection.reply_tokens(), 1024);
+        click(&mut app, "8192");
         click(&mut app, tr("Save and use"));
         assert_eq!(app.page, Page::Keys);
         assert_eq!(app.preferences.selected().unwrap().unwrap().name, "Example");
@@ -399,6 +437,8 @@ mod tests {
             crate::config::Effort::High
         );
         assert_eq!(app.preferences.effort, crate::config::Effort::Low);
+        let saved = app.preferences.selected().unwrap().unwrap();
+        assert_eq!(saved.reply_tokens(), 8192);
         click(&mut app, tr("Use"));
         assert!(app.preferences.connections.active.is_none());
         assert_eq!(app.preferences.connections.profiles.len(), 1);
