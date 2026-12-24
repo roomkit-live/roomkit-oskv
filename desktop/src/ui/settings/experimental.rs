@@ -16,6 +16,8 @@ impl App {
             self.mcp_option(ui);
             ui.add_space(24.);
             self.voice_option(ui);
+            ui.add_space(24.);
+            self.memo_option(ui);
         }
     }
 
@@ -100,13 +102,31 @@ impl App {
         let state = tr("Several gestures per model reply, as for typed commands.");
         let [toggle] = rows(ui, [(name, state)]);
         if switch(ui, toggle, name, on) {
-            self.notice = self.set_quick_voice(!on).err();
+            self.notice = self.set_planning(|p| p.quick_voice = !on).err();
         }
         ui.add_space(4.);
         paragraph(
             ui,
             tr(
                 "OSKV stops a series of gestures when it hears you speak. It cannot take back a gesture that it already sent.",
+            ),
+            SECONDARY,
+        );
+    }
+
+    fn memo_option(&mut self, ui: &mut Ui) {
+        let name = tr("Memory between screens");
+        let on = self.preferences.memo;
+        let state = tr("The model can write down what it reads for a later step.");
+        let [toggle] = rows(ui, [(name, state)]);
+        if switch(ui, toggle, name, on) {
+            self.notice = self.set_planning(|p| p.memo = !on).err();
+        }
+        ui.add_space(4.);
+        paragraph(
+            ui,
+            tr(
+                "Useful to copy a number from one page to another. OSKV forgets what was written down when the command ends. Each command costs a little more.",
             ),
             SECONDARY,
         );
@@ -131,9 +151,10 @@ impl App {
         }
     }
 
-    fn set_quick_voice(&mut self, on: bool) -> Result<()> {
+    // Change how the next commands are planned.
+    fn set_planning(&mut self, change: impl FnOnce(&mut Preferences)) -> Result<()> {
         let mut preferences = self.preferences.clone();
-        preferences.quick_voice = on;
+        change(&mut preferences);
         if let Some(profile) = &self.profile {
             profile.save_preferences(&preferences)?;
         }
@@ -205,16 +226,26 @@ mod tests {
     }
 
     #[test]
-    fn faster_voice_is_off_by_default_and_applies_to_the_call_in_progress() {
+    fn planning_options_are_off_by_default_and_apply_to_the_call_in_progress() {
         let mut app = App::initialize(None, Page::Experimental, None, None);
         let (dictation, _tx) = crate::dictation::Conversation::test_input(0);
         app.call.dictation = Some(dictation);
-        assert!(!app.telemetry_config().quick_voice);
-        for on in [true, false] {
-            app.set_quick_voice(on).unwrap();
-            assert_eq!(app.telemetry_config().quick_voice, on);
-            assert_eq!(app.provider_session().preferences().quick_voice, on);
-        }
+        let options = |app: &mut App| {
+            let traced = app.telemetry_config();
+            let session = app.provider_session();
+            let used = session.preferences();
+            assert_eq!(traced.quick_voice, used.quick_voice);
+            assert_eq!(traced.memo, used.memo);
+            (used.quick_voice, used.memo)
+        };
+        assert_eq!(options(&mut app), (false, false));
+        app.set_planning(|p| p.quick_voice = true).unwrap();
+        assert_eq!(options(&mut app), (true, false));
+        app.set_planning(|p| p.memo = true).unwrap();
+        assert_eq!(options(&mut app), (true, true));
+        app.set_planning(|p| (p.quick_voice, p.memo) = (false, false))
+            .unwrap();
+        assert_eq!(options(&mut app), (false, false));
     }
 
     #[test]

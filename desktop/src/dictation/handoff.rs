@@ -35,7 +35,7 @@ impl Prepared {
     }
 
     fn valid(before: &Frame, decision: &Decision, now: &Frame) -> bool {
-        let Decision::Act(_, actions, _) = decision else {
+        let (_, Decision::Act(_, actions, _)) = decision.parts() else {
             return false;
         };
         before.pid == now.pid
@@ -156,6 +156,8 @@ mod tests {
         let mut before = frame(1);
         let mut now = frame(14);
         assert!(Prepared::valid(&before, &clicks(), &now));
+        let noted = Decision::Noted("4417".into(), Box::new(clicks()));
+        assert!(Prepared::valid(&before, &noted, &now));
         now.pid += 1;
         assert!(!Prepared::valid(&before, &clicks(), &now));
         now.pid = before.pid;

@@ -12,6 +12,8 @@ pub(crate) struct Reply {
     pub(crate) trace: crate::telemetry::Trace,
     pub(crate) ticket: Ticket,
     pub(crate) frame: Arc<Frame>,
+    // What the model wrote down for a later step, until a click is sent.
+    pub(crate) memo: Option<String>,
     pub(crate) actions: crate::config::Result<VecDeque<Action>>,
 }
 impl Reply {
@@ -56,6 +58,7 @@ impl Rolling {
             trace: Default::default(),
             ticket,
             frame,
+            memo: None,
             actions: Ok(actions),
         });
         live

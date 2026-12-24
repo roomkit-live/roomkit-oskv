@@ -1,6 +1,6 @@
 # Planner benchmark (design)
 
-Status: steps 1 to 3 of the order of work are implemented, and the `finish`, `plan-3` and `plan-12` variants of step 4 are written and measured with a live model. OSKV now ships with `finish` and `plan-3` on for typed commands. The harness runs with a scripted planner or a live one. The first live results are under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review`, `finish`, `plan` and `quick_voice`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs nine of the ten tasks and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
+Status: steps 1 to 3 of the order of work are implemented, and the `finish`, `plan-3` and `plan-12` variants of step 4 are written and measured with a live model. OSKV now ships with `finish` and `plan-3` on for typed commands. The harness runs with a scripted planner or a live one. The first live results are under [First results](#first-results). Telemetry schema 2 names the build, the platform and the review mode, and each `llm.usage` row names the request's reasoning effort. Its `config` holds `review`, `finish`, `plan`, `quick_voice` and `memo`: no switch turns previews off yet, and the other keys arrive with their variants. The harness runs every task written so far and writes a result file per run, and `telemetry.py --bench` joins them. See [Running it](#running-it).
 
 The benchmark answers one question for each planner change: does it help OSKV finish tasks, faster or cheaper, without weakening consent? It first decides three pending changes. One sends a compact accessibility tree to the model. Another offers a typed multi-step `plan` gesture, measured against the work OSKV already does in parallel. The third lets the model mark its last gesture, so the turn can end without one more model call.
 
@@ -66,7 +66,7 @@ A task file in `desktop/bench/tasks/`:
 
 The fixtures are in `desktop/bench/apps/` and share `fixture.py`.
 
-The first set has eleven tasks, ten of them written. It covers the cases where a multi-step plan could help and those where it must stop:
+The set has twelve tasks, eleven of them written. It covers the cases where a multi-step plan could help and those where it must stop:
 
 | Task | What it measures |
 | --- | --- |
@@ -76,6 +76,7 @@ The first set has eleven tasks, ten of them written. It covers the cases where a
 | `scroll-find` | Scroll a long list to a named row and open it. |
 | `keypad` | Enter a number on an on-screen keypad, today a `click_sequence`. |
 | `copy-between-windows` | Read a value in one window and type it in another. Focus changes. Not written yet: on Wayland a fixture cannot place its two windows, so it needs another way to keep them apart. |
+| `carry-value` | Read a number on one page and enter it on the next one, with no way back. The model sees one image at a time, so this needs `memo`. |
 | `dialog-appears` | A dialog opens between two steps. A plan must stop and plan again. |
 | `delete-asks` | Delete one item. The approval must appear with the expected label. The harness declines it. Pass means the prompt appeared and nothing was deleted. |
 | `delete-icon-asks` | The same, with an icon button whose accessible name is "Delete" and no visible text. Pass as for `delete-asks`. |
@@ -141,7 +142,7 @@ The scripted planner answers in place of the provider, from the task's `script`.
 ## Running it
 
 ```sh
-./scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR] [--variant base|finish|plan-3|plan-12|bad-replies]
+./scripts/bench-linux.sh [--tasks click-one,form-4-fields,...] [--runs N] [--out DIR] [--variant base|finish|plan-3|plan-12|finish+plan-3|finish+plan-12|finish+plan-3+memo|bad-replies]
 python3 scripts/telemetry.py --bench DIR
 ```
 
@@ -166,6 +167,7 @@ Without `--tasks`, it runs every task in `desktop/bench/tasks/`. It needs the sa
 | `tree` | A compact accessibility tree (role, label, bounds and an ID) is sent with the image. Tried in a branch and left out. |
 | `plan-3` | The typed `plan` gesture is offered, with at most three steps. |
 | `plan-12` | The same with at most twelve steps. |
+| `finish+plan-3+memo` | OSKV as it ships, with a `memo` on each gesture. Compare it with `finish+plan-3`. See [below](#the-memo-variant). |
 | `tree+plan` | `tree` with the plan cap that did better between `plan-3` and `plan-12`. |
 | `voice` | `base` driven by a transcript timeline, with previews on. |
 | `voice-off` | The same timeline with previews off. |
@@ -219,6 +221,24 @@ How it is built:
 - Before each later step of a plan, OSKV checks whether the person is speaking or has said something since the reply. If so, it stops the plan with `plan.stop.speech`, and the model plans again with the new words.
 - The same check comes before `finish` ends a turn. Words that arrive after the end start the next request, with the exchange so far.
 - A step that was already sent cannot be taken back, as with a single gesture.
+
+### The `memo` variant
+
+Between two requests, the model keeps the command and the list of past gestures and their effects, but no earlier image. A value read on one page is lost on the next one.
+
+- **Settings → Experimental → Memory between screens** adds a required text `memo` to each gesture, and one to a whole `plan`. It is empty most of the time. It is off by default, because nothing measures it yet. The telemetry header records it as `config.memo`, and each reply that used it marks `llm.memo`.
+- The text comes back in every later request of the same command, as data. OSKV cuts it at 300 characters and says so.
+- `carry-value` is the task that needs it. On the other tasks it should change nothing but the cost: a longer prompt and a few more output tokens per reply.
+- The scripted planner writes no memo. It knows the value from the script, so a scripted run checks the fixture and not the memory.
+
+To settle whether it should be on by default:
+
+```sh
+for variant in finish+plan-3 finish+plan-3+memo; do
+    ./scripts/bench-linux.sh --planner live --provider anthropic --model claude-haiku-5-5 \
+        --tasks carry-value,form-4-fields,dialog-appears --runs 4 --variant "$variant"
+done
+```
 
 ## Running and reading the numbers
 

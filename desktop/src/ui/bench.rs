@@ -507,21 +507,23 @@ fn a_stopped_plan_gives_its_steps_back_to_the_script() {
 /// The scripted planner answers like a careless model. OSKV itself is `base`.
 const BAD_REPLIES: &str = "bad-replies";
 
-/// What changes in a variant: `finish`, `plan-N`, or both joined by a plus.
-fn variant(name: &str) -> Option<(bool, u8)> {
-    let (mut finish, mut plan) = (false, 0);
+/// What changes in a variant: `finish`, `plan-N` and `memo`, alone or joined by
+/// a plus.
+fn variant(name: &str) -> Option<(bool, u8, bool)> {
+    let (mut finish, mut plan, mut memo) = (false, 0, false);
     if name == BAD_REPLIES {
-        return Some((finish, plan));
+        return Some((finish, plan, memo));
     }
     for part in name.split('+').filter(|part| *part != "base") {
         match part {
             "finish" => finish = true,
             "plan-3" => plan = 3,
             "plan-12" => plan = 12,
+            "memo" => memo = true,
             _ => return None,
         }
     }
-    Some((finish, plan))
+    Some((finish, plan, memo))
 }
 
 fn function_call(n: usize, name: &str, args: &Value) -> Value {
@@ -917,7 +919,7 @@ fn run() {
         Some(_) => panic!("OSKV_BENCH_PLANNER is scripted or live."),
     };
     let name = setting("OSKV_BENCH_VARIANT").unwrap_or_else(|| "base".into());
-    let (finish, plan) = variant(&name).expect("OSKV_BENCH_VARIANT is not a known variant.");
+    let (finish, plan, memo) = variant(&name).expect("OSKV_BENCH_VARIANT is not a known variant.");
     let faulty = name == BAD_REPLIES;
     assert!(
         !faulty || matches!(planner, Planner::Scripted),
@@ -937,6 +939,7 @@ fn run() {
     };
     preferences.finish = finish;
     preferences.plan = plan;
+    preferences.memo = memo;
     let runs: usize = setting("OSKV_BENCH_RUNS").map_or(1, |n| n.parse().unwrap());
     let tasks = setting("OSKV_BENCH_TASKS").unwrap_or_else(all_tasks);
     let tasks: Vec<Task> = tasks.split(',').map(load).collect();

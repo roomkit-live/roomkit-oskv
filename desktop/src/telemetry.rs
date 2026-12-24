@@ -57,6 +57,7 @@ pub struct Config {
     pub finish: bool,
     pub plan: u8,
     pub quick_voice: bool,
+    pub memo: bool,
 }
 
 // The header names the build and the platform, never the user or the host.
@@ -542,10 +543,10 @@ mod tests {
 
     #[test]
     fn header_names_the_build_platform_and_settings_only() {
-        for (review, finish, plan, quick_voice) in [
-            (false, false, 0, true),
-            (true, false, 3, false),
-            (false, true, 12, false),
+        for (review, finish, plan, quick_voice, memo) in [
+            (false, false, 0, true, false),
+            (true, false, 3, false, true),
+            (false, true, 12, false, false),
         ] {
             let dir = tempfile::tempdir().unwrap();
             drop(
@@ -556,6 +557,7 @@ mod tests {
                         finish,
                         plan,
                         quick_voice,
+                        memo,
                     },
                 )
                 .unwrap(),
@@ -577,7 +579,8 @@ mod tests {
             assert_eq!(
                 header["config"],
                 json!({
-                    "review": review, "finish": finish, "plan": plan, "quick_voice": quick_voice
+                    "review": review, "finish": finish, "plan": plan, "quick_voice": quick_voice,
+                    "memo": memo
                 })
             );
             let expected = if cfg!(target_os = "macos") {

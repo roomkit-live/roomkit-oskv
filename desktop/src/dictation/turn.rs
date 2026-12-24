@@ -145,11 +145,14 @@ impl Turn {
         );
         thread::spawn(move || {
             let response = preview(&session, command, &frame, &trace);
+            let memo = response.as_ref().ok().and_then(|d| d.parts().0);
+            let memo = memo.map(str::to_owned);
             let actions = proposal(response, ticket, previous, send);
             let _ = tx.send(Reply {
                 trace,
                 ticket,
                 frame,
+                memo,
                 actions,
             });
         });
@@ -330,6 +333,10 @@ impl Turn {
             ),
         );
         let click = matches!(request.action, Action::Click { .. });
+        // This click can hide what the model read.
+        let aim = self.live.aim.as_mut();
+        let memo = aim.and_then(|(_, reply)| reply.memo.take());
+        self.receipts.extend(memo.as_deref().map(Note::memo));
         self.live.commit(request.action);
         self.pending = None;
         self.receipts.push(receipt);
@@ -358,7 +365,8 @@ fn preview(session: &Session, command: Command, frame: &Frame, trace: &Trace) ->
         return Err(crate::session::EXPIRED);
     }
     let model = Planner::new(provider, command)
-        .with_preferences(session.preferences().instructions.clone());
+        .with_preferences(session.preferences().instructions.clone())
+        .with_memo(session.preferences().memo);
     model.live_decision(&frame.screen.pixels, MAX_AGE)
 }
 
@@ -369,9 +377,12 @@ fn proposal(
     previous: Option<(u32, u32)>,
     send: impl FnOnce(Decision),
 ) -> Result<VecDeque<Action>> {
-    match response {
-        Ok(Decision::Act(id, actions, last)) => {
-            let clicks = live_clicks(&actions);
+    let decision = response.inspect_err(|error| {
+        timing!("OSKV voice · preview · {error}");
+    })?;
+    match decision.parts() {
+        (_, Decision::Act(_, actions, _)) => {
+            let clicks = live_clicks(actions);
             timing!(
                 "OSKV voice · prepared r={} kind={} count={}",
                 ticket.revision,
@@ -384,15 +395,11 @@ fn proposal(
                 .zip(clicks.front().and_then(Action::point))
                 .is_some_and(|(p, q)| rolling::nearby(p, q))
             {
-                send(Decision::Act(id, actions, last));
+                send(decision);
             }
             Ok(clicks)
         }
-        Ok(_) => Ok(VecDeque::new()),
-        Err(error) => {
-            timing!("OSKV voice · preview · {error}");
-            Err(error)
-        }
+        _ => Ok(VecDeque::new()),
     }
 }
 

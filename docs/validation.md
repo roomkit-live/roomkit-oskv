@@ -56,6 +56,16 @@ Open a local form with a few text fields and a button that shows how often it wa
 
 `python3 scripts/telemetry.py --timeline` shows `plan.stop.speech` when speech stopped a series. Repeat with the setting off to compare the times.
 
+## Memory between screens
+
+Open a local page that shows a number, with a link to a second page that has a text field and does not show the number. Turn on **Memory between screens** in **Settings → Experimental** and turn on local telemetry.
+
+- Type “Enter this number on the next page”. The field should hold the exact number.
+- Do the same by voice.
+- Start another command that asks for the number without showing it. OSKV should not know it, unless a reply gave it.
+
+The trace should have an `llm.memo` event and must not hold the number. Repeat with the setting off: OSKV should say that it does not know the number, or go back to read it.
+
 ## WhatsApp calls
 
 `cargo test --locked whatsapp_offers -- --ignored` asks WhatsApp for a pairing code and links nothing. The other tests replace the phone and the network.

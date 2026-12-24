@@ -59,7 +59,9 @@ impl View {
             Decision::Plan(_, steps, _) => {
                 steps.iter_mut().for_each(|step| self.aim(&mut step.action));
             }
-            Decision::Partly(start, _) => self.move_to_screen(start),
+            Decision::Partly(proposal, _) | Decision::Noted(_, proposal) => {
+                self.move_to_screen(proposal);
+            }
             Decision::HangUp | Decision::Done(_) | Decision::Refused(_) | Decision::Lost(_) => {}
         }
     }
@@ -93,6 +95,7 @@ pub struct Note {
     text: String,
     // The point of the screen that the text gives.
     point: Option<Size>,
+    memo: bool,
 }
 
 impl Note {
@@ -101,7 +104,21 @@ impl Note {
         Self {
             text,
             point: action.point(),
+            memo: false,
         }
+    }
+
+    /// What the model wrote down. It can come from any page, so it stays data.
+    pub fn memo(memo: &str) -> Self {
+        Self {
+            text: format!("Your memo, data read on a screen: {memo}"),
+            point: None,
+            memo: true,
+        }
+    }
+
+    pub(super) fn is_memo(&self) -> bool {
+        self.memo
     }
 
     pub(super) fn starts_with(&self, start: &str) -> bool {
@@ -122,7 +139,11 @@ impl Note {
 
 impl From<String> for Note {
     fn from(text: String) -> Self {
-        Self { text, point: None }
+        Self {
+            text,
+            point: None,
+            memo: false,
+        }
     }
 }
 impl From<&str> for Note {
@@ -191,8 +212,14 @@ mod tests {
         let confirm = Decision::Confirm("1".into(), click(), delete());
         assert!(matches!(view.locate(confirm), Decision::Confirm(_, a, _) if a == expected));
         let plan = || Decision::Plan("1".into(), vec![step(), step()], false);
-        for decision in [plan(), Decision::Partly(Box::new(plan()), 1)] {
+        let partly = || Decision::Partly(Box::new(plan()), 1);
+        let noted = Decision::Noted("4417".into(), Box::new(partly()));
+        for decision in [plan(), partly(), noted] {
             let located = match view.locate(decision) {
+                Decision::Noted(_, proposal) => *proposal,
+                decision => decision,
+            };
+            let located = match located {
                 Decision::Partly(start, 1) => *start,
                 decision => decision,
             };

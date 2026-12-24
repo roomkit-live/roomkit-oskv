@@ -232,6 +232,7 @@ impl App {
             finish: self.preferences.finish,
             plan: self.preferences.plan,
             quick_voice: self.preferences.quick_voice,
+            memo: self.preferences.memo,
         }
     }
     fn command_trace(&self) -> crate::telemetry::Trace {

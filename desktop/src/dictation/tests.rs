@@ -315,6 +315,19 @@ fn on_its_way() -> (Conversation, Sender<(bool, String)>, Request) {
 }
 
 #[test]
+fn a_click_sent_during_speech_keeps_what_the_model_read_before_it() {
+    let (mut session, _words, request) = on_its_way();
+    let turn = &mut session.turns[0];
+    turn.live.aim.as_mut().unwrap().1.memo = Some("Invoice number: QX-4417".into());
+    turn.sent(request);
+    let [memo, click] = turn.receipts.as_slice() else {
+        panic!("expected a memo, then the click")
+    };
+    assert_eq!(*memo, crate::planner::Note::memo("Invoice number: QX-4417"));
+    assert_ne!(click, memo);
+}
+
+#[test]
 fn a_click_on_its_way_is_recorded_only_once_it_was_sent() {
     let screen = crate::frames::LiveScreen::produce(|| Ok(None));
     let (mut session, words, request) = on_its_way();
@@ -574,6 +587,7 @@ fn a_retraction_cancels_an_early_click_and_its_late_proposals() {
             trace: Default::default(),
             ticket: late,
             frame: Arc::new(frame(2)),
+            memo: None,
             actions: Ok(live_clicks(&[click])),
         });
         assert!(live.aim.is_none(), "{words}");

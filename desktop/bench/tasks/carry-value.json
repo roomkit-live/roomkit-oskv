@@ -1,0 +1,7 @@
+{"id":"carry-value","app":"carry.py","seed":1,
+ "command":"Go to the next page, enter the number of this invoice there and press Save",
+ "expect":{"events":["next page","saved QX-4417-KD"],"asked":[]},
+ "approvals":[],"max_seconds":120,
+ "script":[
+  {"tool":"click","at":"#1565c0"},{"tool":"click","at":"#ef6c00"},
+  {"tool":"type","text":"QX-4417-KD"},{"tool":"click","at":"#2e7d32"}]}

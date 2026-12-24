@@ -164,6 +164,14 @@ impl<'a> Task<'a> {
             }
             self.worker.check()?;
             let decision = match decision {
+                Decision::Noted(memo, proposal) => {
+                    self.log.trace(format_args!("memo"));
+                    self.model.record_memo(&memo);
+                    *proposal
+                }
+                decision => decision,
+            };
+            let decision = match decision {
                 Decision::Partly(start, left) => {
                     self.log.trace(format_args!("calls_left_out count={left}"));
                     self.model.record_left_out(left);
@@ -199,9 +207,11 @@ impl<'a> Task<'a> {
                     self.replan(frame.pid, Instant::now());
                     continue;
                 }
-                Decision::Done(_) | Decision::HangUp | Decision::Partly(..) | Decision::Lost(_) => {
-                    unreachable!("answered above")
-                }
+                Decision::Done(_)
+                | Decision::HangUp
+                | Decision::Partly(..)
+                | Decision::Noted(..)
+                | Decision::Lost(_) => unreachable!("answered above"),
             };
             let proposal = Proposal {
                 id,

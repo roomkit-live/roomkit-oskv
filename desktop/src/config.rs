@@ -194,6 +194,10 @@ pub struct Preferences {
     /// experimental settings.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quick_voice: bool,
+    /// The model can keep what it reads on a screen for the next steps of the
+    /// same command. Turned on in the experimental settings.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub memo: bool,
     #[serde(skip_serializing_if = "WhatsApp::is_unused")]
     pub whatsapp: WhatsApp,
     /// Turned on in the experimental settings. Off, `oskv mcp` refuses every
@@ -225,6 +229,7 @@ impl Default for Preferences {
             finish: true,
             plan: PLAN,
             quick_voice: false,
+            memo: false,
             whatsapp: WhatsApp::default(),
             mcp: false,
             connections: Connections::default(),
@@ -353,17 +358,19 @@ mod tests {
     #[test]
     fn the_planner_variants_are_on_unless_the_file_says_otherwise() {
         let on = serde_json::to_value(Preferences::default()).unwrap();
-        for name in ["finish", "plan", "quick_voice"] {
+        for name in ["finish", "plan", "quick_voice", "memo"] {
             assert!(on.get(name).is_none(), "{name}");
         }
         let old: Preferences = serde_json::from_str(r#"{"instructions":"Concise"}"#).unwrap();
-        assert!(old.finish && old.plan == 3 && !old.quick_voice);
+        assert!(old.finish && old.plan == 3 && !old.quick_voice && !old.memo);
         // A value that differs from the default survives the next save.
-        let file = serde_json::json!({ "finish": false, "plan": 0, "quick_voice": true });
+        let file = serde_json::json!({
+            "finish": false, "plan": 0, "quick_voice": true, "memo": true
+        });
         let off: Preferences = serde_json::from_value(file.clone()).unwrap();
-        assert!(!off.finish && off.plan == 0 && off.quick_voice);
+        assert!(!off.finish && off.plan == 0 && off.quick_voice && off.memo);
         let saved = serde_json::to_value(&off).unwrap();
-        for name in ["finish", "plan", "quick_voice"] {
+        for name in ["finish", "plan", "quick_voice", "memo"] {
             assert_eq!(saved[name], file[name], "{name}");
         }
     }
