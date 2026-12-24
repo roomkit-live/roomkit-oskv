@@ -5961,7 +5961,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-computer-use"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b030ef9a5ce365f4d4053fea4046062c9502e405#b030ef9a5ce365f4d4053fea4046062c9502e405"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=97d053b9b490e4d1c3d303554b75288a0e7fc40a#97d053b9b490e4d1c3d303554b75288a0e7fc40a"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -5986,7 +5986,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-core"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b030ef9a5ce365f4d4053fea4046062c9502e405#b030ef9a5ce365f4d4053fea4046062c9502e405"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=97d053b9b490e4d1c3d303554b75288a0e7fc40a#97d053b9b490e4d1c3d303554b75288a0e7fc40a"
 dependencies = [
  "schemars",
  "serde",
@@ -5997,7 +5997,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-cua"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b030ef9a5ce365f4d4053fea4046062c9502e405#b030ef9a5ce365f4d4053fea4046062c9502e405"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=97d053b9b490e4d1c3d303554b75288a0e7fc40a#97d053b9b490e4d1c3d303554b75288a0e7fc40a"
 dependencies = [
  "cua-driver-core",
  "platform-macos",
@@ -6011,7 +6011,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-desktop"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b030ef9a5ce365f4d4053fea4046062c9502e405#b030ef9a5ce365f4d4053fea4046062c9502e405"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=97d053b9b490e4d1c3d303554b75288a0e7fc40a#97d053b9b490e4d1c3d303554b75288a0e7fc40a"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -6040,7 +6040,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-foreground"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b030ef9a5ce365f4d4053fea4046062c9502e405#b030ef9a5ce365f4d4053fea4046062c9502e405"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=97d053b9b490e4d1c3d303554b75288a0e7fc40a#97d053b9b490e4d1c3d303554b75288a0e7fc40a"
 dependencies = [
  "atspi-connection",
  "futures-util",
@@ -6068,7 +6068,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-image"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b030ef9a5ce365f4d4053fea4046062c9502e405#b030ef9a5ce365f4d4053fea4046062c9502e405"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=97d053b9b490e4d1c3d303554b75288a0e7fc40a#97d053b9b490e4d1c3d303554b75288a0e7fc40a"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -6083,7 +6083,7 @@ dependencies = [
 [[package]]
 name = "roomkit-tools-secrets"
 version = "0.7.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=b030ef9a5ce365f4d4053fea4046062c9502e405#b030ef9a5ce365f4d4053fea4046062c9502e405"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=97d053b9b490e4d1c3d303554b75288a0e7fc40a#97d053b9b490e4d1c3d303554b75288a0e7fc40a"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
