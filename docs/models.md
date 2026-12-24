@@ -16,6 +16,8 @@ For Anthropic, Google and OpenRouter, choose **Connect** and paste the key. The 
 
 Filter by name or ID, or enter an ID manually. Choose a model with streaming and tool calls. Desktop control also requires image input. The list hides known image generators, live audio and other specialized models, deprecated entries and models explicitly marked as lacking vision for desktop use. Incomplete catalogues can still include incompatible models.
 
+On a large screen, prefer Claude 4.7 or later. Earlier Claude models read a screenshot of about 1,456 × 819 pixels at most, so small text is harder to read for them. OSKV shrinks the image to the size that the model keeps, so its clicks land in the right place with both.
+
 **Reasoning effort** defaults to **Low** for faster responses, including on existing connections. **Medium** and **High** request more reasoning. **Auto** leaves the choice to the provider. Support varies by model. Each connection keeps its own setting for typed commands, voice previews and follow-ups. ChatGPT and the built-in OpenAI API key share one setting.
 
 Choose **Save and use** to activate a named connection. **Manage** opens the settings without switching providers. **Use** activates a configured provider, including OpenAI. Removing the active connection selects OpenAI again. Switching planning providers leaves local Cohere transcription unchanged. Open **Voice input → Data handling** to see the two destinations.

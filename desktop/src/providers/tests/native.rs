@@ -1,5 +1,7 @@
 //! Exercise discovery and the desktop planner against the native wire formats.
 use super::*;
+use crate::action::Action;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
@@ -30,6 +32,27 @@ fn exchange(server: &TcpListener, path: &str, header: &str, mime: &str, reply: &
     String::from_utf8(bytes).unwrap()
 }
 
+// The size of the image in a request, wherever the provider puts it.
+fn image_size(body: &str) -> (u32, u32) {
+    fn longest(value: &Value) -> &str {
+        let texts: Vec<_> = match value {
+            Value::String(text) => return text,
+            Value::Array(items) => items.iter().map(longest).collect(),
+            Value::Object(fields) => fields.values().map(longest).collect(),
+            _ => vec![],
+        };
+        texts
+            .into_iter()
+            .max_by_key(|text| text.len())
+            .unwrap_or("")
+    }
+    let body: Value = serde_json::from_str(body).unwrap();
+    let image = STANDARD.decode(longest(&body)).unwrap();
+    let image = image::load_from_memory(&image).unwrap();
+    (image.width(), image.height())
+}
+
+// The reply names the point (4, 3) of the image that the provider keeps.
 fn replay(
     preset: Preset,
     model: &str,
@@ -39,6 +62,11 @@ fn replay(
     models: Value,
     stream: String,
 ) {
+    // Claude would resize a larger image and answer for its own copy.
+    let (kept, (x, y)) = match preset {
+        Preset::Anthropic => ((1456, 819), (11, 9)),
+        _ => ((3840, 2160), (4, 3)),
+    };
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = server.local_addr().unwrap();
     let profile = preset.connection();
@@ -62,6 +90,10 @@ fn replay(
         assert!(body.contains("double_click"));
         assert!(body.contains("Open this folder"));
         assert!(!body.contains("fixture-key"));
+        assert_eq!(image_size(&body), kept);
+        assert!(body.contains(&format!("Current screen {} × {}", kept.0, kept.1)));
+        // The model reads about its past gesture where it sees it.
+        assert!(body.contains("(4, 3)"));
         // Gemini has no such option.
         let single = body.contains(r#""disable_parallel_tool_use":true"#);
         assert_eq!(single, post == "POST /v1/messages");
@@ -76,17 +108,18 @@ fn replay(
         model: choices[0].id.clone(),
         ..profile
     };
-    let planner = Planner::new(
+    let mut planner = Planner::new(
         local(&selected).into_client(),
         Command::Text("Open this folder".into(), Default::default()),
     );
-    let screen = image::RgbImage::new(16, 16);
+    planner.record(&Action::Click { x, y });
+    let screen = image::RgbImage::new(3840, 2160);
     let decision = planner.decide(&screen, |_| Ok(())).unwrap();
     worker.join().unwrap();
     let Decision::Act(_, actions, _) = decision else {
         panic!("expected a gesture")
     };
-    assert_eq!(actions, [crate::action::Action::DoubleClick { x: 4, y: 3 }]);
+    assert_eq!(actions, [Action::DoubleClick { x, y }]);
 }
 
 fn args() -> Value {

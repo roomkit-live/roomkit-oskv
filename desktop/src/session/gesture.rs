@@ -405,7 +405,7 @@ impl Task<'_> {
             action: action.clone(),
         });
         if let Some(review) = gesture.review.as_ref().filter(|_| gesture.sensitive) {
-            self.model.record_confirmation(review.approved());
+            self.model.record_confirmation(action, review.approved());
             if let Some(Control::Sheet { window, .. }) = gesture.control {
                 self.sheet_watch = Some(SheetWatch::new(screen, window));
             }

@@ -99,7 +99,7 @@ impl Conversation {
         (session, words)
     }
     #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn test_receipts(&self) -> &[String] {
+    pub(crate) fn test_receipts(&self) -> &[crate::planner::Note] {
         &self.turns[0].receipts
     }
     pub fn start(trace: crate::telemetry::Trace, provider: Arc<Session>) -> Result<Self> {

@@ -1,6 +1,11 @@
 //! One producer per active desktop session. Consumers can skip frames but
 //! cannot make the producer wait for inference, validation or pointer motion.
 use crate::{action::Screen, config::Result, platform};
+use fast_image_resize::{
+    FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+    images::{Image, ImageRef},
+};
+use image::RgbImage;
 use std::{
     sync::{
         Arc, Condvar, Mutex,
@@ -28,6 +33,25 @@ impl Frame {
         self.started.elapsed() <= MAX_AGE
     }
 }
+/// The same image, smaller. A sharper filter keeps small text readable.
+pub fn shrink(
+    image: &RgbImage,
+    (width, height): (u32, u32),
+    filter: FilterType,
+) -> std::result::Result<RgbImage, Box<dyn std::error::Error>> {
+    let mut smaller = RgbImage::new(width, height);
+    let source = ImageRef::new(
+        image.width(),
+        image.height(),
+        image.as_raw(),
+        PixelType::U8x3,
+    )?;
+    let mut target = Image::from_slice_u8(width, height, &mut smaller, PixelType::U8x3)?;
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter));
+    Resizer::new().resize(&source, &mut target, &options)?;
+    Ok(smaller)
+}
+
 struct Slot {
     latest: Mutex<Option<Result<Arc<Frame>>>>,
     changed: Condvar,

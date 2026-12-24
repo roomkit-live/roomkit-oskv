@@ -478,7 +478,7 @@ impl App {
         let _ = ctx.run(input, |ctx| self.tick(ctx));
     }
 
-    pub(crate) fn test_state(&self) -> (&[String], &str) {
+    pub(crate) fn test_state(&self) -> (&[crate::planner::Note], &str) {
         let receipts = self
             .call
             .dictation

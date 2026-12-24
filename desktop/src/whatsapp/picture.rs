@@ -1,10 +1,7 @@
 //! The picture sent to the phone: the screen, the target and one text.
 use super::View;
 use crate::cause::note;
-use fast_image_resize::{
-    FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
-    images::{Image, ImageRef},
-};
+use fast_image_resize::FilterType;
 use image::{RgbImage, imageops};
 use openh264::{
     OpenH264API,
@@ -13,7 +10,6 @@ use openh264::{
 };
 use roomkit::video::{Overlay, OverlayPosition, OverlayRenderer, SUBTITLE_OVERLAY_ID};
 use roomkit_providers_overlay::TextOverlayRenderer;
-use std::error::Error;
 
 // The largest picture of H.264 level 3.1, which every phone decodes.
 const UPRIGHT: (u32, u32) = (1280, 720);
@@ -52,8 +48,8 @@ pub(super) fn compose(
     let (width, height) = fit(shape, canvas);
     let (mut picture, target) = match screen {
         Some(screen) => {
-            let picture =
-                shrink(screen, width, height).map_err(|error| note("whatsapp · resize", error))?;
+            let picture = crate::frames::shrink(screen, (width, height), FilterType::Bilinear)
+                .map_err(|error| note("whatsapp · resize", error))?;
             let scale = picture.width() as f32 / screen.width() as f32;
             let target = view
                 .target
@@ -76,20 +72,6 @@ pub(super) fn compose(
     let (left, top) = ((canvas.0 - width) / 2, (canvas.1 - height) / 2);
     imageops::replace(&mut whole, &picture, left.into(), top.into());
     Ok(whole)
-}
-
-fn shrink(screen: &RgbImage, width: u32, height: u32) -> Result<RgbImage, Box<dyn Error>> {
-    let mut picture = RgbImage::new(width, height);
-    let source = ImageRef::new(
-        screen.width(),
-        screen.height(),
-        screen.as_raw(),
-        PixelType::U8x3,
-    )?;
-    let mut target = Image::from_slice_u8(width, height, &mut picture, PixelType::U8x3)?;
-    let smooth = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
-    Resizer::new().resize(&source, &mut target, &smooth)?;
-    Ok(picture)
 }
 
 fn ring(picture: &mut RgbImage, (x, y): (f32, f32)) {

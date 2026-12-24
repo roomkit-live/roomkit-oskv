@@ -10,7 +10,7 @@ use crate::{
     config::Result,
     delivery::{Origin, Request},
     frames::Frame,
-    planner::{Command, Decision, Planner},
+    planner::{Command, Decision, Note, Planner},
     platform,
     providers::Session,
     session::PostInput,
@@ -62,7 +62,7 @@ pub(super) struct Turn {
     // The current aim is on its way to the desktop.
     pub(super) sending: Option<Sending>,
     pub(super) wait: Option<PostInput>,
-    pub(super) receipts: Vec<String>,
+    pub(super) receipts: Vec<Note>,
     pub(super) progress: crate::session::Progress,
 }
 
@@ -322,13 +322,17 @@ impl Turn {
         if let Some(step) = self.sending.take().and_then(|sending| sending.step) {
             self.progress.commit(step);
         }
-        let previous = request.action.description();
+        let receipt = Note::about(
+            &request.action,
+            format!(
+                "{} already sent. Check the screen and continue without repeating it.",
+                request.action.description()
+            ),
+        );
         let click = matches!(request.action, Action::Click { .. });
         self.live.commit(request.action);
         self.pending = None;
-        self.receipts.push(format!(
-            "{previous} already sent. Check the screen and continue without repeating it."
-        ));
+        self.receipts.push(receipt);
         self.wait = Some(PostInput::new(
             Instant::now() + post_input_delay(request.control, &self.live),
             request.pid,

@@ -1,5 +1,6 @@
 //! Composition of the RoomKit providers used by the desktop.
 mod catalog;
+mod images;
 
 use crate::{
     cause::{Cause, logged, note, report},
@@ -7,6 +8,7 @@ use crate::{
     config::{Connection, Effort, Preferences, Preset, Provider, Result, Secret},
     usage::Access,
 };
+pub use images::image_size;
 use roomkit::voice::{
     AudioCaptureSource, CaptureOptions, StreamingSttAdapter, StreamingSttAdapterOptions,
     SttProvider,
