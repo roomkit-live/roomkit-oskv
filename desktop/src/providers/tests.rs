@@ -411,6 +411,8 @@ fn check_chat_completions(mut profile: Connection, endpoint: &'static str) {
     let config = compatible_config(&profile, "test-provider-token").unwrap();
     assert_eq!(config.api, OpenAiApi::ChatCompletions);
     assert!(config.token_source.is_none());
+    let known = profile.preset.is_some();
+    assert_eq!(config.max_tokens, Some(if known { 16_000 } else { 1024 }));
     let client = {
         let _enter = crate::runtime().enter();
         OpenAi::with_transport(

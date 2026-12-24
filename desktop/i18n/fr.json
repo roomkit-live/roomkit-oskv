@@ -265,6 +265,7 @@
   "Repair": "Réparer",
   "Replace": "Remplacer",
   "Reply": "Réponse",
+  "Not enough credit with the provider. Check your account.": "Crédit insuffisant chez le fournisseur. Vérifiez votre compte.",
   "Request limit reached. Check your quota.": "Limite atteinte. Vérifiez votre quota.",
   "Request rejected. Check model compatibility in Settings.": "Requête refusée. Vérifiez la compatibilité du modèle dans les réglages.",
   "Requests will then go to the built-in OpenAI connection.": "Les demandes iront ensuite à la connexion OpenAI intégrée.",

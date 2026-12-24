@@ -201,6 +201,11 @@ fn connect(prefs: &Preferences) -> Result<Client> {
     }
 }
 
+/// The most tokens of a reply, with the reasoning before it. The adapters allow
+/// 1024, which cuts a drawing of a few strokes. It is a ceiling: a request costs
+/// what the model writes, and the planner stops it after a time.
+const REPLY_TOKENS: u32 = 16_000;
+
 // RoomKit exposes discovery on AiProvider and streaming on DynAiProvider.
 // Use the same constructor for both so an account is always queried at its own endpoint.
 enum Adapter {
@@ -216,6 +221,7 @@ impl Adapter {
         match profile.preset {
             Some(Preset::Anthropic) => Anthropic::new(AnthropicConfig {
                 timeout,
+                max_tokens: REPLY_TOKENS,
                 max_retries: 0,
                 ..AnthropicConfig::new(token, &profile.model)
             })
@@ -223,6 +229,7 @@ impl Adapter {
             .map_err(error),
             Some(Preset::Google) => Gemini::new(GeminiConfig {
                 timeout,
+                max_tokens: REPLY_TOKENS,
                 model: profile.model.clone(),
                 ..GeminiConfig::new(token)
             })
@@ -256,10 +263,15 @@ impl Adapter {
 }
 
 fn compatible_config(profile: &Connection, token: &str) -> Result<OpenAiConfig> {
-    let config = OpenAiConfig {
+    let mut config = OpenAiConfig {
         base_url: Some(profile.endpoint()?),
         ..OpenAiConfig::new(token, &profile.model)
     };
+    // Another server can have a small context, and refuse a request that
+    // reserves too much of it. It keeps the limit of the adapter.
+    if profile.preset == Some(Preset::OpenRouter) {
+        config.max_tokens = Some(REPLY_TOKENS);
+    }
     Ok(desktop_config(config, OpenAiApi::ChatCompletions))
 }
 
@@ -363,6 +375,8 @@ pub fn error(error: ProviderError) -> &'static str {
     match error.status_code {
         Some(401) => "Provider authentication failed. Check Settings.",
         Some(403 | 404) => "This account cannot access the selected model.",
+        // OpenRouter counts the longest possible reply before it starts.
+        Some(402) => "Not enough credit with the provider. Check your account.",
         Some(400) => "Request rejected. Check model compatibility in Settings.",
         Some(429) => "Request limit reached. Check your quota.",
         _ => "Provider unavailable. Check your connection and try again.",

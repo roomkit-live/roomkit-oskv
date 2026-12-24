@@ -11,6 +11,8 @@ pub enum Refusal {
     Tool,
     /// A call that arrived cut or unreadable.
     Unreadable,
+    /// The reply reached its limit before its end.
+    Length,
     Arguments,
     /// `effect` and `target` are missing or disagree.
     Effect,
@@ -28,6 +30,7 @@ impl Refusal {
         match self {
             Self::Tool => "llm.refused.tool",
             Self::Unreadable => "llm.refused.unreadable",
+            Self::Length => "llm.refused.length",
             Self::Arguments => "llm.refused.arguments",
             Self::Effect => "llm.refused.effect",
             Self::Step => "llm.refused.step",
@@ -40,6 +43,7 @@ impl Refusal {
         match self {
             Self::Tool => "refused, unknown tool",
             Self::Unreadable => "refused, incomplete call",
+            Self::Length => "refused, too long",
             Self::Arguments => "refused, invalid arguments",
             Self::Effect => "refused, effect and target disagree",
             Self::Step => "refused, invalid plan",
@@ -52,6 +56,9 @@ impl Refusal {
         match self {
             Self::Tool => "It called a tool that does not exist. Use only the supplied tools.",
             Self::Unreadable => "Its call was incomplete. Send one complete call.",
+            Self::Length => {
+                "It was too long and was cut. Send a shorter one. For a drawing, give fewer strokes with fewer points now, and the rest in a later call."
+            }
             Self::Arguments => {
                 "Its arguments did not match the tool. Give every required argument and no other."
             }

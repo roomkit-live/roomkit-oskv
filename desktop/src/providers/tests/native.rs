@@ -90,6 +90,8 @@ fn replay(
         assert!(body.contains("double_click"));
         assert!(body.contains("Open this folder"));
         assert!(!body.contains("fixture-key"));
+        // A drawing needs more than the 1024 tokens of the adapters.
+        assert!(body.contains(":16000"));
         assert_eq!(image_size(&body), kept);
         assert!(body.contains(&format!("Current screen {} × {}", kept.0, kept.1)));
         // The model reads about its past gesture where it sees it.

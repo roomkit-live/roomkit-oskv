@@ -142,6 +142,10 @@ const CALLS: u8 = 3;
 pub const REFUSED: &str = "The model's replies could not be used. Nothing more was sent. Try again or choose another model.";
 /// Shown when a sensitive gesture came without a description to approve.
 pub const UNCLEAR: &str = "The model did not say clearly what it wanted to delete, close or send. Nothing was sent. Say it again with more detail.";
+/// The longest a model can take to answer. A drawing takes a while to write, and
+/// a slow model writes about 100 tokens a second. The adapters stop after 35
+/// seconds if nothing arrives.
+const REPLY_TIME: Duration = Duration::from_secs(90);
 /// A request lost after this long is not sent again.
 const PATIENCE: Duration = Duration::from_secs(15);
 const WAITED: &str = "Waited";
@@ -461,7 +465,7 @@ impl Planner {
             ..Default::default()
         };
         let trace = self.trace.request("llm.full");
-        self.request(&trace, context, Duration::from_secs(35), on_text)
+        self.request(&trace, context, REPLY_TIME, on_text)
     }
 
     fn view(&self, screen: &RgbImage) -> View {
@@ -568,7 +572,7 @@ impl Planner {
             let _stage = trace.stage("context");
             self.context(screen, false)?
         };
-        self.request(&trace, context, Duration::from_secs(35), on_text)
+        self.request(&trace, context, REPLY_TIME, on_text)
             .map(|decision| self.view(screen).locate(decision))
     }
     // How many calls of one reply can follow each other. A spoken correction can
@@ -680,6 +684,11 @@ async fn read_decision(
                     Some(reason) if &reason == tool_finish && !calls.is_empty() => {
                         Ok(decision(calls, allowed, most, said, trace))
                     }
+                    // The full request follows a preview. A longer answer would be
+                    // cut again, so the model must know why.
+                    Some(FinishReason::Length) if !trace.preview() => {
+                        Ok(refuse(Refusal::Length, &calls, trace))
+                    }
                     reason => {
                         let reason = reason.map_or("no reason".into(), |r| format!("{r:?}"));
                         Err(interrupted(trace, format_args!("ended with {reason}")))
@@ -738,6 +747,10 @@ fn decision(
         }
         Err(why) => why,
     };
+    refuse(why, &calls, trace)
+}
+
+fn refuse(why: Refusal, calls: &[StreamToolCall], trace: &crate::telemetry::Trace) -> Decision {
     let sensitive = calls.iter().any(refusal::marks_consequence);
     let tool = calls.first().and_then(|call| refusal::known(&call.name));
     // The full request follows a preview, so a refused preview is no failure.
@@ -1282,6 +1295,21 @@ mod tests {
         let mut cut = call("click", json!({}));
         cut.partial = true;
         assert_eq!(why(vec![cut], false), Refusal::Unreadable);
+        // A reply that reached its limit, with or without the start of a call.
+        let long = |calls: Vec<StreamToolCall>| {
+            let mut events: Vec<_> = calls.into_iter().map(StreamEvent::ToolCall).collect();
+            events.push(done(FinishReason::Length));
+            read_most(events, &tools(true, false, 3), 3)
+        };
+        for calls in [vec![], vec![call("draw", json!({"strokes":[]}))]] {
+            let decision = long(calls);
+            assert!(matches!(decision, Ok(Decision::Refused(Refusal::Length))));
+        }
+        let marked = call("click", json!({"x":1,"y":2,"effect":"delete"}));
+        assert!(matches!(
+            long(vec![marked]),
+            Ok(Decision::Refused(Refusal::Sensitive))
+        ));
 
         // Another answer could forget the mark, so OSKV stops instead.
         for effect in [json!("delete"), json!("approved"), json!(null), json!(1)] {

@@ -51,6 +51,7 @@ The effective ID comes from `OSKV_MODEL`, then the saved preference, then the bu
 | Access denied or unknown model | Check plan access or select a model enabled for your API project. |
 | Request rejected | Verify support for the complete request format. OSKV keeps its tool constraints when you change models. |
 | List empty or timed out | Enter the exact model ID manually. |
+| Not enough credit | Add credit to your account. OpenRouter counts the longest possible reply, up to 16,000 tokens, before it accepts a request. |
 | Request limit reached | OSKV already asked again twice. Check your account limits before retrying. |
 | Provider unavailable | OSKV already asked again twice, after 1 second and then 3. Check your connection and the status page of the provider. |
 
