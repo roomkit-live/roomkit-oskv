@@ -258,6 +258,11 @@ impl App {
         };
         if let Some(utterance) = utterance {
             conversation.feed(&utterance.pcm, Some(utterance.speech), self.target)?;
+            if utterance.cut {
+                conversation.discard_last();
+                self.too_long();
+                return Ok(true);
+            }
         } else if mic.active() {
             if !was_active {
                 self.caption.clear();
@@ -265,6 +270,18 @@ impl App {
             conversation.feed(mic.audio(), None, self.target)?;
         }
         Ok(conversation.pending())
+    }
+
+    // The microphone stays open, and a task that runs goes on.
+    fn too_long(&mut self) {
+        timing!("OSKV audio · too_long");
+        let mut text = String::from(tr(
+            "OSKV ignored over 30 seconds of sound without a pause. Pause, then try again.",
+        ));
+        if self.turn.job.is_some() {
+            text.push_str(tr(" The current task continues."));
+        }
+        self.caption.finish(text, true);
     }
 
     fn heard(&mut self, ctx: &Context, event: LiveEvent) -> Result<()> {
@@ -292,6 +309,13 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn redirecting(&self) -> bool {
+        self.call
+            .dictation
+            .as_ref()
+            .is_some_and(|s| s.redirecting())
     }
 
     pub(super) fn preview_aiming(&self) -> bool {

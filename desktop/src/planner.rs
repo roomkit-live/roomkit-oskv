@@ -336,6 +336,13 @@ impl Planner {
     pub fn record_left_out(&mut self, calls: usize) {
         self.note(format!("Your last reply held several calls. The last {calls} of them were not sent. Check the current image, then propose what is still needed."));
     }
+    pub fn record_superseded(&mut self, sensitive: bool) {
+        self.note(if sensitive {
+            "Your last proposal was not sent: the user spoke before it. Follow the new instruction. A sensitive action still needs its effect and target."
+        } else {
+            "Your last proposal was not sent: the user spoke before it. Follow the new instruction."
+        });
+    }
     pub fn record_plan_stop(&mut self, sent: usize, steps: usize, why: &str) {
         self.note(format!("Plan stopped after step {sent} of {steps}: {why} The later steps were not sent. Plan again from the current image."));
     }

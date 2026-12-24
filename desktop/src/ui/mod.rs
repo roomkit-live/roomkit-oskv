@@ -329,7 +329,7 @@ impl App {
         self.resume_call();
         self.poll_mic(ctx);
         if let Some(job) = &self.turn.job {
-            job.hear(self.speaking());
+            job.hear(self.speaking(), self.redirecting());
         }
         if self.turn.job.is_none() && !self.speaking() && self.call.phone.is_none() {
             self.video = None;

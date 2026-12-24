@@ -8,7 +8,7 @@ use crate::{
     session::PostInput,
 };
 use image::RgbImage;
-pub(super) fn frame(number: u64) -> Frame {
+pub(crate) fn frame(number: u64) -> Frame {
     Frame {
         pid: 5,
         number,
@@ -244,18 +244,22 @@ fn closure_takes_over_before_the_next_gesture_even_with_a_queued_followup() {
         tx.send((false, text.into())).unwrap();
         assert!(poll(&mut session, true).is_none());
     }
-    tx.send((false, "OK, can you close...".into())).unwrap();
+    let close = "OK, can you close the game please.";
+    for text in ["OK, can you close...", close] {
+        tx.send((false, text.into())).unwrap();
+        assert!(poll(&mut session, true).is_none());
+        assert!(session.redirecting());
+    }
+    tx.send((true, close.into())).unwrap();
+    tx.send((true, "You can delete it.".into())).unwrap();
     assert!(matches!(
         poll(&mut session, true),
         Some(Event::Preempt {
             stop: false,
-            is_final: false
+            is_final: true
         })
     ));
-    let close = "OK, can you close the game please.";
-    tx.send((false, close.into())).unwrap();
-    tx.send((true, close.into())).unwrap();
-    tx.send((true, "You can delete it.".into())).unwrap();
+    assert!(!session.redirecting());
     for expected in [close, "You can delete it."] {
         let Some(Event::Final(Command::Transcript { text, .. }, None)) = poll(&mut session, false)
         else {
@@ -264,6 +268,84 @@ fn closure_takes_over_before_the_next_gesture_even_with_a_queued_followup() {
         assert_eq!(text, expected);
     }
     assert!(!session.pending());
+}
+
+// Each partial result could end the sentence.
+#[test]
+fn a_request_to_close_later_never_ends_the_task() {
+    for sentence in [
+        [
+            "Ferme le",
+            "Ferme le document",
+            "Ferme le document une fois que tu as terminé.",
+        ],
+        [
+            "Close",
+            "Close the file",
+            "Close the file when you are done.",
+        ],
+    ] {
+        let (mut session, words) = Conversation::test_input(1);
+        let [first, second, whole] = sentence;
+        for text in [first, second] {
+            words.send((false, text.into())).unwrap();
+            assert!(hear(&mut session, true).is_none(), "{text}");
+            assert!(session.redirecting(), "{text}");
+        }
+        words.send((false, whole.into())).unwrap();
+        assert!(hear(&mut session, true).is_none());
+        assert!(!session.redirecting());
+        words.send((true, whole.into())).unwrap();
+        assert_eq!(command(hear(&mut session, true)), whole);
+    }
+}
+
+#[test]
+fn a_request_to_close_keeps_the_plan_made_for_the_whole_sentence() {
+    let (mut session, words) = Conversation::test_input(1);
+    let turn = &mut session.turns[0];
+    turn.live.update(false, "Close the file".into());
+    let (plan, _) = Prepared::new(Arc::new(frame(1)), Default::default());
+    turn.pending = Some(Pending {
+        ticket: turn.live.ticket(),
+        text: turn.text(),
+        plan,
+    });
+    words.send((true, "Close the file".into())).unwrap();
+    let event = session.poll(None, Mode::Prepare, true).unwrap();
+    assert!(matches!(event, Some(Event::Preempt { stop: false, .. })));
+    assert!(session.turns[0].take_plan().is_some());
+}
+
+// The click of the first words can still be moving after a short pause.
+#[test]
+fn a_correction_after_a_pause_takes_back_the_click_said_before_it() {
+    for (text, kept) in [
+        ("and then the next one", true),
+        ("no, not that one", false),
+        ("close the window", false),
+    ] {
+        let (mut session, words, _) = on_its_way();
+        session.turns[0].live.update(true, "Click here".into());
+        session.turns.push_back(Turn::new(Some(5)));
+        words.send((false, text.into())).unwrap();
+        session.read_transcripts(false).unwrap();
+        assert_eq!(session.sending(), kept, "{text}");
+        // The words said before the pause still count.
+        assert_eq!(session.turns.len(), 2);
+        assert_eq!(session.turns[0].text(), "Click here");
+    }
+}
+
+#[test]
+fn a_segment_without_an_end_is_dropped_without_the_one_before_it() {
+    let (mut session, words) = Conversation::test_input(2);
+    session.discard_last();
+    words.send((true, "Open the report.".into())).unwrap();
+    words.send((true, "Close it, and then".into())).unwrap();
+    assert_eq!(command(hear(&mut session, false)), "Open the report.");
+    assert!(hear(&mut session, true).is_none());
+    assert!(!session.pending() && !session.redirecting());
 }
 
 #[test]

@@ -218,6 +218,7 @@ How it is built:
 **Settings → Experimental → Faster voice commands** offers `finish` and `plan` to spoken commands too. It is off by default, because nothing measures it yet: the voice variants need the transcript timelines. The telemetry header records it as `config.quick_voice`.
 
 - A preview, planned while the person still speaks, offers neither. It prepares one gesture at most, and cannot end the turn.
+- Before the first step, as before any gesture of a spoken command, OSKV lets the person finish and plans again if there are new words.
 - Before each later step of a plan, OSKV checks whether the person is speaking or has said something since the reply. If so, it stops the plan with `plan.stop.speech`, and the model plans again with the new words.
 - The same check comes before `finish` ends a turn. Words that arrive after the end start the next request, with the exchange so far.
 - A step that was already sent cannot be taken back, as with a single gesture.

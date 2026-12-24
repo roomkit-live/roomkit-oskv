@@ -33,7 +33,7 @@ pub(super) const TOLERANCE: usize = REVIEW_TOLERANCE as usize;
 
 /// Why the later steps of a plan are not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stop {
+pub(super) enum Stop {
     /// The step needed an approval, or could not be sent as planned.
     Step,
     Unchanged,
@@ -234,7 +234,12 @@ impl Task<'_> {
         Ok(None)
     }
 
-    fn stop_plan(&mut self, sent: usize, total: usize, why: Stop) -> Result<Option<Arc<Frame>>> {
+    pub fn stop_plan(
+        &mut self,
+        sent: usize,
+        total: usize,
+        why: Stop,
+    ) -> Result<Option<Arc<Frame>>> {
         self.telemetry.count("plan.sent", sent);
         self.telemetry.mark(why.event());
         self.log

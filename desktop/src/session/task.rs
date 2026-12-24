@@ -3,6 +3,7 @@
 use super::{
     Event, FOCUS, Outcome, PostInput, Progress, STOP, Step, Worker, foreground,
     pending::PendingInput,
+    plan::Stop,
     progress::{self, Stuck},
     reaction::Reaction,
     require_front,
@@ -156,7 +157,11 @@ impl<'a> Task<'a> {
                 return Ok(Outcome::Reply(crate::i18n::tr(FINISHED).to_owned()));
             }
             self.record_reaction(&frame);
-            self.accept_follow_up(pid)?;
+            let frame = if self.accept_follow_up(pid)? {
+                self.video.latest(pid, Some(Instant::now()))?
+            } else {
+                frame
+            };
             let (frame, decision, streamed) = self.decide(frame, prepared.take())?;
             if self.log.round == 1 {
                 let _commit = self.telemetry.stage("commit.wait");
@@ -193,6 +198,9 @@ impl<'a> Task<'a> {
                 continue;
             }
             self.lost = 0;
+            if self.superseded(&frame, &decision)? {
+                continue;
+            }
             require_front(pid)?;
             let (id, actions, request, last) = match decision {
                 Decision::Plan(id, steps, last) => {
@@ -335,9 +343,10 @@ impl<'a> Task<'a> {
     /// another request can take into account.
     pub fn interrupted(&mut self) -> Result<bool> {
         // In this order: the words arrive before the speech ends.
-        if self.worker.speaking() {
-            return Ok(true);
-        }
+        Ok(self.worker.speaking() || self.heard()?)
+    }
+
+    fn heard(&mut self) -> Result<bool> {
         let heard = self.worker.incorporate(self.model)?;
         if heard {
             self.progress.new_instruction();
@@ -345,12 +354,36 @@ impl<'a> Task<'a> {
         Ok(heard)
     }
 
-    fn accept_follow_up(&mut self, pid: i32) -> Result<()> {
+    // A correction can arrive while the model prepares the gesture that it
+    // corrects. Let the person finish, then drop what was planned without these
+    // words. The longest command that the model accepts limits how often.
+    fn superseded(&mut self, frame: &Frame, decision: &Decision) -> Result<bool> {
+        let sensitive = match decision {
+            Decision::Act(..) => false,
+            Decision::Plan(_, steps, _) => steps.iter().any(|step| step.request.is_some()),
+            Decision::Confirm(..) => true,
+            _ => return Ok(false),
+        };
+        self.worker.hear_out()?;
+        if !self.heard()? {
+            return Ok(false);
+        }
+        self.telemetry.mark("input.superseded");
+        self.log.trace(format_args!("replan reason=NewInstruction"));
+        self.model.record_superseded(sensitive);
+        self.replan(frame.pid, Instant::now());
+        Ok(true)
+    }
+
+    // True if the person had to finish a sentence, so that the image is old.
+    fn accept_follow_up(&mut self, pid: i32) -> Result<bool> {
         let first = self.log.round == 1;
         // Keep the original goal, observed effects and progress guard.
         // A speculative first decision still belongs to its own turn.
-        if !first && self.worker.incorporate(self.model)? {
-            self.progress.new_instruction();
+        // A request sent before the end of the sentence would be wasted.
+        let waited = !first && self.worker.hear_out()?;
+        if !first {
+            self.heard()?;
         }
         // A follow-up can plan against this desktop while we check the
         // result. Any further input invalidates that plan in the UI.
@@ -358,7 +391,7 @@ impl<'a> Task<'a> {
             let planning = self.worker.tx.send(Event::Planning(pid));
             planning.map_err(|_| STOP)?;
         }
-        Ok(())
+        Ok(waited)
     }
 
     // The frame that was planned on, the decision, and whether it came with text.
@@ -425,14 +458,6 @@ impl<'a> Task<'a> {
     // was sent and none asked for approval.
     fn act(&mut self, frame: &Arc<Frame>, proposal: Proposal) -> Result<bool> {
         let actions = proposal.actions.as_slice();
-        // A spoken correction may have arrived during inference. Discard
-        // the old scroll before moving the pointer or requesting approval.
-        if matches!(actions, [Action::Scroll { .. }]) && self.worker.incorporate(self.model)? {
-            self.progress.new_instruction();
-            self.log.trace(format_args!("replan reason=ScrollFollowUp"));
-            self.replan(frame.pid, Instant::now());
-            return Ok(false);
-        }
         // Both record a refusal for the model, so the order matters.
         let sensitive = proposal.request.is_some();
         if !self.check_arguments(frame, &proposal)?
@@ -445,6 +470,10 @@ impl<'a> Task<'a> {
         let mut asked = false;
         for index in 0..actions.len() {
             self.worker.check()?;
+            if index > 0 && self.interrupted()? {
+                self.stop_plan(index, actions.len(), Stop::Speech)?;
+                return Ok(false);
+            }
             let gesture = self.classify(frame, &proposal, index)?;
             asked |= gesture.asks();
             if !self.perform(gesture)? {
@@ -538,13 +567,14 @@ impl<'a> Task<'a> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::session::Voice;
     use crate::{frames::LiveScreen, planner::Command};
-    use std::sync::{atomic::AtomicBool, mpsc};
+    use std::{sync::mpsc, thread};
 
     pub struct Outside {
         events: Receiver<Event>,
         say: mpsc::Sender<String>,
-        speaking: Arc<AtomicBool>,
+        voice: Arc<Voice>,
     }
 
     pub fn with_task(text: &str, test: impl FnOnce(&mut Task, Outside)) {
@@ -561,19 +591,15 @@ pub(super) mod tests {
         let (reader, telemetry) = (video.reader(), Trace::default());
         let (tx, events) = mpsc::channel();
         let (say, incoming) = mpsc::channel();
-        let speaking = Arc::new(AtomicBool::new(false));
+        let voice = Arc::<Voice>::default();
         let worker = Worker {
             tx,
             incoming,
             cancelled: Default::default(),
-            speaking: speaking.clone(),
+            voice: voice.clone(),
         };
         let mut task = Task::new(&worker, &mut model, &reader, &telemetry, false);
-        let outside = Outside {
-            events,
-            say,
-            speaking,
-        };
+        let outside = Outside { events, say, voice };
         test(&mut task, outside);
     }
 
@@ -582,14 +608,75 @@ pub(super) mod tests {
     fn speech_during_a_gesture_leaves_the_rest_to_another_request() {
         with_task("Type Ada, then Paul", |task, outside| {
             assert_eq!(task.interrupted(), Ok(false));
-            outside.speaking.store(true, Ordering::Release);
+            outside.voice.speaking.store(true, Ordering::Release);
             assert_eq!(task.interrupted(), Ok(true));
             outside.say.send("No, Pierre".to_owned()).unwrap();
-            outside.speaking.store(false, Ordering::Release);
+            outside.voice.speaking.store(false, Ordering::Release);
             assert_eq!(task.interrupted(), Ok(true));
             let heard = outside.events.try_recv();
             assert!(matches!(heard, Ok(Event::Incorporated(text)) if text == "No, Pierre"));
             assert_eq!(task.interrupted(), Ok(false));
+        });
+    }
+
+    fn click() -> Decision {
+        let click = Action::Click { x: 20, y: 25 };
+        Decision::Act("a".into(), vec![click], false)
+    }
+
+    #[test]
+    fn words_said_while_the_model_thinks_replace_any_gesture_it_proposes() {
+        let planned = crate::dictation::tests::frame(1);
+        let typing = Action::Type { text: "Ada".into() };
+        for decision in [click(), Decision::Act("b".into(), vec![typing], true)] {
+            with_task("Open the first file", |task, outside| {
+                assert_eq!(task.superseded(&planned, &decision), Ok(false));
+                assert!(task.expected.is_none());
+                // The sentence ends after the reply of the model.
+                outside.voice.speaking.store(true, Ordering::Release);
+                let Outside { say, voice, events } = outside;
+                let person = thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(40));
+                    say.send("No, the second one".to_owned()).unwrap();
+                    voice.speaking.store(false, Ordering::Release);
+                });
+                let before = Instant::now();
+                assert_eq!(task.superseded(&planned, &decision), Ok(true));
+                person.join().unwrap();
+                assert!(before.elapsed() >= Duration::from_millis(40));
+                assert_eq!(task.expected, Some(planned.pid));
+                assert!(task.fence.is_some_and(|fence| fence > before));
+                assert!(matches!(events.try_recv(), Ok(Event::Incorporated(_))));
+                // The next proposal knows these words.
+                assert_eq!(task.superseded(&planned, &decision), Ok(false));
+            });
+        }
+    }
+
+    #[test]
+    fn a_noise_delays_a_gesture_but_an_unfinished_request_to_close_holds_it() {
+        let planned = crate::dictation::tests::frame(1);
+        with_task("Open the first file", |task, outside| {
+            outside.voice.speaking.store(true, Ordering::Release);
+            let before = Instant::now();
+            assert_eq!(task.superseded(&planned, &click()), Ok(false));
+            assert!(before.elapsed() >= crate::session::SENTENCE);
+
+            outside.voice.redirecting.store(true, Ordering::Release);
+            let voice = outside.voice.clone();
+            let before = Instant::now();
+            let person = thread::spawn(move || {
+                thread::sleep(2 * crate::session::SENTENCE);
+                voice.redirecting.store(false, Ordering::Release);
+            });
+            assert_eq!(task.superseded(&planned, &click()), Ok(false));
+            assert!(before.elapsed() >= 2 * crate::session::SENTENCE);
+            person.join().unwrap();
+
+            // A stop ends the wait.
+            outside.voice.redirecting.store(true, Ordering::Release);
+            task.worker.cancelled.store(true, Ordering::Release);
+            assert_eq!(task.superseded(&planned, &click()), Err(STOP));
         });
     }
 

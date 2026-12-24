@@ -14,10 +14,14 @@ use std::{
 };
 const RATE: u32 = 16000;
 pub const MAX: usize = RATE as usize * 30;
+// Blocks of silence, 432 ms in all, that end a speech.
+const PAUSE: usize = 27;
 
 pub struct Utterance {
     pub pcm: Vec<i16>,
     pub speech: (std::time::Instant, std::time::Instant),
+    /// It lasted `MAX` without a pause, so nobody knows how it ends.
+    pub cut: bool,
 }
 
 pub struct Mic {
@@ -61,6 +65,13 @@ impl Mic {
             .map_err(|error| report("microphone · start", error, ERROR))?;
         Ok(mic)
     }
+    /// A person or a noise that has not paused for as long as `MAX`.
+    #[cfg(test)]
+    pub fn test_endless(&mut self) {
+        self.speech.active = true;
+        self.speech.command = vec![1; MAX];
+        self.speech.total = MAX;
+    }
     #[cfg(test)]
     pub fn test_input() -> (Self, Arc<roomkit::voice::MockCaptureSource>) {
         let source = Arc::new(roomkit::voice::MockCaptureSource::new(Default::default()).unwrap());
@@ -89,7 +100,7 @@ impl Mic {
             return Err(report("microphone", "capture stopped", ERROR));
         }
         // The last callback can straddle a boundary between two commands.
-        if self.speech.advance()? {
+        if self.speech.advance() {
             return Ok(self.finish());
         }
         loop {
@@ -121,7 +132,7 @@ impl Mic {
             let peak = samples.clone().map(i16::unsigned_abs).max().unwrap_or(0);
             self.level = (f32::from(peak) * 6. / 32768.).clamp(self.level * 0.84, 1.);
             self.speech.samples.extend(samples);
-            if self.speech.advance()? {
+            if self.speech.advance() {
                 return Ok(self.finish());
             }
         }
@@ -130,13 +141,16 @@ impl Mic {
         if !self.speech.active {
             return None;
         }
+        let cut = self.speech.quiet < PAUSE;
         let utterance = Utterance {
+            cut,
             speech: self.speech.bounds(self.captured),
             pcm: std::mem::take(&mut self.speech.command),
         };
         // Keep the detector and unread samples, never replay the previous
         // utterance as pre-roll or reuse its speculative decision.
         self.speech.active = false;
+        self.speech.skipping = cut;
         self.speech.voiced = 0;
         self.speech.quiet = 0;
         self.speech.total = 0;
@@ -154,6 +168,8 @@ struct Speech {
     command: Vec<i16>,
     pre: VecDeque<i16>,
     active: bool,
+    // The rest of a speech that was too long is not a command of its own.
+    skipping: bool,
     voiced: usize,
     quiet: usize,
     total: usize,
@@ -175,7 +191,8 @@ impl Speech {
     fn revision(&self) -> usize {
         self.total - self.quiet * FRAME_SIZE
     }
-    fn advance(&mut self) -> Result<bool> {
+    // True at the end of a speech.
+    fn advance(&mut self) -> bool {
         while self.samples.len() >= FRAME_SIZE {
             let mut frame = [0i16; FRAME_SIZE];
             for s in &mut frame {
@@ -183,7 +200,13 @@ impl Speech {
             }
             self.total += FRAME_SIZE;
             let speech = self.vad.predict(&frame[..]).is_voice();
-            if !self.active {
+            if self.skipping {
+                self.quiet = if speech { 0 } else { self.quiet + 1 };
+                if self.quiet >= PAUSE {
+                    self.quiet = 0;
+                    self.skipping = false;
+                }
+            } else if !self.active {
                 self.pre.extend(frame);
                 if self.pre.len() > 8000 {
                     self.pre.drain(..FRAME_SIZE);
@@ -197,15 +220,12 @@ impl Speech {
             } else {
                 self.command.extend(frame);
                 self.quiet = if speech { 0 } else { self.quiet + 1 };
-                if self.quiet >= 27 {
-                    return Ok(true);
-                }
-                if self.command.len() >= MAX {
-                    return Err("Command too long. Try again in under 30 seconds.");
+                if self.quiet >= PAUSE || self.command.len() >= MAX {
+                    return true;
                 }
             }
         }
-        Ok(false)
+        false
     }
 }
 #[cfg(test)]
@@ -270,10 +290,37 @@ mod tests {
         assert_eq!(mic.level, 1.);
     }
     #[test]
+    fn a_speech_without_a_pause_is_cut_and_its_rest_is_ignored() {
+        let (mut mic, source) = Mic::test_input();
+        let blocks = |n: usize| vec![0; 2 * n * FRAME_SIZE];
+        mic.test_endless();
+        source.feed(blocks(1).into()).unwrap();
+        let utterance = mic.tick().unwrap().unwrap();
+        assert!(utterance.cut && utterance.pcm.len() > MAX);
+        assert!(mic.speech.skipping && !mic.active());
+        // No pre-roll either: these are not the first words of a command.
+        source.feed(blocks(PAUSE - 1).into()).unwrap();
+        assert!(mic.tick().unwrap().is_none());
+        assert!(mic.speech.skipping && mic.speech.pre.is_empty());
+        source.feed(blocks(2).into()).unwrap();
+        assert!(mic.tick().unwrap().is_none());
+        assert!(!mic.speech.skipping && mic.speech.pre.len() == FRAME_SIZE);
+        assert!(source.started());
+    }
+    #[test]
+    fn a_pause_at_the_limit_still_ends_a_command() {
+        let (mut mic, source) = Mic::test_input();
+        mic.test_endless();
+        mic.speech.quiet = PAUSE - 1;
+        source.feed(vec![0; 2 * FRAME_SIZE].into()).unwrap();
+        assert!(!mic.tick().unwrap().unwrap().cut);
+        assert!(!mic.speech.skipping);
+    }
+    #[test]
     fn silence_cannot_send_a_command() {
         let mut speech = Speech::default();
         speech.samples.resize(13 * 16000, 0);
-        assert!(!speech.advance().unwrap());
+        assert!(!speech.advance());
         assert!(speech.command.is_empty());
         assert!(!speech.active);
         assert!(speech.pre.len() <= 8000);

@@ -5,7 +5,7 @@ mod handoff;
 mod rolling;
 mod segments;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod turn;
 
 use decoder::Decoder;
@@ -72,14 +72,15 @@ impl Conversation {
     #[cfg(test)]
     pub(crate) fn test_input(segments: usize) -> (Self, Sender<(bool, String)>) {
         let (tx, output) = mpsc::channel();
-        let (input, _) = tokio::sync::mpsc::channel(1);
+        let (input, mut audio) = tokio::sync::mpsc::channel(1);
+        let ignore = async move { while audio.recv().await.is_some() {} };
         let session = Self {
             provider: Default::default(),
             trace: Default::default(),
             decoder: Decoder {
                 input,
                 output,
-                task: None,
+                task: Some(crate::runtime().spawn(ignore)),
                 warming: None,
             },
             turns: (0..segments).map(|_| Turn::new(Some(5))).collect(),
@@ -132,10 +133,13 @@ impl Conversation {
         // The decoder replies in order and has no segment IDs. Keep a slot
         // for each outstanding final so it cannot leak into the next turn.
         for turn in &mut self.turns {
-            turn.trace.mark("discarded");
-            turn.discarded = true;
-            turn.invalidate();
-            turn.wait = None;
+            turn.discard();
+        }
+    }
+    /// Ignore the segment that just ended, but not the ones before it.
+    pub fn discard_last(&mut self) {
+        if let Some(turn) = self.turns.back_mut() {
+            turn.discard();
         }
     }
     // Any real input from the previous job retires its desktop generation.
@@ -161,6 +165,10 @@ impl Conversation {
     }
     pub fn pending(&self) -> bool {
         !self.turns.is_empty()
+    }
+    /// Whether the sentence in progress asks for something else so far.
+    pub fn redirecting(&self) -> bool {
+        self.turns.iter().any(|t| t.redirecting && !t.discarded)
     }
     pub fn feed(
         &mut self,

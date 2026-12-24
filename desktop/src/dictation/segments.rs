@@ -2,7 +2,7 @@
 //! which ones stop it.
 use super::{
     ERROR, Event,
-    control::{Control, intent},
+    control::{Control, intent, retracts},
     turn::Turn,
 };
 use crate::config::Result;
@@ -67,10 +67,22 @@ pub(super) fn priority(turns: &mut VecDeque<Turn>, index: usize, busy: bool) -> 
         .filter(|c| *c != Control::Activity || running);
     let stop = intent.is_some_and(|c| c != Control::Redirect);
     turn.stopping = stop;
-    if intent.is_none() || (!stop && (turn.took_over || (!busy && index == 0))) {
+    let is_final = turn.live.is_final;
+    let redirect = !stop && intent.is_some() && !turn.took_over && (busy || index > 0);
+    // "Close the file" can go on with "once you are done". Only the whole
+    // sentence replaces the task, which sends nothing until then.
+    turn.redirecting = redirect && !is_final;
+    if turn.redirecting || (index > 0 && retracts("", &turn.live.text)) {
+        // The words said before a short pause may still move the pointer.
+        turns
+            .iter_mut()
+            .take(index)
+            .for_each(|earlier| earlier.invalidate());
+    }
+    let turn = &mut turns[index];
+    if !stop && (!redirect || !is_final) {
         return None;
     }
-    let is_final = turn.live.is_final;
     if was_stopping {
         if is_final {
             turns.remove(index);
@@ -81,7 +93,15 @@ pub(super) fn priority(turns: &mut VecDeque<Turn>, index: usize, busy: bool) -> 
     // and the interrupted segment's own receipts in sync with the decoder.
     turn.trace.mark(if stop { "stop" } else { "redirect" });
     turn.took_over = true;
-    turn.invalidate();
+    if stop {
+        turn.invalidate();
+    } else {
+        // The plan prepared for the whole sentence is still checked against the
+        // screen. Nothing was sent since its first words.
+        turn.live.aim = None;
+        turn.aim = None;
+        turn.sending = None;
+    }
     turn.wait = None;
     turn.live.sent = Some(Instant::now());
     if stop {

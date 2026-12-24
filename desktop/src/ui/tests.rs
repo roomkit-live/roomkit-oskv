@@ -267,6 +267,35 @@ fn dictation_without_desktop_control_never_starts_screen_capture() {
 }
 
 #[test]
+fn a_sound_without_a_pause_ends_neither_the_call_nor_the_task() {
+    for busy in [false, true] {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (mut mic, source) = Mic::test_input();
+        mic.test_endless();
+        app.call.mic = Some(mic);
+        let (conversation, _words) = crate::dictation::Conversation::test_input(0);
+        app.call.dictation = Some(conversation);
+        if busy {
+            let mut job = Job::demo("spoken".into());
+            job.spoken = true;
+            app.turn.job = Some(job);
+        }
+        source.feed(vec![0; 512].into()).unwrap();
+        app.poll_mic(&Context::default());
+        assert!(source.started() && app.call.mic.is_some());
+        assert_eq!(app.turn.job.is_some(), busy);
+        app.caption.advance(Instant::now(), true);
+        let mut shown =
+            tr("OSKV ignored over 30 seconds of sound without a pause. Pause, then try again.")
+                .to_owned();
+        if busy {
+            shown.push_str(tr(" The current task continues."));
+        }
+        assert_eq!(app.caption.visible(), shown);
+    }
+}
+
+#[test]
 fn audio_device_failure_still_ends_the_call() {
     let mut app = App::initialize(None, Page::Bar, None, None);
     let (mic, source) = Mic::test_input();

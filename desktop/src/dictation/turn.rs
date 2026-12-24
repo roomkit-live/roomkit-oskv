@@ -48,6 +48,8 @@ pub(super) struct Turn {
     pub(super) discarded: bool,
     pub(super) took_over: bool,
     pub(super) stopping: bool,
+    // It asks for something else so far, but the sentence goes on.
+    pub(super) redirecting: bool,
     // The rest of this segment belongs to the task it already stopped.
     pub(super) stopped_task: bool,
     pub(super) pending: Option<Pending>,
@@ -79,6 +81,7 @@ impl Turn {
             discarded: false,
             took_over: false,
             stopping: false,
+            redirecting: false,
             stopped_task: false,
             pending: None,
             live: Rolling::default(),
@@ -103,6 +106,12 @@ impl Turn {
         self.aim = None;
         self.sending = None;
         self.pending = None;
+    }
+    pub(super) fn discard(&mut self) {
+        self.trace.mark("discarded");
+        self.discarded = true;
+        self.invalidate();
+        self.wait = None;
     }
     // The next words can still take the aim back.
     pub(super) fn sending(&self) -> bool {

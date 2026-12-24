@@ -41,6 +41,12 @@ const PAUSES: [Duration; 2] = if cfg!(test) {
 } else {
     [Duration::from_secs(1), Duration::from_secs(3)]
 };
+// Longer than most corrections. The recognizer cuts a sentence at 30 seconds.
+const SENTENCE: Duration = if cfg!(test) {
+    Duration::from_millis(150)
+} else {
+    Duration::from_secs(8)
+};
 pub struct Approval {
     pub label: String,
     pub pid: Option<i32>,
@@ -71,7 +77,15 @@ pub struct Job {
     updates: Sender<String>,
     commit: Option<Sender<()>>,
     cancelled: Arc<AtomicBool>,
-    speaking: Arc<AtomicBool>,
+    voice: Arc<Voice>,
+}
+/// What the person is saying, as far as a task that runs has to know.
+#[derive(Default)]
+struct Voice {
+    speaking: AtomicBool,
+    // The first words ask for something else, as in “Close the file”. The next
+    // ones can still put it off, as in “once you are done”.
+    redirecting: AtomicBool,
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -83,12 +97,12 @@ impl Job {
         let (tx, events) = mpsc::channel();
         let (updates, incoming) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
-        let speaking = Arc::new(AtomicBool::new(false));
+        let voice = Arc::<Voice>::default();
         let worker = Worker {
             tx,
             incoming,
             cancelled: cancelled.clone(),
-            speaking: speaking.clone(),
+            voice: voice.clone(),
         };
         thread::spawn(move || {
             let result = run(&worker);
@@ -100,7 +114,7 @@ impl Job {
             events,
             updates,
             cancelled,
-            speaking,
+            voice,
             commit: None,
         }
     }
@@ -109,11 +123,15 @@ impl Job {
         // If it already finished, the ordinary next-turn path owns it.
         let _ = self.updates.send(text.to_owned());
     }
-    /// Whether the person is saying something. A task that was typed does not
-    /// listen. Call it after `follow_up`, so that the worker that no longer
-    /// sees speech finds the words.
-    pub fn hear(&self, speaking: bool) {
-        self.speaking
+    /// Whether the person is saying something, and whether the first words
+    /// already ask for something else. A task that was typed only listens to the
+    /// second. Call it after `follow_up`, so that the worker that no longer sees
+    /// speech finds the words.
+    pub fn hear(&self, speaking: bool, redirecting: bool) {
+        let voice = &self.voice;
+        voice.redirecting.store(redirecting, Ordering::Release);
+        voice
+            .speaking
             .store(self.spoken && speaking, Ordering::Release);
     }
     pub fn check_hang_up(
@@ -208,11 +226,27 @@ struct Worker {
     tx: Sender<Event>,
     incoming: Receiver<String>,
     cancelled: Arc<AtomicBool>,
-    speaking: Arc<AtomicBool>,
+    voice: Arc<Voice>,
 }
 impl Worker {
+    fn redirecting(&self) -> bool {
+        self.voice.redirecting.load(Ordering::Acquire)
+    }
     fn speaking(&self) -> bool {
-        self.speaking.load(Ordering::Acquire)
+        self.redirecting() || self.voice.speaking.load(Ordering::Acquire)
+    }
+    /// Wait until the person has finished a sentence. A noise can last, so only
+    /// words that ask for something else hold the task for longer. True if this
+    /// took time.
+    fn hear_out(&self) -> Result<bool> {
+        let waits = self.speaking();
+        let until = Instant::now() + SENTENCE;
+        while self.redirecting() || self.speaking() && Instant::now() < until {
+            self.check()?;
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.check()?;
+        Ok(waits)
     }
     /// Wait before the model is asked again after a lost request: a busy
     /// provider needs more time than a dropped connection. No input depends on
@@ -433,14 +467,20 @@ mod tests {
     #[test]
     fn a_spoken_task_hears_the_person_and_a_typed_one_does_not() {
         let mut job = Job::demo("Test".into());
-        let heard = |job: &Job| job.speaking.load(Ordering::Acquire);
-        job.hear(true);
-        assert!(!heard(&job));
+        let heard = |job: &Job| {
+            let voice = &job.voice;
+            [&voice.speaking, &voice.redirecting].map(|flag| flag.load(Ordering::Acquire))
+        };
+        job.hear(true, false);
+        assert_eq!(heard(&job), [false, false]);
+        // Any task ends on a request to close the window.
+        job.hear(true, true);
+        assert_eq!(heard(&job), [false, true]);
         job.spoken = true;
-        job.hear(true);
-        assert!(heard(&job));
-        job.hear(false);
-        assert!(!heard(&job));
+        job.hear(true, false);
+        assert_eq!(heard(&job), [true, false]);
+        job.hear(false, false);
+        assert_eq!(heard(&job), [false, false]);
     }
     // The UI keeps every unacknowledged segment for the next turn, in order.
     #[test]
