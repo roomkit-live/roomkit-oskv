@@ -27,12 +27,7 @@ impl Reaction {
 /// the gesture acts, except a caret.
 pub(super) fn unchanged(before: &Frame, after: &Frame, action: &Action) -> bool {
     let (old, new) = (&before.screen, &after.screen);
-    if before.pid != after.pid
-        || old.keyboard_owner != new.keyboard_owner
-        || old.windows != new.windows
-        || old.panels != new.panels
-        || old.pixels.dimensions() != new.pixels.dimensions()
-    {
+    if before.pid != after.pid || !old.same_surfaces(new) {
         return false;
     }
     let (mut left, mut right, mut count) = (u32::MAX, 0, 0);

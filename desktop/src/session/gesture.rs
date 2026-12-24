@@ -4,7 +4,7 @@ use super::{
     Event, FOCUS, PostInput, STOP,
     effects::QuitState,
     foreground,
-    pending::PendingInput,
+    pending::{PendingInput, moves_by_itself},
     plan::clicks_again,
     reaction::{self, Reaction},
     require_front,
@@ -42,6 +42,8 @@ pub(super) struct Gesture<'a> {
     review: Option<Review>,
     sensitive: bool,
     consequential: bool,
+    // The model chose it twice while its window kept moving.
+    chosen_again: bool,
     // Read from the desktop once the application has the keyboard.
     control: Option<Control>,
     // Read after the approval.
@@ -56,10 +58,11 @@ impl Gesture<'_> {
     fn change(&self, current: &Screen) -> Option<Change> {
         let planned = &drawing::with_ink(&self.frame.screen, current, self.drawn);
         if self.sensitive {
-            self.action.review_change(planned, current, self.control)
-        } else {
-            self.action.change(planned, current, self.control)
+            return self.action.review_change(planned, current, self.control);
         }
+        let why = self.action.change(planned, current, self.control)?;
+        let expected = self.chosen_again && moves_by_itself(planned, current, self.action, why);
+        (!expected).then_some(why)
     }
 
     // The window whose close button is the target.
@@ -160,6 +163,7 @@ impl Task<'_> {
             review,
             sensitive,
             consequential,
+            chosen_again: self.pending.chosen_again(frame, action),
             control: None,
             secret: None,
         })
@@ -265,6 +269,7 @@ impl Task<'_> {
         ));
         self.telemetry.mark("replan");
         self.pending.refresh(why, gesture.consequential)?;
+        self.hold(gesture, &fresh.screen, why);
         self.replan(pid, fresh.started);
         Ok(false)
     }
@@ -334,8 +339,19 @@ impl Task<'_> {
                 .inspect_err(cancelled)?;
             self.telemetry.mark("replan");
             self.log.trace(format_args!("replan reason={why:?}"));
+            self.hold(gesture, &next.screen, why);
             self.replan(pid, next.started);
             return Ok(false);
+        }
+    }
+
+    // A window that never stops, such as a log, would hold back every gesture.
+    // The model says on a new image whether this one is still right.
+    fn hold(&mut self, gesture: &Gesture, now: &Screen, why: Change) {
+        let Gesture { frame, action, .. } = gesture;
+        if !gesture.sensitive && moves_by_itself(&frame.screen, now, action, why) {
+            self.pending.hold(frame, action);
+            self.model.record_held();
         }
     }
 
@@ -425,5 +441,141 @@ impl Task<'_> {
             !gesture.multi && !gesture.sensitive && matches!(action, Action::Click { .. }),
             gesture.control,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        action::{Surfaces, Window},
+        session::task::tests::with_task,
+    };
+    use image::{Rgb, RgbImage};
+
+    const CONSOLE: Window = Window {
+        owner: 15,
+        id: 1,
+        left: 0,
+        top: 0,
+        right: 400,
+        bottom: 300,
+    };
+
+    // A console in front that writes a line between two images.
+    fn console(number: u64) -> Arc<Frame> {
+        let shade = |y: u32| [((u64::from(y / 10) + number) % 3 * 90) as u8; 3];
+        Arc::new(Frame {
+            number,
+            pid: 15,
+            started: Instant::now(),
+            screen: Screen {
+                keyboard_owner: Some(15),
+                // Its toolbar does not move.
+                pixels: RgbImage::from_fn(400, 300, |_, y| {
+                    Rgb(if y < 60 { [240; 3] } else { shade(y) })
+                }),
+                surfaces: Surfaces::Listed,
+                windows: vec![CONSOLE],
+                background: vec![],
+                panels: vec![],
+            },
+        })
+    }
+
+    fn gesture<'a>(task: &Task, frame: &'a Arc<Frame>, action: &'a Action) -> Gesture<'a> {
+        let keyboard = action.point().is_none();
+        Gesture {
+            frame,
+            action,
+            id: "1",
+            index: 0,
+            multi: false,
+            drawn: &[],
+            observed: None,
+            name: None,
+            review: None,
+            sensitive: false,
+            consequential: false,
+            chosen_again: task.pending.chosen_again(frame, action),
+            control: keyboard.then_some(Control::Keyboard { owner: Some(15) }),
+            secret: None,
+        }
+    }
+
+    #[test]
+    fn a_gesture_chosen_twice_goes_through_a_console_that_never_stops() {
+        let press = |key: &str| Action::Press { key: key.into() };
+        let scroll = Action::Scroll {
+            x: 200,
+            y: 200,
+            lines: -6,
+        };
+        let toolbar = Action::Click { x: 200, y: 25 };
+        for (action, why) in [
+            (press("cmd+n"), Change::Content),
+            (toolbar, Change::Content),
+            (scroll, Change::Target),
+        ] {
+            with_task("Open a window", |task, _outside| {
+                let (first, second) = (console(1), console(2));
+                let once = gesture(task, &first, &action);
+                assert_eq!(once.change(&second.screen), Some(why));
+                task.hold(&once, &second.screen, why);
+
+                let mut twice = gesture(task, &second, &action);
+                let now = console(3);
+                assert_eq!(twice.change(&now.screen), None);
+                // Another window, a menu or a shared screen still holds it back.
+                let mut moved = now.screen.clone();
+                moved.windows[0].left += 1;
+                assert_eq!(twice.change(&moved), Some(Change::Window));
+                let mut menu = now.screen.clone();
+                menu.panels.push(Window { id: 2, ..CONSOLE });
+                assert!(twice.change(&menu).is_some());
+                let mut shared = now.screen.clone();
+                shared.surfaces = Surfaces::Composited { own: vec![] };
+                assert_eq!(twice.change(&shared), Some(why));
+                // An approval is for the exact content.
+                twice.sensitive = true;
+                assert!(twice.change(&now.screen).is_some());
+            });
+        }
+    }
+
+    #[test]
+    fn a_click_on_moving_content_and_a_sensitive_gesture_are_never_held_for_later() {
+        with_task("Open the file", |task, _outside| {
+            let (first, second) = (console(1), console(2));
+            let line = Action::Click { x: 200, y: 200 };
+            let click = gesture(task, &first, &line);
+            assert_eq!(click.change(&second.screen), Some(Change::Target));
+            task.hold(&click, &second.screen, Change::Target);
+            assert!(!task.pending.chosen_again(&second, &line));
+
+            let key = Action::Press {
+                key: "return".into(),
+            };
+            let mut send = gesture(task, &first, &key);
+            send.sensitive = true;
+            task.hold(&send, &second.screen, Change::Content);
+            assert!(!task.pending.chosen_again(&second, &key));
+        });
+    }
+
+    #[test]
+    fn a_shortcut_of_the_system_leaves_a_moving_window_at_once_on_a_mac() {
+        with_task("Open Mail", |task, _outside| {
+            let (first, second) = (console(1), console(2));
+            for key in ["cmd+tab", "cmd+space"] {
+                let press = Action::Press { key: key.into() };
+                let press = gesture(task, &first, &press);
+                let free = cfg!(target_os = "macos");
+                assert_eq!(press.change(&second.screen).is_none(), free);
+                let mut other = second.screen.clone();
+                other.keyboard_owner = Some(16);
+                assert_eq!(press.change(&other), Some(Change::Target));
+            }
+        });
     }
 }

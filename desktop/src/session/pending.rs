@@ -1,9 +1,14 @@
 //! How often a proposal can be planned again before the task stops.
 use crate::{
-    action::{Action, Change},
+    action::{Action, Change, Screen},
     config::Result,
+    frames::Frame,
     planner::{REFUSED, Refusal, UNCLEAR},
 };
+use std::sync::Arc;
+
+// The model can aim a few pixels away on another image of the same button.
+const AIM: u32 = 8;
 
 /// How often in a row the model can answer again after a refused reply.
 const ANSWERS: u8 = 2;
@@ -15,8 +20,25 @@ pub(super) struct PendingInput {
     pub refreshes: u8,
     refusals: u8,
     needs_confirmation: bool,
+    // The last gesture that a moving window held back.
+    held: Option<(Arc<Frame>, Action)>,
 }
 impl PendingInput {
+    /// A log or a video never stops. The gesture waits for a second answer.
+    pub fn hold(&mut self, planned: &Arc<Frame>, action: &Action) {
+        self.held = Some((planned.clone(), action.clone()));
+    }
+
+    /// The model chose this gesture again, on a later image of the same windows.
+    pub fn chosen_again(&self, planned: &Frame, action: &Action) -> bool {
+        self.held.as_ref().is_some_and(|(earlier, held)| {
+            earlier.pid == planned.pid
+                && earlier.number != planned.number
+                && earlier.screen.same_surfaces(&planned.screen)
+                && same_gesture(held, action)
+        })
+    }
+
     // One fresh proposal before delivery, sharing the stale-frame budget.
     // Never retry a delivery failure or replace a sensitive action.
     pub fn replan_invalid(&mut self, actions: &[Action], sensitive: bool) -> Result<()> {
@@ -77,9 +99,70 @@ impl PendingInput {
     }
 }
 
+/// What a window that moves by itself can change around a gesture. A shared
+/// screen does not say which window moved.
+pub(super) fn moves_by_itself(
+    planned: &Screen,
+    now: &Screen,
+    action: &Action,
+    why: Change,
+) -> bool {
+    let scrolls = matches!(action, Action::Scroll { .. });
+    (matches!(why, Change::Content | Change::Desktop) || scrolls && why == Change::Target)
+        && !planned.composited()
+        && !now.composited()
+        && planned.same_surfaces(now)
+}
+
+fn same_gesture(a: &Action, b: &Action) -> bool {
+    let same_kind = match (a, b) {
+        (Action::Draw { .. }, _) => a == b,
+        (Action::Scroll { lines: a, .. }, Action::Scroll { lines: b, .. }) => {
+            a.signum() == b.signum()
+        }
+        _ => a.kind() == b.kind(),
+    };
+    same_kind
+        && match (a.point(), b.point()) {
+            (Some(a), Some(b)) => a.0.abs_diff(b.0) <= AIM && a.1.abs_diff(b.1) <= AIM,
+            _ => a == b,
+        }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_gesture_must_be_chosen_again_on_another_image_of_the_same_windows() {
+        let earlier = Arc::new(crate::dictation::tests::frame(1));
+        let later = crate::dictation::tests::frame(2);
+        let click = |x| Action::Click { x, y: 40 };
+        let scroll = |lines| Action::Scroll {
+            x: 70,
+            y: 40,
+            lines,
+        };
+        let text = |text: &str| Action::Type { text: text.into() };
+        let mut pending = PendingInput::default();
+        assert!(!pending.chosen_again(&later, &click(70)));
+        pending.hold(&earlier, &click(70));
+        assert!(pending.chosen_again(&later, &click(70 + AIM)));
+        assert!(!pending.chosen_again(&later, &click(71 + AIM)));
+        assert!(!pending.chosen_again(&later, &Action::RightClick { x: 70, y: 40 }));
+        // The same image says nothing new.
+        assert!(!pending.chosen_again(&earlier, &click(70)));
+        let mut other = crate::dictation::tests::frame(2);
+        other.screen.keyboard_owner = Some(7);
+        assert!(!pending.chosen_again(&other, &click(70)));
+
+        pending.hold(&earlier, &scroll(6));
+        assert!(pending.chosen_again(&later, &scroll(4)));
+        assert!(!pending.chosen_again(&later, &scroll(-6)));
+        pending.hold(&earlier, &text("yes"));
+        assert!(pending.chosen_again(&later, &text("yes")));
+        assert!(!pending.chosen_again(&later, &text("no")));
+    }
 
     #[test]
     fn only_one_isolated_invalid_scroll_can_request_a_fresh_plan() {

@@ -171,6 +171,14 @@ impl Screen {
             .is_some()
     }
 
+    /// The same windows and panels, and the keyboard in the same application.
+    pub(crate) fn same_surfaces(&self, now: &Self) -> bool {
+        self.keyboard_owner == now.keyboard_owner
+            && self.windows == now.windows
+            && self.panels == now.panels
+            && self.pixels.dimensions() == now.pixels.dimensions()
+    }
+
     pub fn target(&self, point: Option<(u32, u32)>) -> Option<Window> {
         let mut candidates = self.windows.iter().filter(|w| {
             point.is_none_or(|(x, y)| {
@@ -212,6 +220,7 @@ impl Change {
 /// Local target checks, review policy and presentation for RoomKit gestures.
 pub(crate) trait ActionExt {
     fn closes_by_key(&self) -> bool;
+    fn leaves_window(&self) -> bool;
     fn requests_quit(&self, pid: i32) -> bool;
     fn review_control(
         &self,
@@ -233,6 +242,14 @@ pub(crate) trait ActionExt {
 impl ActionExt for Action {
     fn closes_by_key(&self) -> bool {
         matches!(self, Self::Press { key } if key.eq_ignore_ascii_case("cmd+w"))
+    }
+    // macOS keeps these shortcuts for itself, whatever the window shows. The
+    // same ones go to the application on Linux and Windows.
+    fn leaves_window(&self) -> bool {
+        cfg!(target_os = "macos")
+            && matches!(self, Self::Press { key } if ["cmd+tab", "cmd+space"]
+                .iter()
+                .any(|system| key.eq_ignore_ascii_case(system)))
     }
     fn requests_quit(&self, pid: i32) -> bool {
         match self {
@@ -338,6 +355,9 @@ impl ActionExt for Action {
             let window = before.target(None);
             if panel != now.keyboard_panel() || window != now.target(None) {
                 return Some(Change::Window);
+            }
+            if self.leaves_window() {
+                return None;
             }
             panel.copied().or(window)
         } else if let Some(Control::Sheet {

@@ -149,6 +149,7 @@ const REPLY_TIME: Duration = Duration::from_secs(90);
 /// A request lost after this long is not sent again.
 const PATIENCE: Duration = Duration::from_secs(15);
 const WAITED: &str = "Waited";
+const HELD: &str = "Your last proposal was held back:";
 const DREW: &str = "Drew strokes:";
 const INTERRUPTED: &str = "Response interrupted. Check the result on screen.";
 /// Shown when a turn ends after a gesture the model marked as its last. The
@@ -274,6 +275,8 @@ impl Planner {
         true
     }
     pub fn record(&mut self, action: &Action) {
+        // An input that was sent settles it.
+        self.history.pop_if(|last| last.starts_with(HELD));
         let entry = match action {
             // A drawing takes one line, however many strokes it has.
             Action::Draw { points, .. } => {
@@ -326,6 +329,11 @@ impl Planner {
             }
         };
         self.note(format!("The screen did not change after this input, but it was sent and may have worked. Never send it again. {advice}"));
+    }
+    /// The window changed while the model was planning, as a log does.
+    pub fn record_held(&mut self) {
+        self.history.pop_if(|last| last.starts_with(HELD));
+        self.note(format!("{HELD} the window changed in the meantime. No input sent. Check the current image. If the window only moves by itself, such as a log or a video, and the same input is still right, propose exactly the same one again. Otherwise choose another."));
     }
     /// The screen is still the same after `times` waits in a row.
     pub fn record_wait(&mut self, times: usize) {
@@ -1457,6 +1465,8 @@ mod tests {
         model.record_refusal(Refusal::Effect);
         model.record_left_out(2);
         model.record_repetition();
+        model.record_held();
+        model.record_held();
         let screen = RgbImage::new(16, 16);
         for partial in [false, true] {
             let request = model.context(&screen, partial).unwrap();
@@ -1476,6 +1486,7 @@ mod tests {
                 "Your last reply was refused. None of it was sent. effect and target",
                 "The last 2 of them were not sent.",
                 "Your last proposal was not sent: it repeats",
+                "held back: the window changed in the meantime. No input sent.",
                 "still open with a modal dialog",
                 "Discard game",
                 "separately for approval",
@@ -1483,8 +1494,14 @@ mod tests {
             ] {
                 assert!(text.contains(term));
             }
+            assert_eq!(text.matches(HELD).count(), 1);
             assert_eq!(request.tools.iter().any(|t| t.name == HANG_UP), !partial);
         }
+        // The input that follows settles the question.
+        model.record(&Action::Press {
+            key: "escape".into(),
+        });
+        assert!(!model.history.iter().any(|line| line.starts_with(HELD)));
         let control = model.control_context();
         assert_eq!(control.tools.len(), 1);
         assert_eq!(control.tools[0].name, HANG_UP);
