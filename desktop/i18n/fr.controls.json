@@ -1,5 +1,5 @@
 {
-  "prefix": ["ok","okay","oui","ouais","bon","bah","non","alors","et","vas y","je répète","je veux que tu","je voudrais que tu","s il te plaît","s il vous plaît","est ce que","tu peux","tu pourrais","peux tu","pourrais tu","vous pouvez","vous pourriez","pouvez vous","pourriez vous"],
+  "prefix": ["ok","okay","oui","ouais","bon","bah","non","alors","et","vas y","je répète","je veux que tu","je voudrais que tu","s il te plaît","s il vous plaît","est ce que","tu peux","tu pourrais","peux tu","pourrais tu","vous pouvez","vous pourriez","pouvez vous","pourriez vous","mais","euh","heu","ah","eh","hé","oh","donc","allez","j ai dit","je t ai dit","je dis","pas ça","pas celui là","pas celle là","c est pas ça","ce n est pas ça"],
   "object": ["la","le","les","t","toi"],
   "negation": ["pas","jamais","rien","plus","surtout pas","surtout jamais"],
   "preverb": ["ne","n","jamais"],
@@ -7,7 +7,7 @@
   "wait": ["attends","attendez","attends non","attends un peu","attends une minute","attends une seconde"],
   "retraction": ["non","pas","jamais","attends","attendez","stop","arrête","annule","plutôt","en fait"],
   "stop": ["stop","arrête","arrêtes","arrêtez","arrêter","arrêt","annule","annulez","annuler","interromps","pause","cancel"],
-  "simple": ["non","toi","tout","tout de suite","maintenant","merci","s il te plaît","s il vous plaît","la tâche","la commande"],
+  "simple": ["non","toi","tout","tout de suite","maintenant","merci","s il te plaît","s il vous plaît","la tâche","la commande","ça","cela","là","tout ça","ici","immédiatement"],
   "activity": ["de","d"],
   "sequence": ["et","puis","ferme","quitte"],
   "redirect": ["ferme","fermez","fermer","quitte","quittez","quitter","raccroche","raccrocher"],

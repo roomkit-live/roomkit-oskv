@@ -1,5 +1,5 @@
 {
-  "prefix": ["no","ok","okay","yes","well","please","can you","could you","would you","i repeat","i want you to","go ahead","and"],
+  "prefix": ["no","ok","okay","yes","well","please","can you","could you","would you","i repeat","i want you to","go ahead","and","oh","hey","um","uh","but","just","so","now","alright","actually","i said","not that","not this","not that one","not this one"],
   "object": [],
   "negation": ["not","never","don t"],
   "preverb": ["not","never","don t"],
@@ -7,8 +7,8 @@
   "wait": ["wait","wait no","wait a minute","wait a second","hold on","hang on"],
   "retraction": ["no","not","never","don t","wait","stop","cancel","instead","rather","actually"],
   "stop": ["stop","cancel","pause"],
-  "simple": ["no","now","please","thanks","everything","the task","the command","right now","playing"],
-  "activity": [],
+  "simple": ["no","now","please","thanks","everything","the task","the command","right now","playing","it","that","this","there","all","immediately","doing that","doing this"],
+  "activity": ["typing","writing","clicking","scrolling","searching","looking","moving","opening","closing"],
   "sequence": ["and","then","close","quit"],
   "redirect": ["close","quit","hang up"],
   "delete": ["delete","delete file","delete message","delete conversation","delete all","delete permanently","clear history","discard","discard changes","don't save","do not save","move to trash","empty","empty trash","empty bin"],

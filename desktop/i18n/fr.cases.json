@@ -11,7 +11,9 @@
     "Arrête de jouer et ferme la fenêtre.",
     "Quitte le navigateur.",
     "Stop, pas ça, ouvre plutôt Photos.",
-    "Ferme la fenêtre, pas l'onglet."
+    "Ferme la fenêtre, pas l'onglet.",
+    "Non, pas ça, arrête, ouvre plutôt Photos.",
+    "Mais ferme la fenêtre."
   ],
   "stop": [
     "Stop !",
@@ -30,7 +32,20 @@
     "Stop, pas ça !",
     "Arrête, c'est pas ça.",
     "Arrête, plus rien.",
-    "Non, arrête."
+    "Non, arrête.",
+    "Non, pas ça, arrête !",
+    "Pas le bleu, arrête !",
+    "Mais arrête !",
+    "Non mais arrête",
+    "Euh, stop",
+    "Je t'ai dit stop !",
+    "C'est pas ça, arrête.",
+    "Non pas celui-là arrête",
+    "Arrête, arrête !",
+    "Arrête ça.",
+    "Arrête ça tout de suite, s'il te plaît.",
+    "Annule ça",
+    "Arrête là."
   ],
   "ordinary": [
     "Pourquoi t'as pas arrêté la partie d'échecs comme je t'ai demandé ?",
@@ -50,6 +65,11 @@
     "Ferme-la pas.",
     "Arrête la musique plus tard.",
     "Attends que la page se charge.",
+    "Quand tu as terminé, arrête.",
+    "Mais arrête pas !",
+    "Non, pas maintenant, arrête quand c'est fini.",
+    "Écris à Alex : non, arrête !",
+    "Non, pas ça.",
     ""
   ]
 }

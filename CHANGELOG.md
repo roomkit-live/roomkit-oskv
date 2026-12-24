@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- “Stop” works after other words, as in “No, not that one, stop!”, and “stop it” or “cancel that” no longer starts a new command.
+
 ## 0.3.0 - 2026-12-23
 
 **OSKV 0.3.0** works with Claude, Gemini and OpenRouter as well as OpenAI, finishes typed commands with fewer model requests and can fill in a password that the model never sees. It can also be downloaded for Linux and, as a preview, for Windows.

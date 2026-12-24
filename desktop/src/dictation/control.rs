@@ -36,15 +36,24 @@ fn unbroken(phrase: &str) -> String {
         .join(" ")
 }
 
+// The longest option counts: "not that one" also starts with "not that".
 fn strip<'a>(text: &'a str, options: &[String]) -> Option<&'a str> {
-    options.iter().find_map(|s| {
+    let rests = options.iter().filter_map(|s| {
         let rest = text.strip_prefix(s)?;
         if rest.is_empty() {
             Some(rest)
         } else {
             rest.strip_prefix(' ')
         }
-    })
+    });
+    rests.min_by_key(|rest| rest.len())
+}
+// "Arrête ça tout de suite, s'il te plaît" adds nothing to "arrête".
+fn only(mut text: &str, options: &[String]) -> bool {
+    while let Some(rest) = strip(text, options) {
+        text = rest;
+    }
+    text.is_empty()
 }
 fn contains(text: &str, options: &[String]) -> bool {
     let padded = format!(" {text} ");
@@ -96,7 +105,7 @@ fn classify(phrase: &str, l: &Lexicon) -> Option<Control> {
     let explanation = tail.strip_prefix("| ");
     let words = unbroken(tail);
     Some(
-        if words.is_empty() || l.simple.contains(&words) || explanation.is_some_and(explains) {
+        if only(&words, &l.simple) || explanation.is_some_and(explains) {
             Control::Stop
         } else if strip(&words, &l.activity).is_some() && !contains(&words, &l.sequence) {
             Control::Activity
@@ -105,10 +114,40 @@ fn classify(phrase: &str, l: &Lexicon) -> Option<Control> {
         },
     )
 }
+// "Stop stop stop" and "arrête, arrête" say the same thing once.
+fn once(phrase: &str) -> String {
+    let mut clauses: Vec<_> = phrase
+        .split(" | ")
+        .map(|clause| {
+            let mut words: Vec<_> = clause.split(' ').collect();
+            words.dedup();
+            words.join(" ")
+        })
+        .collect();
+    clauses.dedup();
+    clauses.join(" | ")
+}
+// People object before they say stop, as in "Not the blue one, stop!". A later
+// clause counts if it is a stop on its own, unless a condition comes first.
+fn late(phrase: &str, l: &Lexicon) -> Option<Control> {
+    phrase.match_indices(" | ").find_map(|(at, mark)| {
+        let (earlier, rest) = (&phrase[..at], &phrase[at + mark.len()..]);
+        let clause = rest.split(" | ").next()?;
+        let deferred = lexicons().iter().any(|l| contains(earlier, &l.deferral));
+        (!deferred && classify(clause, l) == Some(Control::Stop))
+            .then(|| classify(rest, l))
+            .flatten()
+    })
+}
 fn control(text: &str) -> Option<Control> {
-    let phrase = phrase(text);
+    let whole = once(&phrase(text));
+    // What follows a colon can be a text to write.
+    let own = once(&phrase(text.split(':').next().unwrap_or_default()));
     // A shared verb may have a recognized stop suffix in only one locale.
-    lexicons().iter().filter_map(|l| classify(&phrase, l)).max()
+    lexicons()
+        .iter()
+        .filter_map(|l| classify(&whole, l).or_else(|| late(&own, l)))
+        .max()
 }
 
 /// Classify a segment that may continue an unfinished one. A stop counts on
@@ -162,6 +201,25 @@ mod tests {
             ("Stop, not that one, open Photos", Some(Redirect)),
             ("Stop, when the page is ready", None),
             ("Wait for the page to load", None),
+            ("No, not that one, stop!", Some(Stop)),
+            ("Not the blue one, stop!", Some(Stop)),
+            ("Oh, stop!", Some(Stop)),
+            ("Hey stop", Some(Stop)),
+            ("Just stop", Some(Stop)),
+            ("I said stop!", Some(Stop)),
+            ("Stop stop stop", Some(Stop)),
+            ("Stop it right now, please.", Some(Stop)),
+            ("Cancel that", Some(Stop)),
+            ("Stop typing", Some(Stop)),
+            ("Wait wait wait", Some(Wait)),
+            ("Not that one, stop, open Photos", Some(Redirect)),
+            ("Stop it and close the window", Some(Redirect)),
+            ("Stop that song", Some(Redirect)),
+            ("When it is done, stop.", None),
+            ("Not now, stop when it is done", None),
+            ("I said don't stop", None),
+            ("Write to Alex: no, stop!", None),
+            ("Open the timer, stop the music", None),
         ] {
             assert_eq!(stops(phrase), expected, "{phrase}");
         }
