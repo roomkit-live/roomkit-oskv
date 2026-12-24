@@ -13,7 +13,7 @@ use super::{
 use crate::{
     action::{Action, ActionExt, Change, Control, Screen, Window},
     config::Result,
-    confirmation::{Observed, SheetWatch, review_label},
+    confirmation::{Observed, Place, Review, SheetWatch, review},
     delivery::{InputReceipt, Origin, Request},
     frames::Frame,
     platform,
@@ -35,8 +35,8 @@ pub(super) struct Gesture<'a> {
     observed: Option<Observed>,
     // The control under a click.
     name: Option<String>,
-    // What the approval prompt says, for a gesture that needs one.
-    label: Option<String>,
+    // For a gesture that needs an approval.
+    review: Option<Review>,
     sensitive: bool,
     consequential: bool,
     // Read from the desktop once the application has the keyboard.
@@ -48,7 +48,7 @@ pub(super) struct Gesture<'a> {
 impl Gesture<'_> {
     /// It shows an approval prompt before its input.
     pub(super) fn asks(&self) -> bool {
-        self.label.is_some()
+        self.review.is_some()
     }
     fn change(&self, current: &Screen) -> Option<Change> {
         let planned = &self.frame.screen;
@@ -120,9 +120,15 @@ impl Task<'_> {
             ));
             return Err("A sensitive action must be proposed separately.");
         }
-        let label = match action {
-            Action::Fill { secret } => Some(self.secret_label(frame.pid, secret, observed)?),
-            _ => review_label(action, self.review, request, observed)?,
+        let place = || Place {
+            control: name.clone(),
+            application: platform::application_name(frame.pid),
+        };
+        let review = match action {
+            Action::Fill { secret } => {
+                Some(Review::of(self.secret_label(frame.pid, secret, observed)?))
+            }
+            _ => review(action, self.review, request, observed, place)?,
         };
         timing!(
             "OSKV +{} ms · gesture · job={} round={} index={} kind={} point={:?} review={} sensitive={sensitive} observed={observed:?}",
@@ -132,7 +138,7 @@ impl Task<'_> {
             index + 1,
             action.kind(),
             action.point(),
-            label.is_some()
+            review.is_some()
         );
         Ok(Gesture {
             frame,
@@ -142,7 +148,7 @@ impl Task<'_> {
             multi,
             observed,
             name,
-            label,
+            review,
             sensitive,
             consequential,
             control: None,
@@ -161,8 +167,8 @@ impl Task<'_> {
         let screen = &gesture.frame.screen;
         gesture.control = gesture.action.review_control(screen, gesture.observed);
         let started = Instant::now();
-        if let Some(label) = &gesture.label
-            && !self.approve(&gesture, label, started)?
+        if let Some(review) = &gesture.review
+            && !self.approve(&gesture, review, started)?
         {
             return Ok(false);
         }
@@ -170,7 +176,7 @@ impl Task<'_> {
             gesture.secret = Some(self.read_secret(pid, secret)?);
         }
         let validate = self.telemetry.stage("validate");
-        if gesture.label.is_none()
+        if !gesture.asks()
             && let Some(point) = gesture.action.point()
         {
             let aimed = self.worker.tx.send(Event::Aim(point));
@@ -229,14 +235,14 @@ impl Task<'_> {
     }
 
     // False if the screen changed before the prompt could be shown.
-    fn approve(&mut self, gesture: &Gesture, label: &str, started: Instant) -> Result<bool> {
+    fn approve(&mut self, gesture: &Gesture, review: &Review, started: Instant) -> Result<bool> {
         let pid = gesture.frame.pid;
         let validate = self.telemetry.stage("validate");
         let fresh = self.video.after_input(started)?;
         require_front(pid)?;
         drop(validate);
         let changed = self.worker.review_if_current(
-            label.to_owned(),
+            review.text(),
             pid,
             gesture.action.point(),
             &fresh,
@@ -262,7 +268,7 @@ impl Task<'_> {
         if foreground()? != pid {
             return Err(FOCUS);
         }
-        let check_after = if gesture.label.is_some() || gesture.action.point().is_none() {
+        let check_after = if gesture.asks() || gesture.action.point().is_none() {
             Instant::now()
         } else {
             // Capture in parallel with the visible approach. Do not
@@ -296,7 +302,7 @@ impl Task<'_> {
     fn comes_back(&mut self, gesture: &Gesture, check_after: Instant) -> Result<bool> {
         let pid = gesture.frame.pid;
         let sheet = matches!(gesture.control, Some(Control::Sheet { .. }));
-        let prompted = gesture.label.is_some() && gesture.frame.screen.composited();
+        let prompted = gesture.asks() && gesture.frame.screen.composited();
         let deadline = check_after + Duration::from_millis(650);
         loop {
             self.worker.check()?;
@@ -398,8 +404,8 @@ impl Task<'_> {
             before: frame.clone(),
             action: action.clone(),
         });
-        if let Some(label) = gesture.label.as_ref().filter(|_| gesture.sensitive) {
-            self.model.record_confirmation(label);
+        if let Some(review) = gesture.review.as_ref().filter(|_| gesture.sensitive) {
+            self.model.record_confirmation(review.approved());
             if let Some(Control::Sheet { window, .. }) = gesture.control {
                 self.sheet_watch = Some(SheetWatch::new(screen, window));
             }

@@ -1,7 +1,7 @@
 //! The commands of an agent, received by `mcp.rs`. Each one runs like a typed
 //! command, with the same checks and the same approvals.
 use super::*;
-use crate::mcp::Call;
+use crate::{confirmation::legible, mcp::Call};
 
 const BUSY: &str = "OSKV is in use. Try again when it is free.";
 
@@ -172,23 +172,10 @@ fn describe(request: &Request) -> String {
     }
 }
 
-// Any page can name its buttons. Keep a name short, on its line and inside its
-// quotes, so it cannot pass for another line of the journal.
+// Any page can name its buttons. Inside its quotes, a name cannot pass for
+// another line of the journal.
 fn quote(name: &str) -> Option<String> {
-    const LIMIT: usize = 60;
-    let plain = |c: char| match c {
-        '"' => '\'',
-        '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
-        c if c.is_control() => ' ',
-        c => c,
-    };
-    let name: String = name.chars().map(plain).collect();
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut short: String = name.chars().take(LIMIT).collect();
-    if short.len() < name.len() {
-        short.push('…');
-    }
-    (!short.is_empty()).then(|| format!("\"{short}\""))
+    legible(name, 60).map(|name| format!("\"{name}\""))
 }
 
 #[cfg(test)]

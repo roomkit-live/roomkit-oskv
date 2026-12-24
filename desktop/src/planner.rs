@@ -898,6 +898,7 @@ fn tools(voice: bool, finish: bool, plan: u8) -> Vec<AiTool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::confirmation::review;
     use roomkit_ai::{MockAiProvider, MockAiProviderOptions, StreamDone, StreamTextDelta};
     use std::sync::Arc;
     fn call(name: &str, args: Value) -> StreamToolCall {
@@ -1370,10 +1371,8 @@ mod tests {
             assert_eq!(request.target, subject);
             assert_eq!(action.kind(), name);
             for all in [false, true] {
-                let text = crate::confirmation::review_label(&action, all, Some(&request), None)
-                    .unwrap()
-                    .unwrap();
-                assert!(text.contains(subject));
+                let review = review(&action, all, Some(&request), None, Default::default);
+                assert!(review.unwrap().unwrap().text().contains(subject));
             }
         }
     }

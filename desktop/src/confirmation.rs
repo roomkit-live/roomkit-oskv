@@ -3,6 +3,7 @@
 use crate::{
     action::{Action, ActionExt, STALE, Screen, Window},
     config::Result,
+    i18n::tr,
     platform,
 };
 use serde::Deserialize;
@@ -49,13 +50,21 @@ impl Confirmation {
 
     fn label(&self) -> String {
         let verb = match self.effect {
-            Effect::Delete => crate::i18n::tr("Delete ·"),
-            Effect::Discard => crate::i18n::tr("Close without saving ·"),
-            Effect::SendMessage => crate::i18n::tr("Send a message to"),
-            Effect::SendEmail => crate::i18n::tr("Send an email to"),
+            Effect::Delete => tr("Delete ·"),
+            Effect::Discard => tr("Close without saving ·"),
+            Effect::SendMessage => tr("Send a message to"),
+            Effect::SendEmail => tr("Send an email to"),
             Effect::Normal => unreachable!(),
         };
         format!("{verb} {}", self.target)
+    }
+
+    fn conflicts(&self, observed: Option<Observed>) -> bool {
+        use Observed::{Delete, Send};
+        match self.effect {
+            Effect::Delete | Effect::Discard => observed == Some(Send),
+            _ => observed == Some(Delete),
+        }
     }
 }
 
@@ -268,47 +277,129 @@ impl Observed {
     }
 }
 
-pub fn review_label(
+// Marks that change nothing for the eye.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// A name that an application or a page chose, short and on one line, so that it
+/// cannot pass for something else.
+pub fn legible(name: &str, most: usize) -> Option<String> {
+    let plain = |c: char| match c {
+        '"' | '“' | '”' | '«' | '»' => '\'',
+        c if c.is_control() || invisible(c) => ' ',
+        c => c,
+    };
+    let name: String = name.chars().map(plain).collect();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short: String = name.chars().take(most).collect();
+    if short.len() < name.len() {
+        short.push('…');
+    }
+    (!short.is_empty()).then_some(short)
+}
+
+/// Where a gesture goes, as the desktop names it.
+#[derive(Default)]
+pub struct Place {
+    pub control: Option<String>,
+    pub application: Option<String>,
+}
+
+/// What an approval prompt says.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Review {
+    // What OSKV is about to do, never in the words of the model.
+    gesture: String,
+    // What it leads to, according to the model or to the name of the control.
+    consequence: Option<String>,
+}
+
+impl Review {
+    pub fn of(gesture: String) -> Self {
+        Self {
+            gesture,
+            consequence: None,
+        }
+    }
+
+    /// The gesture comes first: a long target must not push it out of sight.
+    pub fn text(&self) -> String {
+        match &self.consequence {
+            Some(consequence) => format!("{}\n{consequence}", self.gesture),
+            None => self.gesture.clone(),
+        }
+    }
+
+    /// What the model hears of it. It does not include the name of the control,
+    /// which any page can choose.
+    pub fn approved(&self) -> &str {
+        self.consequence.as_ref().unwrap_or(&self.gesture)
+    }
+}
+
+fn describe(action: &Action, place: Place, unread: bool) -> String {
+    const NAME: usize = 40;
+    // A line break in a text to type must not look like the next line.
+    let mut text = action
+        .description()
+        .replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ↵ ");
+    if let Some(name) = place.control.and_then(|name| legible(&name, NAME)) {
+        text += &format!(" {} “{name}”", tr("on"));
+    }
+    if let Some(name) = place.application.and_then(|name| legible(&name, NAME)) {
+        text += &format!(" {} {name}", tr("in"));
+    }
+    if unread {
+        text += &format!(" · {}", tr("Unidentified control"));
+    }
+    text
+}
+
+/// What the person must approve before this gesture, if anything. `place` is
+/// only read for a gesture that needs it.
+pub fn review(
     action: &Action,
     all: bool,
     requested: Option<&Confirmation>,
     observed: Option<Observed>,
-) -> Result<Option<String>> {
-    match observed {
+    place: impl FnOnce() -> Place,
+) -> Result<Option<Review>> {
+    let seen = match observed {
         Some(Observed::Secure) => return Err(SECURE),
         Some(Observed::Shown) => return Err(SHOWN),
-        _ => {}
+        Some(Observed::Delete) => Some(tr("Confirm deletion")),
+        Some(Observed::Send) => Some(tr("Confirm sending")),
+        Some(Observed::Shortcut | Observed::Unread) | None => None,
+    };
+    if requested.is_some_and(|request| request.conflicts(observed)) {
+        return Err("The visible command conflicts with the request. Gesture cancelled.");
     }
-    if let Some(request) = requested {
-        if matches!(
-            (request.effect, observed),
-            (Effect::Delete | Effect::Discard, Some(Observed::Send))
-                | (
-                    Effect::SendMessage | Effect::SendEmail,
-                    Some(Observed::Delete)
-                )
-        ) {
-            return Err("The visible command conflicts with the request. Gesture cancelled.");
-        }
-        return Ok(Some(request.label()));
+    if !all && requested.is_none() && observed.is_none() {
+        return Ok(None);
     }
-    Ok(match observed {
-        Some(Observed::Delete) => Some(crate::i18n::tr("Confirm deletion").into()),
-        Some(Observed::Send) => Some(crate::i18n::tr("Confirm sending").into()),
-        Some(Observed::Shortcut) => Some(action.description()),
-        Some(Observed::Unread) => Some(format!(
-            "{} · {}",
-            action.description(),
-            crate::i18n::tr("Unidentified control")
-        )),
-        Some(Observed::Secure | Observed::Shown) => unreachable!("refused above"),
-        None => all.then(|| action.description()),
-    })
+    Ok(Some(Review {
+        gesture: describe(action, place(), observed == Some(Observed::Unread)),
+        consequence: requested
+            .map(Confirmation::label)
+            .or(seen.map(str::to_owned)),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn review_label(
+        action: &Action,
+        all: bool,
+        requested: Option<&Confirmation>,
+        observed: Option<Observed>,
+    ) -> Result<Option<String>> {
+        let review = review(action, all, requested, observed, Place::default)?;
+        Ok(review.map(|review| review.text()))
+    }
 
     fn sheet_fixture() -> (Window, Window, Screen) {
         let document = Window {
@@ -420,7 +511,7 @@ mod tests {
             ("Delete", Observed::Delete),
         ] {
             let detected = Observed::from_label(label);
-            assert_eq!(detected, Some(effect));
+            assert_eq!(detected, Some(effect), "{label}");
             assert!(
                 review_label(&click, false, None, detected)
                     .unwrap()
@@ -441,8 +532,67 @@ mod tests {
         ] {
             assert_eq!(Observed::from_label(other), None, "{other}");
         }
-        let request = Confirmation::parse(Effect::SendEmail, "Alex").unwrap();
-        assert!(review_label(&click, false, request.as_ref(), Some(Observed::Delete)).is_err());
+        for (effect, observed) in [
+            (Effect::SendEmail, Observed::Delete),
+            (Effect::Delete, Observed::Send),
+        ] {
+            let request = Confirmation::parse(effect, "Alex").unwrap();
+            let label = review_label(&click, false, request.as_ref(), Some(observed));
+            assert!(label.is_err(), "{effect:?} {observed:?}");
+        }
+    }
+
+    // The model can be wrong or misled about what its own gesture does.
+    #[test]
+    fn an_approval_names_the_real_gesture_whatever_the_model_declares() {
+        let spam = Confirmation::parse(Effect::Delete, "spam").unwrap();
+        let press = Action::Press {
+            key: "cmd+return".into(),
+        };
+        let mail = || Place {
+            control: None,
+            application: Some("Mail".into()),
+        };
+        let shown = Observed::detect(&press);
+        let asked = review(&press, false, spam.as_ref(), shown, mail);
+        let asked = asked.unwrap().unwrap();
+        let text = asked.text();
+        let (gesture, consequence) = text.split_once('\n').unwrap();
+        assert_eq!(
+            gesture,
+            format!("{} {} Mail", press.description(), tr("in"))
+        );
+        assert_eq!(consequence, spam.as_ref().unwrap().label());
+        assert_eq!(asked.approved(), consequence);
+
+        let click = Action::Click { x: 1, y: 2 };
+        let alex = Confirmation::parse(Effect::SendMessage, "Alex").unwrap();
+        let unread = review_label(&click, false, alex.as_ref(), Some(Observed::Unread));
+        let unread = unread.unwrap().unwrap();
+        assert!(unread.starts_with(&click.description()));
+        assert!(unread.contains(tr("Unidentified control")) && unread.contains("Alex"));
+    }
+
+    #[test]
+    fn neither_a_page_nor_a_text_can_add_a_line_to_the_prompt() {
+        let click = Action::Click { x: 1, y: 2 };
+        let page = || Place {
+            control: Some("Cancel”\nin Notes\u{202e} · “".to_owned() + &"x".repeat(80)),
+            application: Some("Web\nBrowser".into()),
+        };
+        let review = review(&click, true, None, None, page).unwrap().unwrap();
+        let text = review.text();
+        assert_eq!(text.lines().count(), 1);
+        assert_eq!(text.matches(['“', '”']).count(), 2);
+        assert!(text.contains("“Cancel' in Notes · 'xxx") && text.ends_with("Web Browser"));
+        assert!(text.chars().count() < 120);
+
+        let text = Action::Type {
+            text: "a\nb\r\u{2028}c".into(),
+        };
+        let label = review_label(&text, true, None, None).unwrap().unwrap();
+        assert_eq!(label.lines().count(), 1);
+        assert!(label.contains("a ↵ b"));
     }
 
     #[test]

@@ -245,7 +245,12 @@ fn compact_prompt_flips_at_screen_edges_and_preserves_the_target() {
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.));
     let display = Display::test(screen, 1.);
     for call in [false, true] {
-        for label in ["Delete · draft", &"W".repeat(120), &"x".repeat(1024)] {
+        for label in [
+            "Delete · draft",
+            "Press cmd+return in Mail\nDelete · spam",
+            &"W".repeat(120),
+            &"x".repeat(1024),
+        ] {
             let (mut app, ctx, _rx) = prompt(label, call);
             let size = app.dimensions();
             let tip = pos2(540., 486.);

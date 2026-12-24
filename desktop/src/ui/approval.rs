@@ -230,9 +230,7 @@ impl App {
             .or_else(|| self.cursor.as_ref().and_then(overlay::Cursor::mouse))
             .unwrap_or(display.area.center());
         self.aim(tip, true);
-        let label = request
-            .label
-            .replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ↵ ");
+        let label = request.label.clone();
         let text = ctx.fonts_mut(|fonts| fonts.layout(label, strong(13.), INK, 300.));
         self.turn.approval = Some(Prompt {
             request,

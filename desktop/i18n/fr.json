@@ -488,6 +488,7 @@
   "Keep this computer awake and unlocked to answer.": "Gardez cet ordinateur actif et déverrouillé pour répondre.",
   "Fill in": "Remplir",
   "in": "dans",
+  "on": "sur",
   "This field does not hide what is typed. No secret was filled in.": "Ce champ ne masque pas la saisie. Aucun secret n’a été rempli.",
   "This secret is not allowed in this application.": "Ce secret n’est pas autorisé dans cette application.",
   "The secret could not be read. Unlock your keychain or 1Password, then try again.": "Impossible de lire le secret. Déverrouillez le trousseau ou 1Password, puis réessayez.",
