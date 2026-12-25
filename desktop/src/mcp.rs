@@ -597,11 +597,14 @@ mod tests {
     async fn an_agent_whose_oskv_quits_stays_and_never_reads_that_nothing_was_done() {
         let (agent, mut bar) = connect().await;
         let call = agent.call_tool(request(json!({"command": "Wait"})));
+        // The call lasts until the answer: dropping it would be a stop, which
+        // OSKV reports with its journal.
         let quit = async {
-            let _call = bar.next().await;
+            let running = bar.next().await;
             bar.inbox._listener = None;
+            running
         };
-        let (result, ()) = tokio::join!(call, quit);
+        let (result, _running) = tokio::join!(call, quit);
         let result = result.unwrap();
         assert_eq!(text(&result), STOPPED);
         assert_eq!(journal(&result), format!("\n\n{LOST}"));
