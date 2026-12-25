@@ -25,8 +25,9 @@ use std::{
 const DEVICE: &str = "OSKV";
 const RETRY: Duration = Duration::from_secs(30);
 const ERROR: &str = "WhatsApp unavailable. Check your connection and try again.";
-const UNLINK_FAILED: &str =
-    "Could not unlink. Try again, or remove OSKV under Linked devices on the phone.";
+const EXPIRED: &str = "The code expired. Link the account again.";
+// Where the provider keeps the keys.
+const KEYS: &str = "device.db";
 
 /// What the session on the device is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +36,8 @@ enum Purpose {
     Pair,
     Serve(String),
     Unlink(String),
+    /// Drop the keys of this computer without a word to WhatsApp.
+    Forget(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub enum Event {
     Linked(String),
     /// The account no longer knows this computer, here or on the phone.
     Unlinked,
+    /// WhatsApp did not confirm the removal, so the account stays.
+    StillLinked,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -128,8 +133,18 @@ impl Link {
         }
     }
 
+    /// For an account that WhatsApp cannot unlink, or that the phone already did.
+    pub fn forget(&mut self, account: String) {
+        self.set(Purpose::Forget(account));
+    }
+
     pub fn unlinking(&self) -> bool {
-        matches!(self.want, Purpose::Unlink(_))
+        matches!(self.want, Purpose::Unlink(_) | Purpose::Forget(_))
+    }
+
+    /// Whether only the user can start another attempt.
+    pub fn stopped(&self) -> bool {
+        self.want == Purpose::Off && self.failure.is_some()
     }
 
     /// The session that already matches what is wanted.
@@ -164,8 +179,7 @@ impl Link {
     /// Move one step toward the wanted session. Never waits.
     pub fn poll(&mut self) -> Option<Event> {
         let Some((purpose, session)) = &self.running else {
-            self.start();
-            return None;
+            return self.start();
         };
         if *purpose != self.want {
             session.close();
@@ -185,28 +199,44 @@ impl Link {
         self.finished(session.state(), session.failure(), paired)
     }
 
-    fn start(&mut self) {
+    fn start(&mut self) -> Option<Event> {
         if self.want == Purpose::Off || self.retry.is_some_and(|at| Instant::now() < at) {
-            return;
+            return None;
+        }
+        if matches!(self.want, Purpose::Forget(_)) && !self.dir.join(KEYS).exists() {
+            self.want = Purpose::Off;
+            return Some(Event::Unlinked);
         }
         match open(&self.dir, &self.want) {
             Ok(session) => {
                 self.running = Some((self.want.clone(), session));
                 self.failure = None;
                 self.retry = None;
+                None
             }
             Err(reason) => self.fail(reason),
         }
     }
 
     /// Only a lost connection is worth another attempt without the user.
-    fn fail(&mut self, reason: &'static str) {
-        self.failure = Some(reason);
-        if matches!(self.want, Purpose::Serve(_)) {
-            self.retry = Some(Instant::now() + RETRY);
-        } else {
-            self.want = Purpose::Off;
+    fn fail(&mut self, reason: &'static str) -> Option<Event> {
+        match self.want {
+            Purpose::Serve(_) => {
+                self.failure = Some(reason);
+                self.retry = Some(Instant::now() + RETRY);
+            }
+            Purpose::Unlink(_) | Purpose::Forget(_) => {
+                self.want = Purpose::Off;
+                return Some(Event::StillLinked);
+            }
+            Purpose::Off | Purpose::Pair => self.stop(reason),
         }
+        None
+    }
+
+    fn stop(&mut self, reason: &'static str) {
+        self.want = Purpose::Off;
+        self.failure = Some(reason);
     }
 
     fn finished(
@@ -221,26 +251,26 @@ impl Link {
                 self.want = Purpose::Off;
                 return paired.map(Event::Linked);
             }
-            (Purpose::Unlink(_), "closed") | (Purpose::Serve(_), "unlinked") => {
+            (Purpose::Unlink(_) | Purpose::Forget(_), "closed" | "unlinked")
+            | (Purpose::Serve(_), "unlinked") => {
                 self.want = Purpose::Off;
                 return Some(Event::Unlinked);
             }
             _ => note("whatsapp · session", code),
         }
-        match (&self.want, code) {
-            (Purpose::Pair, _) => self.fail("The code expired. Link the account again."),
-            (Purpose::Unlink(_), _) => self.fail(UNLINK_FAILED),
-            (_, "locked" | "replaced") => {
-                self.want = Purpose::Off;
-                self.failure = Some(if code == "locked" {
-                    "WhatsApp locked this account. Open WhatsApp on the phone."
-                } else {
-                    "Another program uses this WhatsApp link. Close it, then try again."
-                });
+        match (&self.want, refusal(code)) {
+            (Purpose::Serve(_), Some(reason)) => {
+                self.stop(reason);
+                None
             }
+            (Purpose::Pair, reason) => self.fail(reason.unwrap_or(EXPIRED)),
             _ => self.fail(ERROR),
         }
-        None
+    }
+
+    #[cfg(test)]
+    pub fn test_refused(&mut self) {
+        self.finished("failed", Some("connection_refused"), None);
     }
 
     /// The next call that rings. The caller must be checked before `answer`.
@@ -307,6 +337,20 @@ impl Drop for Link {
     }
 }
 
+/// Why WhatsApp would turn down the next attempt too. The client reconnects by
+/// itself after everything else. WhatsApp bans unofficial clients, so OSKV must
+/// not insist.
+fn refusal(code: &str) -> Option<&'static str> {
+    match code {
+        "locked" => Some("WhatsApp locked this account. Open WhatsApp on the phone."),
+        "replaced" => Some("Another program uses this WhatsApp link. Close it, then try again."),
+        "connection_refused" => {
+            Some("WhatsApp refused this connection. Update OSKV, then try again.")
+        }
+        _ => None,
+    }
+}
+
 fn open(dir: &Path, purpose: &Purpose) -> Result<Session> {
     private(dir).map_err(logged("whatsapp · folder", "Cannot save preferences."))?;
     let session = match purpose {
@@ -322,6 +366,7 @@ fn open(dir: &Path, purpose: &Purpose) -> Result<Session> {
             }),
         ),
         Purpose::Unlink(account) => Session::unlink(dir, account.clone(), DEVICE, false),
+        Purpose::Forget(account) => Session::unlink(dir, account.clone(), DEVICE, true),
     };
     session.map_err(logged("whatsapp · session", ERROR))
 }
@@ -388,24 +433,80 @@ mod tests {
         let mut revoked = serve();
         let event = revoked.finished("unlinked", Some("unlinked"), None);
         assert_eq!(event, Some(Event::Unlinked));
-        for code in ["locked", "replaced"] {
-            let mut stopped = serve();
-            assert_eq!(stopped.finished(code, Some(code), None), None);
-            assert_eq!(stopped.want, Purpose::Off);
-            assert!(stopped.retry.is_none());
-        }
     }
 
     #[test]
-    fn a_failed_removal_keeps_the_account() {
-        let mut removal = link(Purpose::Unlink("14185550123".into()));
-        assert_eq!(removal.finished("failed", None, None), None);
-        assert_eq!(removal.status(), Status::Failed(UNLINK_FAILED));
-        let mut removal = link(Purpose::Unlink("14185550123".into()));
+    fn a_refused_login_waits_for_the_user() {
+        let account = || Some("14185550123".to_owned());
+        for (state, code) in [
+            ("locked", "locked"),
+            ("replaced", "replaced"),
+            ("failed", "connection_refused"),
+        ] {
+            let mut refused = link(Purpose::Off);
+            refused.serve(account());
+            assert!(!refused.stopped());
+            assert_eq!(refused.finished(state, Some(code), None), None);
+            assert!(refused.stopped() && refused.retry.is_none());
+            assert_eq!(refused.status(), Status::Failed(refusal(code).unwrap()));
+            assert_eq!(refused.poll(), None);
+            assert!(refused.running.is_none(), "{code} tried again");
+            // The user asks again.
+            refused.serve(account());
+            assert!(!refused.stopped());
+            assert_eq!(refused.status(), Status::Connecting);
+        }
+        // The code did not expire: no other one would work either.
+        let mut pairing = link(Purpose::Pair);
         assert_eq!(
-            removal.finished("closed", None, None),
-            Some(Event::Unlinked)
+            pairing.finished("failed", Some("connection_refused"), None),
+            None
         );
+        let refused = refusal("connection_refused").unwrap();
+        assert_eq!(pairing.status(), Status::Failed(refused));
+    }
+
+    #[test]
+    fn a_failed_removal_keeps_the_account_and_frees_the_link() {
+        let account = || "14185550123".to_owned();
+        for purpose in [Purpose::Unlink(account()), Purpose::Forget(account())] {
+            let mut removal = link(purpose.clone());
+            let event = removal.finished("failed", Some("connection_failed"), None);
+            assert_eq!(event, Some(Event::StillLinked));
+            assert!(!removal.unlinking() && !removal.stopped());
+            // The phone removed this computer first, or WhatsApp just did.
+            for state in ["closed", "unlinked"] {
+                let mut removal = link(purpose.clone());
+                let event = removal.finished(state, None, None);
+                assert_eq!(event, Some(Event::Unlinked));
+            }
+        }
+        // Without keys, WhatsApp cannot be asked.
+        let root = tempfile::tempdir().unwrap();
+        let mut removal = Link::new(root.path().join("whatsapp"));
+        removal.unlink(account());
+        assert_eq!(removal.poll(), Some(Event::StillLinked));
+        removal.forget(account());
+        assert_eq!(removal.poll(), Some(Event::Unlinked));
+    }
+
+    // The provider resets a real store here, without the network.
+    #[test]
+    fn an_account_can_be_forgotten_offline() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(KEYS), "").unwrap();
+        let mut link = Link::new(root.path().to_owned());
+        link.forget("14185550123".into());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let event = loop {
+            if let Some(event) = link.poll() {
+                break event;
+            }
+            assert!(Instant::now() < deadline, "still forgetting");
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(event, Event::Unlinked);
+        assert_eq!(link.status(), Status::Off);
     }
 
     #[cfg(unix)]

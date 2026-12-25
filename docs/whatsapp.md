@@ -22,6 +22,10 @@ If OSKV does not answer your first call, look at the **WhatsApp** page. WhatsApp
 
 **Call** rings a phone from the computer, for example before you leave your desk. It needs the number and not the identifier. OSKV hangs up after a minute without an answer.
 
+## If the connection stops
+
+OSKV connects again by itself after a network problem. It stops when WhatsApp refuses the connection, locks the account or gives the link to another program, because repeated attempts could get the account banned. The page then says what to do and shows **Try again**. Nobody can call OSKV until you press it or restart OSKV.
+
 ## During a call
 
 - The picture is the screen that OSKV controls, about ten times per second. Hold the phone sideways to read it. Black bars then keep the sides of the screen visible, because WhatsApp fills the display of the phone and cuts what goes past it.
@@ -43,5 +47,7 @@ Each message answers one gesture and works once. Spoken words never approve anyt
 Whoever holds an allowed phone sees the screen and controls the computer. Lock that phone, remove one that you no longer use and turn off **Answer video calls** when you do not need them. Turning off **Control from WhatsApp** also ends the call and disconnects OSKV, but the account stays linked. OSKV does not answer unknown callers, voice calls or groups. It drops every message that is not one of its buttons, without keeping it.
 
 The keys of the linked device are in the `whatsapp` directory under OSKV's configuration directory. Anyone who copies them can use the account. **Unlink** removes the device from the account and resets those keys. You can also remove OSKV under **Linked devices** on the phone.
+
+**Unlink** needs WhatsApp to confirm. Without a connection, or if the phone removed OSKV first, the account stays on the page. Check **Linked devices** on the phone, then choose **Forget** to delete the keys of this computer only. A device that is still in that list stays linked for WhatsApp.
 
 Audio and video go through WhatsApp with its call encryption. Speech is still transcribed on the computer. Screen images and text go to the selected provider as usual.

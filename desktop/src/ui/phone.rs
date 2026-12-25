@@ -26,6 +26,8 @@ pub(super) struct Phone {
     /// The last callers turned away. A new one never takes the place of another
     /// that the user is about to allow.
     pub(super) refused: Vec<Refused>,
+    /// WhatsApp did not confirm the last request to unlink.
+    pub(super) still_linked: bool,
     questions: u64,
 }
 
@@ -34,6 +36,7 @@ impl Phone {
         Self {
             link: Link::new(dir),
             refused: vec![],
+            still_linked: false,
             questions: 0,
         }
     }
@@ -180,26 +183,29 @@ impl App {
     pub(super) fn poll_phone(&mut self) {
         let Some(phone) = &mut self.phone else { return };
         phone.expire_refused(Local::now());
-        match phone.link.poll() {
-            Some(LinkEvent::Linked(account)) => {
-                let mut settings = self.preferences.whatsapp.clone();
-                settings.account = Some(account);
-                settings.enabled = true;
-                self.notice = self.save_whatsapp(settings).err();
-            }
-            Some(LinkEvent::Unlinked) => {
-                let mut settings = self.preferences.whatsapp.clone();
-                settings.account = None;
-                settings.enabled = false;
-                self.notice = self.save_whatsapp(settings).err();
-            }
-            None => {}
+        if let Some(event) = phone.link.poll() {
+            self.link_changed(event);
         }
         if let Some(offer) = self.phone.as_ref().and_then(|phone| phone.link.offer()) {
             self.ringing(&offer);
         }
         self.poll_question();
         self.poll_line();
+    }
+
+    fn link_changed(&mut self, event: LinkEvent) {
+        if let Some(phone) = &mut self.phone {
+            phone.still_linked = event == LinkEvent::StillLinked;
+        }
+        let mut settings = self.preferences.whatsapp.clone();
+        (settings.account, settings.enabled) = match event {
+            LinkEvent::Linked(account) => (Some(account), true),
+            LinkEvent::Unlinked => (None, false),
+            // Go back online. If the phone removed this computer already,
+            // WhatsApp says so then.
+            LinkEvent::StillLinked => return self.connect_phone(),
+        };
+        self.notice = self.save_whatsapp(settings).err();
     }
 
     fn ringing(&mut self, offer: &Offer) {
@@ -523,6 +529,37 @@ mod tests {
         assert_eq!(phone.refused[0].caller, "1@lid");
         phone.forget_refused("1@lid");
         assert_eq!(phone.refused[0].caller, "2@lid");
+    }
+
+    #[test]
+    fn a_failed_unlink_goes_back_online_and_a_later_one_forgets_the_failure() {
+        use crate::whatsapp::Status;
+        let mut app = App::initialize(None, Page::WhatsApp, None, None);
+        app.phone = Some(Phone::new(std::path::PathBuf::new()));
+        let phone = |app: &App| {
+            let phone = app.phone.as_ref().unwrap();
+            (phone.link.status(), phone.still_linked)
+        };
+        for enabled in [true, false] {
+            let settings = crate::config::WhatsApp {
+                opted_in: true,
+                enabled,
+                account: Some("14185550100".into()),
+                ..Default::default()
+            };
+            app.preferences.whatsapp = settings.clone();
+            app.link_changed(LinkEvent::StillLinked);
+            let status = if enabled {
+                Status::Connecting
+            } else {
+                Status::Off
+            };
+            assert_eq!(phone(&app), (status, true));
+            assert_eq!(app.preferences.whatsapp, settings);
+        }
+        app.link_changed(LinkEvent::Unlinked);
+        assert_eq!(phone(&app), (Status::Off, false));
+        assert_eq!(app.preferences.whatsapp.account, None);
     }
 
     #[test]

@@ -85,6 +85,8 @@ Use two test accounts and an isolated desktop. Follow the [setup](whatsapp.md#se
 - Call from two phones that are not allowed. The page should show both with the time of their calls, the first one on top, and drop each after five minutes.
 - Use **Call** in Settings, decline on the phone, then answer a second call. Let a third one ring: OSKV should hang up after a minute, the phone should stop ringing and a call from it should then work.
 - Remove OSKV under **Linked devices** on the phone. Settings should offer a new code.
+- Link again, turn off **Answer video calls**, remove OSKV on the phone, then choose **Unlink**. The page should say that WhatsApp did not confirm, and **Forget** should bring back the code.
+- Choose **Unlink** without a network. The account should stay, with **Forget** and **Cancel**, and come back online with the network.
 
 ## Commands from an agent
 

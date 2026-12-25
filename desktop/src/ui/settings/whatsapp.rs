@@ -116,7 +116,9 @@ impl App {
     fn linked_account(&mut self, ui: &mut Ui, account: &str, status: &Status) {
         section(ui, tr("Linked account"));
         let enabled = self.preferences.whatsapp.enabled;
-        let unlinking = self.phone.as_ref().is_some_and(|p| p.link.unlinking());
+        let Some(phone) = &self.phone else { return };
+        let (unlinking, stopped) = (phone.link.unlinking(), phone.link.stopped());
+        let failed = phone.still_linked && !unlinking;
         let state = match status {
             Status::Failed(reason) => tr(reason),
             _ if unlinking => tr("Unlinking…"),
@@ -133,6 +135,8 @@ impl App {
                     &number,
                     if self.settings.unlink {
                         tr("Unlink this account from OSKV?")
+                    } else if failed {
+                        tr("This account is still linked.")
                     } else {
                         tr("Its keys stay on this computer.")
                     },
@@ -144,21 +148,43 @@ impl App {
             settings.enabled = !enabled;
             self.change_whatsapp(settings);
         }
+        if failed {
+            paragraph(
+                ui,
+                tr(
+                    "WhatsApp did not confirm the removal. Remove OSKV under Linked devices on the phone, then choose Forget. It only deletes the keys on this computer.",
+                ),
+                WARNING,
+            );
+        }
+        if stopped {
+            let r = block(ui, 36.);
+            let r = r.with_max_x(r.left() + 200.);
+            if button(ui, r, tr("Try again"), Kind::Primary) {
+                self.connect_phone();
+            }
+        }
         let right = device.right_center() - vec2(20., 17.);
         let last = rect(right.x - 96., right.y, 96., 34.);
-        if !self.settings.unlink {
+        if !self.settings.unlink && !failed {
             if !unlinking && button(ui, last, tr("Unlink"), Kind::Normal) {
                 self.settings.unlink = true;
             }
             return;
         }
+        let Some(phone) = &mut self.phone else { return };
         let first = last.translate(vec2(-104., 0.));
         if button(ui, first, tr("Cancel"), Kind::Normal) {
             self.settings.unlink = false;
+            phone.still_linked = false;
         }
-        if button(ui, last, tr("Unlink"), Kind::Danger) {
+        let remove = if failed { tr("Forget") } else { tr("Unlink") };
+        if button(ui, last, remove, Kind::Danger) {
             self.settings.unlink = false;
-            if let Some(phone) = &mut self.phone {
+            phone.still_linked = false;
+            if failed {
+                phone.link.forget(account.to_owned());
+            } else {
                 phone.link.unlink(account.to_owned());
             }
         }
@@ -388,6 +414,38 @@ mod tests {
         assert!(!app.allow("418 555 0123"));
         assert!(app.notice.is_some());
         assert_eq!(app.preferences.whatsapp.callers.len(), 1);
+    }
+
+    #[test]
+    fn an_account_that_stays_linked_can_be_forgotten_here() {
+        let mut app = app();
+        linked(&mut app);
+        assert!(!texts(&mut app).contains(tr("Forget")));
+        for choice in [tr("Cancel"), tr("Forget")] {
+            app.phone.as_mut().unwrap().still_linked = true;
+            assert!(texts(&mut app).contains(tr("This account is still linked.")));
+            click(&mut app, choice);
+            let phone = app.phone.as_ref().unwrap();
+            assert!(!phone.still_linked);
+            assert_eq!(phone.link.unlinking(), choice == tr("Forget"));
+        }
+        assert!(texts(&mut app).contains(tr("Unlinking…")));
+    }
+
+    #[test]
+    fn a_refused_login_offers_another_try() {
+        let mut app = app();
+        linked(&mut app);
+        app.preferences.whatsapp.enabled = true;
+        app.connect_phone();
+        assert!(!texts(&mut app).contains(tr("Try again")));
+        app.phone.as_mut().unwrap().link.test_refused();
+        let shown = texts(&mut app);
+        let reason = "WhatsApp refused this connection. Update OSKV, then try again.";
+        assert!(shown.contains(tr(reason)), "{shown}");
+        click(&mut app, tr("Try again"));
+        let status = app.phone.as_ref().unwrap().link.status();
+        assert_eq!(status, Status::Connecting);
     }
 
     #[test]
