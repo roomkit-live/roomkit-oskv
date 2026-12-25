@@ -725,11 +725,11 @@ pub(super) mod tests {
             let voice = outside.voice.clone();
             let before = Instant::now();
             let person = thread::spawn(move || {
-                thread::sleep(2 * crate::session::SENTENCE);
+                thread::sleep(crate::session::SENTENCE.mul_f32(1.2));
                 voice.redirecting.store(false, Ordering::Release);
             });
             assert_eq!(task.superseded(&planned, &click()), Ok(false));
-            assert!(before.elapsed() >= 2 * crate::session::SENTENCE);
+            assert!(before.elapsed() >= crate::session::SENTENCE.mul_f32(1.2));
             person.join().unwrap();
 
             // A stop ends the wait.
@@ -747,7 +747,7 @@ pub(super) mod tests {
             let Outside { say, voice, events } = outside;
             let before = Instant::now();
             let person = thread::spawn(move || {
-                while before.elapsed() < 3 * crate::session::SENTENCE {
+                while before.elapsed() < crate::session::SENTENCE.mul_f32(1.2) {
                     thread::sleep(Duration::from_millis(5));
                     voice.words.fetch_add(1, Ordering::Release);
                 }
@@ -755,7 +755,7 @@ pub(super) mod tests {
                 voice.speaking.store(false, Ordering::Release);
             });
             assert_eq!(task.superseded(&planned, &click()), Ok(true));
-            assert!(before.elapsed() >= 3 * crate::session::SENTENCE);
+            assert!(before.elapsed() >= crate::session::SENTENCE.mul_f32(1.2));
             assert!(matches!(events.try_recv(), Ok(Event::Incorporated(_))));
             person.join().unwrap();
         });

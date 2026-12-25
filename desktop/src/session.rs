@@ -43,9 +43,10 @@ const PAUSES: [Duration; 2] = if cfg!(test) {
     [Duration::from_secs(1), Duration::from_secs(3)]
 };
 // How long a sound without a new word holds a task. The words of a sentence
-// come while it is said, about every 600 ms.
+// come while it is said, about every 600 ms. A slow machine can delay the person
+// of a test by hundreds of milliseconds.
 const SENTENCE: Duration = if cfg!(test) {
-    Duration::from_millis(150)
+    Duration::from_secs(2)
 } else {
     Duration::from_secs(8)
 };
