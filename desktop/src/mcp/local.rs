@@ -11,7 +11,7 @@ use std::{path::Path, sync::mpsc::Sender, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     task::JoinHandle,
-    time::sleep,
+    time::{sleep, timeout},
 };
 
 /// In the folder of the profile.
@@ -22,6 +22,7 @@ const UNREADABLE: &str = "OSKV gave an answer that this version cannot read. Ask
 // Far above the longest command. The rest of a longer line is not read.
 const MOST: u64 = 64 * 1024;
 const PAUSE: Duration = Duration::from_millis(100);
+const CONNECTION: Duration = Duration::from_secs(1);
 
 #[derive(Serialize, Deserialize)]
 struct Question {
@@ -141,10 +142,16 @@ async fn send(
     write.flush().await
 }
 
+/// Reach the OSKV that is open. On macOS, a connection made just when OSKV
+/// closes its socket can wait forever.
+pub(super) async fn connect(path: &Path) -> std::io::Result<Stream> {
+    timeout(CONNECTION, reach(path)).await?
+}
+
 #[cfg(unix)]
-use unix::Door;
+pub(super) use unix::Stream;
 #[cfg(unix)]
-pub(super) use unix::{Stream, connect};
+use unix::{Door, reach};
 #[cfg(unix)]
 mod unix {
     use std::{fs, io::Result, os::unix::fs::PermissionsExt, path::Path};
@@ -168,15 +175,15 @@ mod unix {
         }
     }
 
-    pub async fn connect(path: &Path) -> Result<Stream> {
+    pub async fn reach(path: &Path) -> Result<Stream> {
         UnixStream::connect(path).await
     }
 }
 
 #[cfg(windows)]
-use windows::Door;
+pub(super) use windows::Stream;
 #[cfg(windows)]
-pub(super) use windows::{Stream, connect};
+use windows::{Door, reach};
 #[cfg(windows)]
 mod windows {
     use sha2::{Digest, Sha256};
@@ -216,7 +223,7 @@ mod windows {
         }
     }
 
-    pub async fn connect(path: &Path) -> Result<Stream> {
+    pub async fn reach(path: &Path) -> Result<Stream> {
         ClientOptions::new().open(name(path))
     }
 }
