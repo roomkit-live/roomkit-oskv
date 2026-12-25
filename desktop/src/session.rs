@@ -12,7 +12,7 @@ use crate::{
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -42,7 +42,8 @@ const PAUSES: [Duration; 2] = if cfg!(test) {
 } else {
     [Duration::from_secs(1), Duration::from_secs(3)]
 };
-// Longer than most corrections. The recognizer cuts a sentence at 30 seconds.
+// How long a sound without a new word holds a task. The words of a sentence
+// come while it is said, about every 600 ms.
 const SENTENCE: Duration = if cfg!(test) {
     Duration::from_millis(150)
 } else {
@@ -88,6 +89,8 @@ struct Voice {
     // The first words ask for something else, as in “Close the file”. The next
     // ones can still put it off, as in “once you are done”.
     redirecting: AtomicBool,
+    // Changes with each new word.
+    words: AtomicUsize,
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -127,10 +130,11 @@ impl Job {
     }
     /// Whether the person is saying something, and whether the first words
     /// already ask for something else. A task that was typed only listens to the
-    /// second. Call it after `follow_up`, so that the worker that no longer sees
-    /// speech finds the words.
-    pub fn hear(&self, speaking: bool, redirecting: bool) {
+    /// second. `words` changes with each new word. Call it after `follow_up`, so
+    /// that the worker that no longer sees speech finds the words.
+    pub fn hear(&self, speaking: bool, redirecting: bool, words: usize) {
         let voice = &self.voice;
+        voice.words.store(words, Ordering::Release);
         voice.redirecting.store(redirecting, Ordering::Release);
         voice
             .speaking
@@ -237,15 +241,21 @@ impl Worker {
     fn speaking(&self) -> bool {
         self.redirecting() || self.voice.speaking.load(Ordering::Acquire)
     }
-    /// Wait until the person has finished a sentence. A noise can last, so only
-    /// words that ask for something else hold the task for longer. True if this
-    /// took time.
+    /// Wait until the person has finished a sentence. A noise can last, so
+    /// without new words the task goes on after a while, unless the last ones
+    /// ask for something else. True if this took time.
     fn hear_out(&self) -> Result<bool> {
         let waits = self.speaking();
-        let until = Instant::now() + SENTENCE;
+        let mut words = self.voice.words.load(Ordering::Acquire);
+        let mut until = Instant::now() + SENTENCE;
         while self.redirecting() || self.speaking() && Instant::now() < until {
             self.check()?;
             thread::sleep(Duration::from_millis(20));
+            let latest = self.voice.words.load(Ordering::Acquire);
+            if latest != words {
+                words = latest;
+                until = Instant::now() + SENTENCE;
+            }
         }
         self.check()?;
         Ok(waits)
@@ -474,15 +484,15 @@ mod tests {
             let voice = &job.voice;
             [&voice.speaking, &voice.redirecting].map(|flag| flag.load(Ordering::Acquire))
         };
-        job.hear(true, false);
+        job.hear(true, false, 0);
         assert_eq!(heard(&job), [false, false]);
         // Any task ends on a request to close the window.
-        job.hear(true, true);
+        job.hear(true, true, 1);
         assert_eq!(heard(&job), [false, true]);
         job.spoken = true;
-        job.hear(true, false);
+        job.hear(true, false, 2);
         assert_eq!(heard(&job), [true, false]);
-        job.hear(false, false);
+        job.hear(false, false, 2);
         assert_eq!(heard(&job), [false, false]);
     }
     // The UI keeps every unacknowledged segment for the next turn, in order.

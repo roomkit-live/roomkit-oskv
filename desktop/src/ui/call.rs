@@ -327,6 +327,11 @@ impl App {
             .is_some_and(|s| s.redirecting())
     }
 
+    /// A number that changes with each new word.
+    pub(super) fn words(&self) -> usize {
+        self.call.dictation.as_ref().map_or(0, Conversation::words)
+    }
+
     pub(super) fn preview_aiming(&self) -> bool {
         self.call.dictation.as_ref().is_some_and(|s| s.aiming())
     }

@@ -739,6 +739,28 @@ pub(super) mod tests {
         });
     }
 
+    #[test]
+    fn a_sentence_holds_a_gesture_for_as_long_as_its_words_arrive() {
+        let planned = crate::dictation::tests::frame(1);
+        with_task("Open the first file", |task, outside| {
+            outside.voice.speaking.store(true, Ordering::Release);
+            let Outside { say, voice, events } = outside;
+            let before = Instant::now();
+            let person = thread::spawn(move || {
+                while before.elapsed() < 3 * crate::session::SENTENCE {
+                    thread::sleep(Duration::from_millis(5));
+                    voice.words.fetch_add(1, Ordering::Release);
+                }
+                say.send("No, the second one".to_owned()).unwrap();
+                voice.speaking.store(false, Ordering::Release);
+            });
+            assert_eq!(task.superseded(&planned, &click()), Ok(true));
+            assert!(before.elapsed() >= 3 * crate::session::SENTENCE);
+            assert!(matches!(events.try_recv(), Ok(Event::Incorporated(_))));
+            person.join().unwrap();
+        });
+    }
+
     // A stroke that leaves its window could drop something elsewhere.
     #[test]
     fn a_drawing_outside_its_window_is_planned_again_and_never_sent() {

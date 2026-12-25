@@ -70,6 +70,7 @@ pub struct Conversation {
     decoder: Decoder,
     turns: VecDeque<Turn>,
     sent: usize,
+    words: usize,
     pub(crate) dialogue: Dialogue,
 }
 impl Drop for Conversation {
@@ -94,6 +95,7 @@ impl Conversation {
             },
             turns: (0..segments).map(|_| Turn::new(Some(5))).collect(),
             sent: 0,
+            words: 0,
             dialogue: Dialogue::default(),
         };
         (session, tx)
@@ -127,6 +129,7 @@ impl Conversation {
             decoder: Decoder::start()?,
             turns: VecDeque::new(),
             sent: 0,
+            words: 0,
             dialogue: Dialogue::default(),
         })
     }
@@ -187,6 +190,10 @@ impl Conversation {
     /// Whether the recognizer still has to reply, even with words to ignore.
     pub fn unanswered(&self) -> bool {
         !self.turns.is_empty()
+    }
+    /// A number that changes with each new word.
+    pub fn words(&self) -> usize {
+        self.words
     }
     /// Whether the sentence in progress asks for something else so far.
     pub fn redirecting(&self) -> bool {
@@ -336,6 +343,9 @@ impl Conversation {
                 continue;
             }
             t.trace.mark(if end { "stt.final" } else { "stt.partial" });
+            if !text.is_empty() {
+                self.words += 1;
+            }
             t.live.update(end, text);
             timing!(
                 "OSKV voice · transcript r={} is_final={end} chars={}{}",
