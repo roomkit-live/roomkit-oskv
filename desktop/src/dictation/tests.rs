@@ -349,6 +349,80 @@ fn a_segment_without_an_end_is_dropped_without_the_one_before_it() {
 }
 
 #[test]
+fn a_sentence_without_words_in_time_is_dropped_and_the_next_one_is_heard() {
+    let (mut session, words) = Conversation::test_input(1);
+    session.test_late();
+    session.turns.push_back(Turn::new(Some(5)));
+    assert!(matches!(hear(&mut session, true), Some(Event::Lost)));
+    // Said once, and the second sentence still counts.
+    assert!(hear(&mut session, true).is_none());
+    assert!(session.pending());
+    words.send((false, "Open the".into())).unwrap();
+    words.send((true, "Open the report.".into())).unwrap();
+    assert!(hear(&mut session, true).is_none());
+    words.send((true, "Open the calendar.".into())).unwrap();
+    assert_eq!(command(hear(&mut session, true)), "Open the calendar.");
+    assert!(!session.unanswered());
+}
+
+#[test]
+fn a_lost_sentence_no_longer_counts_as_speech_but_keeps_its_place() {
+    let (mut session, words) = Conversation::test_input(1);
+    session.test_late();
+    assert!(matches!(hear(&mut session, true), Some(Event::Lost)));
+    assert!(!session.pending() && session.unanswered());
+    // The task it was meant for can have ended since then.
+    words.send((true, "Stop!".into())).unwrap();
+    assert!(hear(&mut session, false).is_none());
+    assert!(!session.unanswered());
+
+    session.turns.push_back(Turn::new(Some(5)));
+    session.turns[0].ended = Some(Instant::now() - SILENT - Duration::from_secs(1));
+    let silent = session.poll(None, Mode::Off, false);
+    assert!(matches!(silent, Err(ERROR)));
+}
+
+#[test]
+fn a_stop_that_comes_late_still_stops_the_task() {
+    for (text, stops) in [
+        ("Stop!", true),
+        ("Arrête.", true),
+        ("Close the window.", false),
+        ("Open the report.", false),
+    ] {
+        let (mut session, words) = Conversation::test_input(1);
+        session.test_late();
+        assert!(matches!(hear(&mut session, true), Some(Event::Lost)));
+        words.send((true, text.into())).unwrap();
+        assert_eq!(stopped(hear(&mut session, true)), stops, "{text}");
+        assert!(hear(&mut session, true).is_none());
+        assert!(!session.unanswered());
+    }
+    // The first words already stopped the task.
+    let (mut session, words) = Conversation::test_input(1);
+    words.send((false, "Stop!".into())).unwrap();
+    assert!(stopped(hear(&mut session, true)));
+    session.test_late();
+    assert!(hear(&mut session, false).is_none());
+    assert!(!session.pending());
+}
+
+#[test]
+fn a_late_recognizer_gets_a_waiting_utterance_from_its_start() {
+    let (mut session, words) = Conversation::test_input(WAITING);
+    let pcm = [1; 640];
+    assert_eq!(session.feed(&pcm[..320], None, Some(5)), Ok(false));
+    assert_eq!((session.turns.len(), session.sent), (WAITING, 0));
+    words.send((true, "Open the report.".into())).unwrap();
+    assert_eq!(command(hear(&mut session, false)), "Open the report.");
+    assert_eq!(session.feed(&pcm[..480], None, Some(5)), Ok(true));
+    assert_eq!((session.turns.len(), session.sent), (WAITING, 480));
+    let now = Instant::now();
+    assert_eq!(session.feed(&pcm, Some((now, now)), Some(5)), Ok(true));
+    assert_eq!((session.turns.len(), session.sent), (WAITING, 0));
+}
+
+#[test]
 fn stop_retires_a_live_sequence_without_waiting_for_its_frame_or_decoder_final() {
     let screen = crate::frames::LiveScreen::produce(|| Ok(None));
     let (mut session, tx) = Conversation::test_input(3);

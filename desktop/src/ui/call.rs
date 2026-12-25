@@ -2,6 +2,10 @@
 use super::*;
 use crate::dictation::{Conversation, Event as LiveEvent, Mode};
 
+const TOO_LONG: &str =
+    "OSKV ignored over 30 seconds of sound without a pause. Pause, then try again.";
+const LOST: &str = "OSKV could not transcribe a sentence in time. Say it again.";
+
 #[derive(Default)]
 pub(super) struct Call {
     pub(super) dictation: Option<Conversation>,
@@ -257,10 +261,16 @@ impl App {
             return Ok(false);
         };
         if let Some(utterance) = utterance {
-            conversation.feed(&utterance.pcm, Some(utterance.speech), self.target)?;
+            let kept = conversation.feed(&utterance.pcm, Some(utterance.speech), self.target)?;
             if utterance.cut {
-                conversation.discard_last();
-                self.too_long();
+                if kept {
+                    conversation.discard_last();
+                }
+                self.unheard(TOO_LONG);
+                return Ok(true);
+            }
+            if !kept {
+                self.unheard(LOST);
                 return Ok(true);
             }
         } else if mic.active() {
@@ -269,15 +279,13 @@ impl App {
             }
             conversation.feed(mic.audio(), None, self.target)?;
         }
-        Ok(conversation.pending())
+        Ok(conversation.unanswered())
     }
 
     // The microphone stays open, and a task that runs goes on.
-    fn too_long(&mut self) {
-        timing!("OSKV audio · too_long");
-        let mut text = String::from(tr(
-            "OSKV ignored over 30 seconds of sound without a pause. Pause, then try again.",
-        ));
+    fn unheard(&mut self, reason: &'static str) {
+        timing!("OSKV audio · unheard · reason={reason}");
+        let mut text = String::from(tr(reason));
         if self.turn.job.is_some() {
             text.push_str(tr(" The current task continues."));
         }
@@ -288,6 +296,7 @@ impl App {
         match event {
             LiveEvent::Preempt { stop, is_final } => self.preempt(stop, is_final),
             LiveEvent::Interrupted(reason) => self.finish(Err(reason)),
+            LiveEvent::Lost => self.unheard(LOST),
             LiveEvent::Aim(point) => {
                 let tip = Display::controlled(ctx).point(point);
                 self.turn.avoid = Some(tip);

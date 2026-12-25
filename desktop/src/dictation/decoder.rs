@@ -16,7 +16,9 @@ impl Decoder {
     pub fn start() -> Result<Self> {
         let files = crate::speech_setup::Installation::discover()?;
         files.require_files()?;
-        let (input, rx) = audio::channel(384);
+        // Room for every utterance that can wait, 30 seconds each: a recognizer
+        // that is late must not end the call.
+        let (input, rx) = audio::channel(8192);
         let (tx, output) = mpsc::channel();
         let (ready, warming) = mpsc::channel();
         let task = crate::runtime().spawn(async move {

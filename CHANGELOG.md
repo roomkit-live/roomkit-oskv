@@ -24,6 +24,7 @@
 - What you say while the model prepares a gesture now counts before that gesture. OSKV lets you finish your sentence, for at most eight seconds, then asks the model again with your words instead of sending the click, the key or the text it had prepared. Before, only a scroll was dropped.
 - “Close the file once you are done” no longer ends the current task. OSKV used to stop at “close the file”. It now waits for the end of the sentence, and sends nothing meanwhile. “Stop” still acts at once.
 - Thirty seconds of sound without a pause, such as music, no longer closes the microphone and cancels the task. OSKV ignores that sound, says so, and listens again after a short silence.
+- A sentence that is not transcribed in time, on a very busy computer, no longer closes the microphone and cancels the task. OSKV asks you to say it again and keeps listening. A “Stop” that comes late still stops the task. Listening ends only after 30 seconds without a reply.
 - Experimental, off by default: **Memory between screens** in **Settings → Experimental** lets the model write down what it reads for a later step of the same command, such as a number to enter on another page. Without it, the model sees only the current screen and the list of past gestures. OSKV forgets these notes when the command ends. Each request is a little longer, and no measurement shows yet how often this helps.
 
 ## 0.3.0 - 2026-12-23

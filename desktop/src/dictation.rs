@@ -10,7 +10,7 @@ mod turn;
 
 use decoder::Decoder;
 pub(crate) use handoff::Prepared;
-use segments::{join_fragment, priority};
+use segments::{join_fragment, priority, stops};
 use turn::Turn;
 
 use crate::{
@@ -33,6 +33,13 @@ use std::{
     time::{Duration, Instant},
 };
 const MAX_AGE: Duration = Duration::from_millis(2400);
+// Finals come about 100 ms after the end of the speech. After this time, the
+// person may have said the sentence again, so its words come too late.
+const LATE: Duration = Duration::from_secs(10);
+// A busy computer is not enough to explain this silence of the recognizer.
+const SILENT: Duration = Duration::from_secs(30);
+// Utterances that can wait for the recognizer.
+const WAITING: usize = 4;
 const NO_POST_INPUT_FRAME: &str =
     "No new screen image after the click. Check the active window and try again.";
 
@@ -49,6 +56,8 @@ pub enum Event {
         is_final: bool,
     },
     Interrupted(&'static str),
+    /// The recognizer did not finish a sentence in time.
+    Lost,
     Aim((u32, u32)),
     /// Send this click, then report it with `Conversation::sent`.
     Dispatch(Request),
@@ -72,7 +81,7 @@ impl Conversation {
     #[cfg(test)]
     pub(crate) fn test_input(segments: usize) -> (Self, Sender<(bool, String)>) {
         let (tx, output) = mpsc::channel();
-        let (input, mut audio) = tokio::sync::mpsc::channel(1);
+        let (input, mut audio) = tokio::sync::mpsc::channel(8);
         let ignore = async move { while audio.recv().await.is_some() {} };
         let session = Self {
             provider: Default::default(),
@@ -88,6 +97,14 @@ impl Conversation {
             dialogue: Dialogue::default(),
         };
         (session, tx)
+    }
+    /// The recognizer gave no reply in time for what was said so far.
+    #[cfg(test)]
+    pub(crate) fn test_late(&mut self) {
+        let end = Instant::now() - LATE - Duration::from_secs(1);
+        for turn in &mut self.turns {
+            turn.ended = Some(end);
+        }
     }
     /// A call in which the model proposed this click before the final words.
     #[cfg(all(test, target_os = "linux"))]
@@ -163,23 +180,30 @@ impl Conversation {
     pub fn aiming(&self) -> bool {
         self.turns.front().is_some_and(|t| t.aim.is_some())
     }
+    /// Whether something that was said still counts.
     pub fn pending(&self) -> bool {
+        self.turns.iter().any(|t| !t.discarded)
+    }
+    /// Whether the recognizer still has to reply, even with words to ignore.
+    pub fn unanswered(&self) -> bool {
         !self.turns.is_empty()
     }
     /// Whether the sentence in progress asks for something else so far.
     pub fn redirecting(&self) -> bool {
         self.turns.iter().any(|t| t.redirecting && !t.discarded)
     }
+    /// Send the utterance so far to the recognizer. False if too many others
+    /// wait for it: the next call sends this one from its start.
     pub fn feed(
         &mut self,
         pcm: &[i16],
         speech: Option<(Instant, Instant)>,
         pid: Option<i32>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let end = speech.is_some();
         if self.sent == 0 {
-            if self.turns.len() >= 4 {
-                return Err("Too many pending utterances.");
+            if self.turns.len() >= WAITING {
+                return Ok(false);
             }
             let mut turn = Turn::new(pid);
             turn.trace = self.trace.turn("voice");
@@ -208,7 +232,7 @@ impl Conversation {
         } else {
             pcm.len()
         };
-        Ok(())
+        Ok(true)
     }
     pub fn poll(
         &mut self,
@@ -220,6 +244,9 @@ impl Conversation {
             return Ok(Some(event));
         }
         self.turns.retain(|t| !(t.discarded && t.live.is_final));
+        if self.give_up_late()? {
+            return Ok(Some(Event::Lost));
+        }
         if join_fragment(&mut self.turns, Instant::now())? {
             return Ok(None);
         }
@@ -227,13 +254,6 @@ impl Conversation {
         let Some(turn) = self.turns.front_mut() else {
             return Ok(None);
         };
-        if !turn.live.is_final
-            && turn
-                .ended
-                .is_some_and(|end| end.elapsed() > Duration::from_secs(10))
-        {
-            return Err(ERROR);
-        }
         if turn.discarded || turn.stopping {
             return Ok(None);
         }
@@ -273,6 +293,26 @@ impl Conversation {
         self.finish_turn()
     }
 
+    // Drop the sentences that the recognizer did not finish in time. Each keeps
+    // its slot for the reply. True if the person has to say one again.
+    fn give_up_late(&mut self) -> Result<bool> {
+        let mut lost = false;
+        for turn in self.turns.iter_mut().filter(|t| !t.live.is_final) {
+            let waited = turn.ended.map_or(Duration::ZERO, |end| end.elapsed());
+            if waited > SILENT {
+                return Err(ERROR);
+            }
+            if waited > LATE && !turn.discarded {
+                timing!("OSKV voice · late waited_ms={}", waited.as_millis());
+                // The first words of a stop were enough to obey it.
+                turn.lost = !turn.stopping;
+                lost |= turn.lost;
+                turn.discard();
+            }
+        }
+        Ok(lost)
+    }
+
     fn read_transcripts(&mut self, busy: bool) -> Result<Option<Event>> {
         loop {
             let (end, text) = match self.decoder.output.try_recv() {
@@ -285,6 +325,14 @@ impl Conversation {
             let t = &mut self.turns[index];
             if t.discarded {
                 t.live.is_final = end;
+                // A request that comes too late could surprise. A stop cannot.
+                if busy && end && t.lost && stops(&text) {
+                    t.trace.mark("stop");
+                    return Ok(Some(Event::Preempt {
+                        stop: true,
+                        is_final: true,
+                    }));
+                }
                 continue;
             }
             t.trace.mark(if end { "stt.final" } else { "stt.partial" });

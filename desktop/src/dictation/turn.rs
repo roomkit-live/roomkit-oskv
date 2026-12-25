@@ -46,6 +46,8 @@ pub(super) struct Pending {
 pub(super) struct Turn {
     pub(super) trace: crate::telemetry::Trace,
     pub(super) discarded: bool,
+    // Discarded because its words did not come in time.
+    pub(super) lost: bool,
     pub(super) took_over: bool,
     pub(super) stopping: bool,
     // It asks for something else so far, but the sentence goes on.
@@ -79,6 +81,7 @@ impl Turn {
         Self {
             trace: Default::default(),
             discarded: false,
+            lost: false,
             took_over: false,
             stopping: false,
             redirecting: false,

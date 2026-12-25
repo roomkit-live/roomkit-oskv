@@ -296,6 +296,36 @@ fn a_sound_without_a_pause_ends_neither_the_call_nor_the_task() {
 }
 
 #[test]
+fn a_sentence_lost_by_the_recognizer_ends_neither_the_call_nor_the_task() {
+    for busy in [false, true] {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let (mic, source) = Mic::test_input();
+        app.call.mic = Some(mic);
+        let (mut conversation, _words) = crate::dictation::Conversation::test_input(1);
+        conversation.test_late();
+        app.call.dictation = Some(conversation);
+        if busy {
+            let mut job = Job::demo("spoken".into());
+            job.spoken = true;
+            app.turn.job = Some(job);
+        }
+        source.feed(vec![0; 512].into()).unwrap();
+        app.poll_mic(&Context::default());
+        assert!(source.started() && app.call.dictation.is_some());
+        assert_eq!(app.turn.job.is_some(), busy);
+        // The task does not wait for words that no longer count.
+        assert!(!app.speaking());
+        app.caption.advance(Instant::now(), true);
+        let mut shown =
+            tr("OSKV could not transcribe a sentence in time. Say it again.").to_owned();
+        if busy {
+            shown.push_str(tr(" The current task continues."));
+        }
+        assert_eq!(app.caption.visible(), shown);
+    }
+}
+
+#[test]
 fn audio_device_failure_still_ends_the_call() {
     let mut app = App::initialize(None, Page::Bar, None, None);
     let (mic, source) = Mic::test_input();

@@ -55,6 +55,11 @@ pub(super) fn join_fragment(turns: &mut VecDeque<Turn>, now: Instant) -> Result<
     Ok(false)
 }
 
+/// Whether a whole sentence only asks to stop.
+pub(super) fn stops(text: &str) -> bool {
+    intent("", text, true).is_some_and(|control| control != Control::Redirect)
+}
+
 // The decoder finishes segments in order, but the first one can still be
 // waiting for a frame, a sequence of clicks or the end of a fragment.
 // Give the newest instruction priority before ANY of those paths run.
