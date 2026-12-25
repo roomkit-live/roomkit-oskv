@@ -31,7 +31,7 @@ rmcp = { version = "3.16", default-features = false, features = ["server", "tran
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "process", "io-std", "io-util", "net", "fs"] }
 tokio-util = "0.7"
 futures-util = "0.3"
-eframe = { version = "0.33.3", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
 global-hotkey = { version = "0.7", features = ["serde"] }
 earshot = "2"
 base64 = "0.22"
