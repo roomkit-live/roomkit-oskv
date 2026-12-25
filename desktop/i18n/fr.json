@@ -427,6 +427,7 @@
   "Check the provider and the permissions before a WhatsApp call.": "Vérifiez le fournisseur et les autorisations avant un appel WhatsApp.",
   "Set up voice input before a WhatsApp call.": "Configurez la saisie vocale avant un appel WhatsApp.",
   "WhatsApp call ended.": "Appel WhatsApp terminé.",
+  "The WhatsApp call did not go through.": "L’appel WhatsApp n’a pas abouti.",
   "Approve or cancel in the WhatsApp chat.": "Validez ou annulez dans la discussion WhatsApp.",
   "Approve or cancel on the computer.": "Validez ou annulez sur l’ordinateur.",
   "This request expires in 30 seconds.": "Cette demande expire dans 30 secondes.",

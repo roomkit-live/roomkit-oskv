@@ -26,6 +26,7 @@
 - Thirty seconds of sound without a pause, such as music, no longer closes the microphone and cancels the task. OSKV ignores that sound, says so, and listens again after a short silence.
 - A sentence that is not transcribed in time, on a very busy computer, no longer closes the microphone and cancels the task. OSKV asks you to say it again and keeps listening. A “Stop” that comes late still stops the task. Listening ends only after 30 seconds without a reply.
 - An unanswered WhatsApp call now shows its time, stays on the page for five minutes and no longer hides the one before. Before, a call from a stranger took the place of yours, and **Allow** could give that phone control of the computer.
+- A WhatsApp call from the computer that nobody answers ends after a minute. Before, it could keep the line busy and block voice, agents and calls from your phone.
 - WhatsApp uses a newer revision of its client, which fixes message retries and the sound of some calls. The first connection adds a table to the database of the linked device.
 - Experimental, off by default: **Memory between screens** in **Settings → Experimental** lets the model write down what it reads for a later step of the same command, such as a number to enter on another page. Without it, the model sees only the current screen and the list of past gestures. OSKV forgets these notes when the command ends. Each request is a little longer, and no measurement shows yet how often this helps.
 

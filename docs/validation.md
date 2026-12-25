@@ -83,7 +83,7 @@ Use two test accounts and an isolated desktop. Follow the [setup](whatsapp.md#se
 - Hang up on the phone during a spoken task. The task should stop. Repeat with **Hang up** on the bar and expect the call to end on the phone.
 - Call from another phone, with audio only, and during a local voice call. OSKV should not answer.
 - Call from two phones that are not allowed. The page should show both with the time of their calls, the first one on top, and drop each after five minutes.
-- Use **Call** in Settings, decline on the phone, then answer a second call.
+- Use **Call** in Settings, decline on the phone, then answer a second call. Let a third one ring: OSKV should hang up after a minute, the phone should stop ringing and a call from it should then work.
 - Remove OSKV under **Linked devices** on the phone. Settings should offer a new code.
 
 ## Commands from an agent

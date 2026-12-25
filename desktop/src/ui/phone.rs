@@ -6,6 +6,8 @@ use roomkit_providers_whatsapp_personal::PendingText;
 
 // The message that carries an approval holds 1024 characters.
 const REVIEWABLE: usize = 900;
+// WhatsApp leaves it to the caller to give up, and the line is busy until then.
+const RING: Duration = Duration::from_secs(60);
 // Time to walk to the computer after a first call. An older one could be that
 // of a stranger, and an identifier does not tell.
 const RECENT: TimeDelta = TimeDelta::minutes(5);
@@ -63,6 +65,7 @@ impl Phone {
 pub(super) struct Remote {
     line: Line,
     caller: String,
+    since: Instant,
     /// The call was picked up and OSKV started to listen.
     joined: bool,
     question: Option<Question>,
@@ -73,6 +76,7 @@ impl Remote {
         Self {
             line,
             caller,
+            since: Instant::now(),
             joined: false,
             question: None,
         }
@@ -265,6 +269,9 @@ impl App {
             return;
         };
         match remote.line.phase() {
+            Phase::Ringing if remote.ringing() && remote.since.elapsed() >= RING => {
+                self.phone_left("The WhatsApp call did not go through.");
+            }
             Phase::Ringing => {}
             Phase::Live => {
                 if !std::mem::replace(&mut remote.joined, true)
@@ -275,7 +282,7 @@ impl App {
                 }
                 self.show_phone();
             }
-            Phase::Ended => self.phone_hung_up(),
+            Phase::Ended => self.phone_left("WhatsApp call ended."),
         }
     }
 
@@ -288,13 +295,12 @@ impl App {
     }
 
     // Like the microphone: what was spoken stops, what was typed goes on.
-    fn phone_hung_up(&mut self) {
+    fn phone_left(&mut self, reason: &'static str) {
         if self.turn.job.as_ref().is_some_and(|job| !job.spoken) {
             self.end_call();
         } else {
             self.cancel();
-            self.caption
-                .finish(tr("WhatsApp call ended.").into(), false);
+            self.caption.finish(tr(reason).into(), false);
         }
     }
 
@@ -441,6 +447,26 @@ mod tests {
         assert!(app.call.simulated && !peer.hung_up());
         app.cancel();
         assert!(peer.hung_up() && !app.in_call());
+    }
+
+    #[test]
+    fn a_call_that_nobody_answers_frees_the_line() {
+        let wait = |app: &mut App, time: Duration| {
+            app.call.phone.as_mut().unwrap().since = Instant::now().checked_sub(time).unwrap();
+            app.poll_phone();
+        };
+        let (mut app, peer) = call(Phase::Ringing);
+        wait(&mut app, RING - Duration::from_secs(5));
+        assert!(app.engaged() && !peer.hung_up());
+        wait(&mut app, RING);
+        assert!(!app.engaged() && peer.hung_up());
+        let shown = caption(&mut app);
+        assert_eq!(shown, tr("The WhatsApp call did not go through."));
+        // A call that was picked up lasts as long as it needs.
+        let (mut app, peer) = call(Phase::Live);
+        app.poll_phone();
+        wait(&mut app, RING * 2);
+        assert!(app.engaged() && !peer.hung_up());
     }
 
     #[test]

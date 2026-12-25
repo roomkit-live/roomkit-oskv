@@ -20,7 +20,7 @@ This feature is experimental and off by default. OSKV connects through [RoomKit 
 
 If OSKV does not answer your first call, look at the **WhatsApp** page. WhatsApp can hide a number behind an identifier. The page then shows the unanswered call with its time, and **Allow** adds that identifier. Compare the time with the call log of your phone, and allow only your own call. A call stays on the page for five minutes, and the page shows three callers at most. Call again if yours is gone.
 
-**Call** rings a phone from the computer, for example before you leave your desk. It needs the number and not the identifier.
+**Call** rings a phone from the computer, for example before you leave your desk. It needs the number and not the identifier. OSKV hangs up after a minute without an answer.
 
 ## During a call
 
