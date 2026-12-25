@@ -3,6 +3,7 @@ use super::pages::switch;
 use super::*;
 use crate::{
     config::{WhatsApp, dialable, masked},
+    ui::phone::Refused,
     whatsapp::Status,
 };
 
@@ -173,7 +174,7 @@ impl App {
             SECONDARY,
         );
         ui.add_space(10.);
-        self.refused_row(ui);
+        self.refused_rows(ui);
         for caller in self.preferences.whatsapp.callers.clone() {
             self.caller_row(ui, &caller, online);
         }
@@ -227,37 +228,28 @@ impl App {
     }
 
     // WhatsApp can hide the number of a caller behind an identifier. Only the
-    // user can tell whether this call was theirs.
-    fn refused_row(&mut self, ui: &mut Ui) {
-        let Some(caller) = self.phone.as_ref().and_then(|p| p.refused.clone()) else {
-            return;
-        };
-        let title = format!("{} {}", tr("Unanswered call from"), masked(&caller));
-        let [r] = rows(
-            ui,
-            [(
-                title.as_str(),
-                tr("Allow it only if you called just now from your own phone."),
-            )],
-        );
-        let p = r.right_center() - vec2(220., 17.);
-        if button(ui, rect(p.x, p.y, 96., 34.), tr("Ignore"), Kind::Normal) {
-            self.forget_refused();
-        }
-        if button(
-            ui,
-            rect(p.x + 104., p.y, 96., 34.),
-            tr("Allow"),
-            Kind::Primary,
-        ) && self.allow(&caller)
-        {
-            self.forget_refused();
-        }
-    }
-
-    fn forget_refused(&mut self) {
-        if let Some(phone) = &mut self.phone {
-            phone.refused = None;
+    // user can tell which call was theirs, from its time.
+    fn refused_rows(&mut self, ui: &mut Ui) {
+        let Some(phone) = &self.phone else { return };
+        for Refused { caller, at } in phone.refused.clone() {
+            let title = format!("{} {}", tr("Unanswered call from"), masked(&caller));
+            let time = at.format("%H:%M");
+            let advice = tr("Allow it only if you made this call.");
+            let [r] = rows(ui, [(&title, &format!("{} {time}. {advice}", tr("At")))]);
+            let p = r.right_center() - vec2(220., 17.);
+            // A click belongs to one caller, even if the rows move meanwhile.
+            let done = ui.push_id(("refused", &caller), |ui| {
+                let first = rect(p.x, p.y, 96., 34.);
+                let last = first.translate(vec2(104., 0.));
+                let ignored = button(ui, first, tr("Ignore"), Kind::Normal);
+                let allowed = button(ui, last, tr("Allow"), Kind::Primary);
+                ignored || (allowed && self.allow(&caller))
+            });
+            if done.inner
+                && let Some(phone) = &mut self.phone
+            {
+                phone.forget_refused(&caller);
+            }
         }
     }
 
@@ -285,11 +277,17 @@ mod tests {
         app
     }
 
-    fn texts(app: &mut App) -> String {
+    fn painted() -> Context {
         let ctx = Context::default();
         setup(&ctx);
+        ctx
+    }
+
+    /// Every text of the page and where it is.
+    fn page(app: &mut App, ctx: &Context, events: Vec<eframe::egui::Event>) -> Vec<(String, Rect)> {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(690., 1200.))),
+            events,
             ..Default::default()
         };
         let frame = ctx.run(input, |ctx| {
@@ -298,11 +296,45 @@ mod tests {
                 .show(ctx, |ui| app.whatsapp_settings(ui));
         });
         let text = |shape: &epaint::ClippedShape| match &shape.shape {
-            Shape::Text(text) => Some(text.galley.text().to_owned()),
+            Shape::Text(text) => Some((
+                text.galley.text().to_owned(),
+                shape.shape.visual_bounding_rect(),
+            )),
             _ => None,
         };
-        let all: Vec<_> = frame.shapes.iter().filter_map(text).collect();
+        frame.shapes.iter().filter_map(text).collect()
+    }
+
+    fn texts(app: &mut App) -> String {
+        let all = page(app, &painted(), vec![]);
+        let all: Vec<_> = all.into_iter().map(|(text, _)| text).collect();
         all.join("\n")
+    }
+
+    /// Click the first button with this name.
+    fn click(app: &mut App, name: &str) {
+        use eframe::egui::Event;
+        let ctx = painted();
+        let shown = page(app, &ctx, vec![]);
+        let named = shown.iter().find(|(text, _)| text == name);
+        let pos = named.expect(name).1.center();
+        for pressed in [true, false] {
+            let button = Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            page(app, &ctx, vec![Event::PointerMoved(pos), button]);
+        }
+    }
+
+    fn linked(app: &mut App) {
+        app.preferences.whatsapp = WhatsApp {
+            opted_in: true,
+            account: Some("14185550100".into()),
+            ..Default::default()
+        };
     }
 
     #[test]
@@ -315,7 +347,8 @@ mod tests {
         };
         settings.allow("+14185550123").unwrap();
         app.save_whatsapp(settings).unwrap();
-        app.phone.as_mut().unwrap().refused = Some("12025550199@lid".into());
+        let phone = app.phone.as_mut().unwrap();
+        phone.refuse("12025550199@lid", chrono::Local::now());
         let shown = texts(&mut app);
         for end in ["0100", "0123", "0199"] {
             assert!(shown.contains(&format!("••••{end}")), "{shown}");
@@ -327,12 +360,31 @@ mod tests {
 
     #[test]
     fn a_refused_caller_is_allowed_by_the_user_only() {
+        use chrono::{Local, TimeDelta};
         let mut app = app();
-        let caller = "12025550199@lid";
-        app.phone.as_mut().unwrap().refused = Some(caller.into());
+        linked(&mut app);
+        let phone = app.phone.as_mut().unwrap();
+        let (mine, stranger) = ("12025550199@lid", "12025550188@lid");
+        let at = Local::now();
+        phone.refuse(mine, at);
+        phone.refuse(stranger, at + TimeDelta::minutes(1));
+        let shown = texts(&mut app);
+        for (end, at) in [("0199", at), ("0188", at + TimeDelta::minutes(1))] {
+            let time = format!("{} {}. ", tr("At"), at.format("%H:%M"));
+            let mut lines = shown.lines().skip_while(|line| !line.ends_with(end));
+            assert!(lines.nth(1).unwrap().starts_with(&time), "{shown}");
+        }
         assert!(app.preferences.whatsapp.callers.is_empty());
-        assert!(app.allow(caller));
-        assert_eq!(app.preferences.whatsapp.callers, [caller]);
+        let left = |app: &App| -> Vec<_> {
+            let refused = &app.phone.as_ref().unwrap().refused;
+            refused.iter().map(|r| r.caller.clone()).collect()
+        };
+        click(&mut app, tr("Allow"));
+        assert_eq!(app.preferences.whatsapp.callers, [mine]);
+        assert_eq!(left(&app), [stranger]);
+        click(&mut app, tr("Ignore"));
+        assert_eq!(app.preferences.whatsapp.callers, [mine]);
+        assert!(left(&app).is_empty());
         assert!(!app.allow("418 555 0123"));
         assert!(app.notice.is_some());
         assert_eq!(app.preferences.whatsapp.callers.len(), 1);

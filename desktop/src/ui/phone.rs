@@ -1,16 +1,29 @@
 //! A phone on WhatsApp in place of the microphone and of the screen.
 use super::*;
 use crate::whatsapp::{Event as LinkEvent, Line, Link, Offer, Phase, View};
+use chrono::{DateTime, Local, TimeDelta};
 use roomkit_providers_whatsapp_personal::PendingText;
 
 // The message that carries an approval holds 1024 characters.
 const REVIEWABLE: usize = 900;
+// Time to walk to the computer after a first call. An older one could be that
+// of a stranger, and an identifier does not tell.
+const RECENT: TimeDelta = TimeDelta::minutes(5);
+const REFUSED: usize = 3;
+
+/// A call that OSKV left unanswered, for the user to recognize and allow.
+#[derive(Clone)]
+pub(super) struct Refused {
+    pub(super) caller: String,
+    pub(super) at: DateTime<Local>,
+}
 
 /// The linked account, for as long as OSKV runs.
 pub(super) struct Phone {
     pub(super) link: Link,
-    /// The last caller turned away, for the user to recognize and allow.
-    pub(super) refused: Option<String>,
+    /// The last callers turned away. A new one never takes the place of another
+    /// that the user is about to allow.
+    pub(super) refused: Vec<Refused>,
     questions: u64,
 }
 
@@ -18,9 +31,31 @@ impl Phone {
     pub(super) fn new(dir: std::path::PathBuf) -> Self {
         Self {
             link: Link::new(dir),
-            refused: None,
+            refused: vec![],
             questions: 0,
         }
+    }
+
+    pub(super) fn refuse(&mut self, caller: &str, at: DateTime<Local>) {
+        if let Some(known) = self.refused.iter_mut().find(|r| r.caller == caller) {
+            known.at = at;
+            return;
+        }
+        if self.refused.len() == REFUSED {
+            self.refused.remove(0);
+        }
+        let caller = caller.to_owned();
+        self.refused.push(Refused { caller, at });
+    }
+
+    pub(super) fn forget_refused(&mut self, caller: &str) {
+        self.refused.retain(|refused| refused.caller != caller);
+    }
+
+    // A time in the future comes from a clock that was set back.
+    fn expire_refused(&mut self, now: DateTime<Local>) {
+        self.refused
+            .retain(|refused| (TimeDelta::zero()..RECENT).contains(&(now - refused.at)));
     }
 }
 
@@ -140,6 +175,7 @@ impl App {
 
     pub(super) fn poll_phone(&mut self) {
         let Some(phone) = &mut self.phone else { return };
+        phone.expire_refused(Local::now());
         match phone.link.poll() {
             Some(LinkEvent::Linked(account)) => {
                 let mut settings = self.preferences.whatsapp.clone();
@@ -165,7 +201,7 @@ impl App {
     fn ringing(&mut self, offer: &Offer) {
         if !self.preferences.whatsapp.callers.contains(&offer.caller) {
             if let Some(phone) = &mut self.phone {
-                phone.refused = Some(offer.caller.clone());
+                phone.refuse(&offer.caller, Local::now());
             }
             return;
         }
@@ -366,6 +402,11 @@ mod tests {
         (app, peer)
     }
 
+    fn caption(app: &mut App) -> &str {
+        app.caption.advance(Instant::now(), true);
+        app.caption.visible()
+    }
+
     fn review(app: &mut App, ctx: &Context) {
         app.turn.job = Some(Job::demo("Send".into()));
         while app.turn.approval.is_none() {
@@ -400,6 +441,62 @@ mod tests {
         assert!(app.call.simulated && !peer.hung_up());
         app.cancel();
         assert!(peer.hung_up() && !app.in_call());
+    }
+
+    #[test]
+    fn an_unknown_phone_is_listed_with_the_time_of_its_call() {
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        app.phone = Some(Phone::new(std::path::PathBuf::new()));
+        app.preferences.whatsapp.callers = vec![CALLER.into()];
+        let listed = |app: &App| -> Vec<_> {
+            let refused = &app.phone.as_ref().unwrap().refused;
+            refused.iter().map(|r| r.caller.clone()).collect()
+        };
+        // A phone that is allowed hears why OSKV does not pick up.
+        app.ringing(&Offer::test(CALLER, false));
+        let video = "Call with video. OSKV does not answer voice calls.";
+        assert_eq!(caption(&mut app), tr(video));
+        assert!(listed(&app).is_empty());
+        app.caption.clear();
+        let before = Local::now();
+        for video in [true, false] {
+            app.ringing(&Offer::test("12025550199@lid", video));
+        }
+        assert_eq!(listed(&app), ["12025550199@lid"]);
+        assert!(app.phone.as_ref().unwrap().refused[0].at >= before);
+        assert!(caption(&mut app).is_empty() && !app.in_call());
+    }
+
+    #[test]
+    fn a_stranger_never_takes_the_place_of_the_call_before() {
+        let mut phone = Phone::new(std::path::PathBuf::new());
+        let now = Local::now();
+        let at = |minutes| now + TimeDelta::minutes(minutes);
+        let listed = |phone: &Phone| -> Vec<_> {
+            let refused = &phone.refused;
+            refused.iter().map(|r| (r.caller.clone(), r.at)).collect()
+        };
+        phone.refuse("1@lid", at(0));
+        phone.refuse("2@lid", at(1));
+        // Another call of the same phone keeps its row.
+        phone.refuse("1@lid", at(2));
+        assert_eq!(
+            listed(&phone),
+            [("1@lid".into(), at(2)), ("2@lid".into(), at(1))]
+        );
+        phone.expire_refused(at(5));
+        assert_eq!(phone.refused.len(), 2);
+        phone.expire_refused(at(6));
+        assert_eq!(listed(&phone), [("1@lid".into(), at(2))]);
+        phone.expire_refused(at(1));
+        assert!(phone.refused.is_empty(), "the clock went back");
+        for i in 0..=REFUSED {
+            phone.refuse(&format!("{i}@lid"), now);
+        }
+        assert_eq!(phone.refused.len(), REFUSED);
+        assert_eq!(phone.refused[0].caller, "1@lid");
+        phone.forget_refused("1@lid");
+        assert_eq!(phone.refused[0].caller, "2@lid");
     }
 
     #[test]

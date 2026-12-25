@@ -60,6 +60,17 @@ pub struct Offer {
     pub video: bool,
 }
 
+#[cfg(test)]
+impl Offer {
+    pub fn test(caller: &str, video: bool) -> Self {
+        Self {
+            ticket: 0,
+            caller: caller.into(),
+            video,
+        }
+    }
+}
+
 pub struct Link {
     dir: PathBuf,
     want: Purpose,
