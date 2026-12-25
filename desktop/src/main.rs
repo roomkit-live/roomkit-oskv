@@ -14,7 +14,10 @@ mod timings {
 macro_rules! timing {
     ($($args:tt)*) => {
         if *crate::timings::ENABLED {
-            eprintln!("{} · t_ms={}",format_args!($($args)*),crate::timings::START.elapsed().as_millis());
+            use std::io::Write as _;
+            let at = crate::timings::START.elapsed().as_millis();
+            // A reader that is gone must not stop the app, as with `eprintln!`.
+            let _ = writeln!(std::io::stderr(), "{} · t_ms={at}", format_args!($($args)*));
         }
     };
 }
@@ -126,7 +129,7 @@ fn main() -> ExitCode {
         None => ui::Page::Bar,
         Some("settings") => ui::Page::Settings,
         Some("about") => ui::Page::About,
-        Some("demo" | "mcp") => ui::Page::Bar,
+        Some("demo" | "mcp" | mcp::WINDOW) => ui::Page::Bar,
         Some("setup-voice" | "check-voice") => {
             let op = if args[0] == "setup-voice" {
                 speech_setup::Operation::Install
@@ -172,22 +175,25 @@ fn main() -> ExitCode {
     };
     let command = args.first().map(String::as_str);
     let demo = demo_mode(command);
-    let mut agent = None;
-    let profile = if command == Some("mcp") {
+    if command == Some("mcp") {
         if demo {
             eprintln!("Desktop control is unavailable on this system.");
             return ExitCode::FAILURE;
         }
-        // Agents start their servers long before they need them, if at all. An
-        // open OSKV runs their commands. Otherwise the first one opens the
-        // window here and takes the profile.
-        let mut inbox = mcp::serve(screenshots);
-        let Some(profile) = inbox.wait(config::Profile::open, mcp::forward) else {
-            return ExitCode::SUCCESS;
+        #[cfg(target_os = "windows")]
+        leave_console();
+        // Agents start their servers long before they need them, if at all, so
+        // this process never has a window.
+        return match mcp::serve(screenshots) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(reason) => {
+                eprintln!("{reason}");
+                ExitCode::FAILURE
+            }
         };
-        agent = Some(inbox);
-        Some(profile)
-    } else if demo {
+    }
+    let opener = (command == Some(mcp::WINDOW)).then(mcp::Opener::watch);
+    let profile = if demo {
         None
     } else {
         match config::Profile::open() {
@@ -236,7 +242,7 @@ fn main() -> ExitCode {
         #[cfg(target_os = "linux")]
         event_loop_builder: Some(Box::new(platform::configure_window_backend)),
         #[cfg(target_os = "macos")]
-        event_loop_builder: agent
+        event_loop_builder: opener
             .is_some()
             .then(|| Box::new(platform::open_in_background) as _),
         ..Default::default()
@@ -244,7 +250,7 @@ fn main() -> ExitCode {
     if let Err(error) = eframe::run_native(
         "OSKV",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, profile, page, front, agent)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, profile, page, front, opener)))),
     ) {
         eprintln!("Cannot open OSKV. {error}");
         return ExitCode::FAILURE;

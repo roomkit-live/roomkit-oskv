@@ -2,10 +2,11 @@
 //! OSKV handles it like one typed in the bar. Only the person at the computer
 //! can approve a gesture: nothing here can.
 mod local;
+mod window;
 
 use crate::{
-    cause::note,
-    config::{ALREADY_OPEN, Preferences, Profile, Result},
+    cause::{logged, note},
+    config::{Preferences, Profile, Result},
     planner::COMMAND_LIMIT,
     platform,
 };
@@ -25,10 +26,12 @@ use roomkit_tools_desktop::{
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
-    mpsc::{Receiver, Sender, TryRecvError, channel},
+    mpsc::{Receiver, Sender, channel},
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use window::{Desk, open};
+pub use window::{Opener, WINDOW};
 
 const TOOL: &str = "control_desktop";
 const DESCRIPTION: &str = "Do something on the user's computer through its screen, mouse and keyboard. \
@@ -40,8 +43,7 @@ const DESCRIPTION: &str = "Do something on the user's computer through its scree
     screen, so a command can take several minutes. OSKV does not use a terminal, handle secrets or make purchases.";
 const LOOK: &str = "screen_capture";
 const LOOK_DESCRIPTION: &str = "Take a picture of the window in front on the user's computer, or of \
-    the main display if the system does not separate windows. OSKV's own windows are left out of a \
-    window picture. It changes nothing. Use it to check the result of `control_desktop` or to see why \
+    the main display if the system does not separate windows. It changes nothing. Use it to check the result of `control_desktop` or to see why \
     it stopped. The picture can show private information, so take one only when you need it.";
 const BAD_COMMAND: &str = "Give `command` a text within the length set by the schema.";
 const CANCELLED: &str = "Command cancelled.";
@@ -50,11 +52,13 @@ const CANCELLED: &str = "Command cancelled.";
 const CODE: &str = "OSKV_MCP_CODE";
 const OFF: &str = "OSKV does not take commands from agents. Ask the user to open OSKV, turn on MCP in \
     its experimental settings and return to the bar. Then try again.";
-const CLOSED: &str = "OSKV is closed.";
+const UNKNOWN: &str = "OSKV cannot find its own program.";
 const STOPPED: &str = "Stopped at the computer before the end. Ask the user before trying again.";
 
-/// The reply of OSKV or the reason it stopped. The reason can come from another
-/// process.
+const LOST: &str = "OSKV quit before it could list its gestures. Some may have been sent: look at \
+    the screen before you try again.";
+
+/// The reply of OSKV or the reason it stopped.
 type Outcome = std::result::Result<String, String>;
 
 /// A command of the agent, which waits for its outcome. Dropping it reports
@@ -83,6 +87,11 @@ impl Call {
         (call, Pending { outcome, journal })
     }
 
+    #[cfg(test)]
+    pub fn test(command: &str) -> (Self, Pending) {
+        Self::new(command.into())
+    }
+
     /// Add a line to the journal, which reaches the agent whatever the outcome.
     pub fn report(&self, line: String) {
         let _ = self.journal.send(line);
@@ -102,7 +111,7 @@ impl Call {
 pub struct Inbox {
     calls: Receiver<Call>,
     next: Option<Call>,
-    /// For the commands that other processes forward to this one.
+    /// Closes with the inbox.
     _listener: Option<local::Listener>,
 }
 
@@ -117,8 +126,7 @@ impl Inbox {
         (tx, inbox)
     }
 
-    /// Take the commands of every agent for as long as the inbox lives. Its
-    /// `poll` never reports that an agent has left.
+    /// Take the commands of every agent for as long as the inbox lives.
     pub fn listen(profile: &Profile) -> Result<Self> {
         let (calls, mut inbox) = Self::new();
         // The user can copy the code as soon as OSKV listens.
@@ -128,26 +136,8 @@ impl Inbox {
         Ok(inbox)
     }
 
-    /// Block until a command comes that `start` accepts, and keep it for
-    /// `poll`. `forward` receives those that come while another OSKV is open.
-    /// None once the agent has left.
-    pub fn wait<T>(&mut self, start: impl Fn() -> Result<T>, forward: impl Fn(Call)) -> Option<T> {
-        loop {
-            let call = self.calls.recv().ok()?;
-            match start() {
-                Ok(started) => {
-                    self.next = Some(call);
-                    return Some(started);
-                }
-                Err(ALREADY_OPEN) => forward(call),
-                Err(reason) => call.finish(Err(reason)),
-            }
-        }
-    }
-
-    /// Disconnected once the agent has left.
-    pub fn poll(&mut self) -> std::result::Result<Call, TryRecvError> {
-        self.next.take().map_or_else(|| self.calls.try_recv(), Ok)
+    pub fn poll(&mut self) -> Option<Call> {
+        self.next.take().or_else(|| self.calls.try_recv().ok())
     }
 
     /// Return this command at the next `poll`.
@@ -162,6 +152,15 @@ impl Inbox {
         tx.send(call).unwrap();
         (tx, inbox, pending)
     }
+
+    /// It takes the code “right”.
+    #[cfg(test)]
+    fn test_listen(path: &std::path::Path) -> Self {
+        let check = |code: &str| (code == "right").then_some(()).ok_or("Wrong code.");
+        let (calls, mut inbox) = Self::new();
+        inbox._listener = Some(local::listen(path, check, calls).unwrap());
+        inbox
+    }
 }
 
 /// The block that most MCP clients take in their settings file. The agent then
@@ -170,18 +169,6 @@ pub fn client_settings(code: &str) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let server = json!({"command": exe.to_str()?, "args": ["mcp"], "env": {CODE: code}});
     serde_json::to_string_pretty(&json!({"mcpServers": {"oskv": server}})).ok()
-}
-
-/// Let the OSKV that is open run this command.
-pub fn forward(call: Call) {
-    match Profile::directory() {
-        Ok(dir) => {
-            crate::runtime().spawn(async move {
-                local::forward(&dir.join(local::FILE), given_code(), call).await;
-            });
-        }
-        Err(reason) => call.finish(Err(reason)),
-    }
 }
 
 fn given_code() -> String {
@@ -201,17 +188,19 @@ fn permission(preferences: &Preferences) -> Result<()> {
 
 /// Answer the agent that started this process, until it closes stdin.
 /// `screenshots` lets it see the screen.
-pub fn serve(screenshots: bool) -> Inbox {
-    let (calls, inbox) = Inbox::new();
+pub fn serve(screenshots: bool) -> Result<()> {
+    // An update can replace this file while the agent runs.
+    let exe = std::env::current_exe().map_err(logged("mcp · executable", UNKNOWN))?;
+    let desk = Desk::new(Profile::directory()?, given_code(), move || open(&exe));
     let screen = screenshots
         .then(|| ScreenCaptureTool::new(Arc::new(LocalDesktop::new())))
         .filter(ScreenCaptureTool::is_available);
-    crate::runtime().spawn(async {
-        let server = Server {
-            calls,
-            screen,
-            allowed,
-        };
+    let server = Server {
+        desk,
+        screen,
+        allowed,
+    };
+    crate::runtime().block_on(async {
         match server.serve(stdio()).await {
             Ok(session) => {
                 let _ = session.waiting().await;
@@ -221,26 +210,14 @@ pub fn serve(screenshots: bool) -> Inbox {
             Err(_) => note("mcp · start", "unexpected first message"),
         }
     });
-    inbox
+    Ok(())
 }
 
 struct Server {
-    calls: Sender<Call>,
+    desk: Desk,
     screen: Option<ScreenCaptureTool>,
     /// Asked before every use of a tool.
     allowed: fn() -> Result<()>,
-}
-
-impl Server {
-    async fn run(&self, command: String) -> (Outcome, Vec<String>) {
-        let (call, pending) = Call::new(command);
-        if self.calls.send(call).is_err() {
-            return (Err(CLOSED.into()), vec![]);
-        }
-        let outcome = pending.outcome.await;
-        let outcome = outcome.unwrap_or_else(|_| Err(STOPPED.into()));
-        (outcome, pending.journal.try_iter().collect())
-    }
 }
 
 impl ServerHandler for Server {
@@ -276,12 +253,12 @@ impl ServerHandler for Server {
             return Ok(failure(BAD_COMMAND).into());
         };
         // A cancellation drops `run`, and the window then stops the task.
-        let (outcome, journal) = tokio::select! {
-            ended = self.run(command) => ended,
+        let answer = tokio::select! {
+            answer = self.desk.run(command) => answer,
             () = context.ct.cancelled() => return Ok(failure(CANCELLED).into()),
         };
-        let journal = ContentBlock::text(summary(&journal));
-        let result = match outcome {
+        let journal = ContentBlock::text(summary(answer.journal.as_deref()));
+        let result = match answer.outcome {
             Ok(reply) => CallToolResult::success(vec![ContentBlock::text(reply), journal]),
             Err(reason) => CallToolResult::error(vec![ContentBlock::text(reason), journal]),
         };
@@ -311,7 +288,10 @@ async fn look(screen: &ScreenCaptureTool, cancel: &CancellationToken) -> CallToo
 }
 
 // Some clients join the parts of a result without a separator.
-fn summary(journal: &[String]) -> String {
+fn summary(journal: Option<&[String]>) -> String {
+    let Some(journal) = journal else {
+        return format!("\n\n{LOST}");
+    };
     if journal.is_empty() {
         return "\n\nNo gesture was sent.".into();
     }
@@ -376,30 +356,48 @@ mod tests {
 
     type Agent = RunningService<RoleClient, ()>;
 
-    async fn connect() -> (Agent, Inbox) {
+    /// The OSKV that is open, with its folder.
+    struct Bar {
+        inbox: Inbox,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Bar {
+        async fn next(&mut self) -> Call {
+            until(|| self.inbox.poll()).await
+        }
+    }
+
+    async fn connect() -> (Agent, Bar) {
         connect_with(None).await
     }
 
-    async fn connect_with(screen: Option<ScreenCaptureTool>) -> (Agent, Inbox) {
+    async fn connect_with(screen: Option<ScreenCaptureTool>) -> (Agent, Bar) {
         connect_if(|| Ok(()), screen).await
     }
 
     async fn connect_if(
         allowed: fn() -> Result<()>,
         screen: Option<ScreenCaptureTool>,
-    ) -> (Agent, Inbox) {
-        let (calls, inbox) = Inbox::new();
+    ) -> (Agent, Bar) {
+        let dir = tempfile::tempdir().unwrap();
+        let bar = Bar {
+            inbox: Inbox::test_listen(&dir.path().join(local::FILE)),
+            _dir: dir,
+        };
+        let unused = || panic!("OSKV is already open");
+        let desk = Desk::new(bar._dir.path().to_owned(), "right".into(), unused);
         let (near, far) = tokio::io::duplex(4096);
         tokio::spawn(async move {
             let server = Server {
-                calls,
+                desk,
                 screen,
                 allowed,
             };
             let session = server.serve(far).await.unwrap();
             let _ = session.waiting().await;
         });
-        (().serve(near).await.unwrap(), inbox)
+        (().serve(near).await.unwrap(), bar)
     }
 
     fn request(arguments: Value) -> CallToolRequestParams {
@@ -432,7 +430,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_tool_takes_a_command_and_returns_the_reply_or_the_reason() {
-        let (agent, mut inbox) = connect().await;
+        let (agent, mut bar) = connect().await;
         let server = agent.peer_info().unwrap().server_info.clone();
         assert_eq!(server.unwrap().name, "oskv");
         let tools = agent.list_all_tools().await.unwrap();
@@ -444,7 +442,7 @@ mod tests {
         for outcome in [Ok("The note is open."), Err("Gesture cancelled.")] {
             let call = agent.call_tool(request(json!({"command": "  Open the note\n"})));
             let answer = async {
-                let call = until(|| inbox.poll().ok()).await;
+                let call = bar.next().await;
                 assert_eq!(call.command, "Open the note");
                 call.finish(outcome.map(str::to_owned));
             };
@@ -458,7 +456,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_empty_or_oversized_command_never_reaches_the_window() {
-        let (agent, mut inbox) = connect().await;
+        let (agent, mut bar) = connect().await;
         for arguments in [
             json!({}),
             json!({"command": 7}),
@@ -474,7 +472,7 @@ mod tests {
             let call = agent.call_tool(CallToolRequestParams::new(unknown));
             assert!(call.await.is_err());
         }
-        assert!(matches!(inbox.poll(), Err(TryRecvError::Empty)));
+        assert!(bar.inbox.poll().is_none());
     }
 
     #[derive(Debug)]
@@ -505,7 +503,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_that_may_look_receives_the_picture_or_the_reason_without_a_command() {
-        let (agent, mut inbox) = connect_with(Some(ScreenCaptureTool::new(Arc::new(Screen)))).await;
+        let (agent, mut bar) = connect_with(Some(ScreenCaptureTool::new(Arc::new(Screen)))).await;
         let tools = agent.list_all_tools().await.unwrap();
         let names: Vec<_> = tools.iter().map(|tool| &*tool.name).collect();
         assert_eq!(names, [TOOL, LOOK]);
@@ -521,19 +519,18 @@ mod tests {
         // It answers while a command runs.
         let command = agent.call_tool(request(json!({"command": "Wait"})));
         let during = async {
-            let call = until(|| inbox.poll().ok()).await;
+            let call = bar.next().await;
             assert!(look().await.is_ok());
             call.finish(Ok("Done.".into()));
         };
         let (result, ()) = tokio::join!(command, during);
         assert_eq!(text(&result.unwrap()), "Done.");
 
-        let (agent, inbox) = connect_with(Some(ScreenCaptureTool::new(Arc::new(Blind)))).await;
+        let (agent, _bar) = connect_with(Some(ScreenCaptureTool::new(Arc::new(Blind)))).await;
         let refused = agent.call_tool(CallToolRequestParams::new(LOOK)).await;
         let refused = refused.unwrap();
         assert_eq!(refused.is_error, Some(true));
         assert!(text(&refused).contains("does not support"));
-        drop(inbox);
     }
 
     #[test]
@@ -549,7 +546,7 @@ mod tests {
     async fn an_agent_gets_nothing_until_the_user_turns_the_option_on() {
         let off = || permission(&Preferences::default());
         let screen = ScreenCaptureTool::new(Arc::new(Screen));
-        let (agent, mut inbox) = connect_if(off, Some(screen)).await;
+        let (agent, mut bar) = connect_if(off, Some(screen)).await;
         // It still sees the tools, so it can say what to turn on.
         assert_eq!(agent.list_all_tools().await.unwrap().len(), 2);
         for tool in [
@@ -560,7 +557,7 @@ mod tests {
             assert_eq!(refused.is_error, Some(true));
             assert_eq!((text(&refused), refused.content.len()), (OFF, 1));
         }
-        assert!(matches!(inbox.poll(), Err(TryRecvError::Empty)));
+        assert!(bar.inbox.poll().is_none());
         let on = Preferences {
             mcp: true,
             ..Default::default()
@@ -570,10 +567,10 @@ mod tests {
 
     #[tokio::test]
     async fn stopping_at_the_computer_answers_the_agent_and_its_cancellation_stops_the_task() {
-        let (agent, mut inbox) = connect().await;
+        let (agent, mut bar) = connect().await;
         let call = agent.call_tool(request(json!({"command": "Wait"})));
         let stop = async {
-            let call = until(|| inbox.poll().ok()).await;
+            let call = bar.next().await;
             call.report("pressed cmd+n".into());
             call.report("typed 9 characters".into());
         };
@@ -589,7 +586,7 @@ mod tests {
         let mut call = Box::pin(agent.call_tool(request(json!({"command": "Wait"}))));
         let running = tokio::select! {
             _ = &mut call => panic!(),
-            running = until(|| inbox.poll().ok()) => running,
+            running = bar.next() => running,
         };
         assert!(!running.abandoned());
         drop(call);
@@ -597,29 +594,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_inbox_closes_when_the_agent_leaves() {
-        let (agent, mut inbox) = connect().await;
-        agent.cancel().await.unwrap();
-        until(|| matches!(inbox.poll(), Err(TryRecvError::Disconnected)).then_some(())).await;
-        assert!(inbox.wait(|| Ok(()), drop).is_none());
-    }
+    async fn an_agent_whose_oskv_quits_stays_and_never_reads_that_nothing_was_done() {
+        let (agent, mut bar) = connect().await;
+        let call = agent.call_tool(request(json!({"command": "Wait"})));
+        let quit = async {
+            let _call = bar.next().await;
+            bar.inbox._listener = None;
+        };
+        let (result, ()) = tokio::join!(call, quit);
+        let result = result.unwrap();
+        assert_eq!(text(&result), STOPPED);
+        assert_eq!(journal(&result), format!("\n\n{LOST}"));
+        assert_eq!(agent.list_all_tools().await.unwrap().len(), 1);
 
-    #[test]
-    fn a_command_that_cannot_start_here_is_forwarded_or_refused() {
-        let (calls, mut inbox, mut forwarded) = Inbox::test("first");
-        let (second, mut refused) = Call::new("second".into());
-        let (third, mut waiting) = Call::new("third".into());
-        calls.send(second).unwrap();
-        calls.send(third).unwrap();
-        let starts = std::cell::RefCell::new(vec![Ok(1), Err("Broken."), Err(ALREADY_OPEN)]);
-        let started = inbox.wait(
-            || starts.borrow_mut().pop().unwrap(),
-            |call| call.finish(Ok("Done there.".into())),
-        );
-        assert_eq!(started, Some(1));
-        assert_eq!(forwarded.outcome.try_recv(), Ok(Ok("Done there.".into())));
-        assert_eq!(refused.outcome.try_recv(), Ok(Err("Broken.".into())));
-        assert!(waiting.outcome.try_recv().is_err());
-        assert_eq!(inbox.poll().unwrap().command, "third");
+        bar.inbox = Inbox::test_listen(&bar._dir.path().join(local::FILE));
+        let again = agent.call_tool(request(json!({"command": "Again"})));
+        let answer = async { bar.next().await.finish(Ok("Done.".into())) };
+        let (result, ()) = tokio::join!(again, answer);
+        assert_eq!(text(&result.unwrap()), "Done.");
     }
 }

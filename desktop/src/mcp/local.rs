@@ -1,6 +1,6 @@
-//! An open OSKV takes the commands of agents itself. The process that an agent
-//! starts forwards each one on a local socket that only this user can open: one
-//! connection, one line of JSON each way. A closed connection cancels it.
+//! OSKV takes the commands of agents on a local socket that only this user can
+//! open: one connection for each, with one line of JSON each way. A closed
+//! connection cancels the command.
 use super::{Call, Outcome, Pending, STOPPED, accepted};
 use crate::{
     cause::{Cause, logged, note},
@@ -17,12 +17,10 @@ use tokio::{
 /// In the folder of the profile.
 pub(super) const FILE: &str = "agents.sock";
 const FAILED: &str = "Cannot open the connection for agents. Restart OSKV.";
-const SILENT: &str =
-    "OSKV is open but does not answer. Ask the user to restart it, then try again.";
+const UNREADABLE: &str = "OSKV gave an answer that this version cannot read. Ask the user to \
+    restart the agent, then look at the screen before you try again.";
 // Far above the longest command. The rest of a longer line is not read.
 const MOST: u64 = 64 * 1024;
-// OSKV takes its profile a moment before it listens.
-const ATTEMPTS: u32 = 30;
 const PAUSE: Duration = Duration::from_millis(100);
 
 #[derive(Serialize, Deserialize)]
@@ -33,10 +31,11 @@ struct Question {
     code: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Answer {
-    outcome: Outcome,
-    journal: Vec<String>,
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Answer {
+    pub(super) outcome: Outcome,
+    /// None if OSKV quit before it could give the list of its gestures.
+    pub(super) journal: Option<Vec<String>>,
 }
 
 /// Dropping it closes the socket and the connections.
@@ -89,7 +88,7 @@ async fn serve(
     };
     if let Err(reason) = check(&code) {
         let outcome = Err(reason.into());
-        let journal = vec![];
+        let journal = Some(vec![]);
         let _ = send(&mut write, &Answer { outcome, journal }).await;
         return;
     }
@@ -105,48 +104,31 @@ async fn serve(
         // The agent cancelled or left. The window then stops the task.
         _ = lines.next_line() => return,
     };
-    let journal = journal.try_iter().collect();
+    let journal = Some(journal.try_iter().collect());
     let _ = send(&mut write, &Answer { outcome, journal }).await;
 }
 
-/// Let the OSKV that is open run this command.
-pub(super) async fn forward(path: &Path, code: String, mut call: Call) {
-    let question = Question {
-        command: call.command.clone(),
-        code,
-    };
-    let answer = tokio::select! {
-        answer = ask(path, &question) => answer,
-        () = call.reply.closed() => return,
-    };
-    let Answer { outcome, journal } = answer.unwrap_or_else(|reason| Answer {
+/// Let the OSKV behind this connection run a command. Dropping the future
+/// closes the connection.
+pub(super) async fn ask(
+    stream: impl AsyncRead + AsyncWrite,
+    code: String,
+    command: String,
+) -> Answer {
+    let lost = |reason: &str| Answer {
         outcome: Err(reason.into()),
-        journal: vec![],
-    });
-    for line in journal {
-        call.report(line);
-    }
-    let _ = call.reply.send(outcome);
-}
-
-async fn ask(path: &Path, question: &Question) -> Result<Answer> {
-    let mut attempts = 1;
-    let stream = loop {
-        match connect(path).await {
-            Ok(stream) => break stream,
-            Err(_) if attempts < ATTEMPTS => attempts += 1,
-            Err(error) => return Err(logged("mcp · connect", SILENT)(error)),
-        }
-        sleep(PAUSE).await;
+        journal: None,
     };
     let (read, mut write) = tokio::io::split(stream);
-    send(&mut write, question)
-        .await
-        .map_err(logged("mcp · send", SILENT))?;
-    // OSKV closes the connection without an answer when it quits.
-    let line = BufReader::new(read).lines().next_line().await;
-    let line = line.ok().flatten().ok_or(STOPPED)?;
-    serde_json::from_str(&line).map_err(|_| SILENT)
+    if let Err(error) = send(&mut write, &Question { command, code }).await {
+        note("mcp · send", error.cause());
+        return lost(STOPPED);
+    }
+    // OSKV can quit without an answer.
+    match BufReader::new(read).lines().next_line().await {
+        Ok(Some(line)) => serde_json::from_str(&line).unwrap_or_else(|_| lost(UNREADABLE)),
+        _ => lost(STOPPED),
+    }
 }
 
 async fn send(
@@ -160,12 +142,15 @@ async fn send(
 }
 
 #[cfg(unix)]
-use unix::{Door, connect};
+use unix::Door;
+#[cfg(unix)]
+pub(super) use unix::{Stream, connect};
 #[cfg(unix)]
 mod unix {
     use std::{fs, io::Result, os::unix::fs::PermissionsExt, path::Path};
     use tokio::net::{UnixListener, UnixStream};
 
+    pub type Stream = UnixStream;
     pub struct Door(UnixListener);
 
     impl Door {
@@ -183,13 +168,15 @@ mod unix {
         }
     }
 
-    pub async fn connect(path: &Path) -> Result<UnixStream> {
+    pub async fn connect(path: &Path) -> Result<Stream> {
         UnixStream::connect(path).await
     }
 }
 
 #[cfg(windows)]
-use windows::{Door, connect};
+use windows::Door;
+#[cfg(windows)]
+pub(super) use windows::{Stream, connect};
 #[cfg(windows)]
 mod windows {
     use sha2::{Digest, Sha256};
@@ -197,6 +184,8 @@ mod windows {
     use tokio::net::windows::named_pipe::{
         ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
     };
+
+    pub type Stream = NamedPipeClient;
 
     // Pipes have their own names, shared by every user of the computer. The
     // default access of a pipe lets only its owner write to it.
@@ -227,7 +216,7 @@ mod windows {
         }
     }
 
-    pub async fn connect(path: &Path) -> Result<NamedPipeClient> {
+    pub async fn connect(path: &Path) -> Result<Stream> {
         ClientOptions::new().open(name(path))
     }
 }
@@ -248,18 +237,16 @@ mod tests {
         fn open() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(FILE);
-            let (calls, mut inbox) = Inbox::new();
-            inbox._listener = Some(listen(&path, check, calls).unwrap());
             Self {
+                inbox: Inbox::test_listen(&path),
                 path,
-                inbox,
                 _dir: dir,
             }
         }
 
         async fn next(&mut self) -> Call {
             for _ in 0..1000 {
-                if let Ok(call) = self.inbox.poll() {
+                if let Some(call) = self.inbox.poll() {
                     return call;
                 }
                 sleep(Duration::from_millis(5)).await;
@@ -268,19 +255,13 @@ mod tests {
         }
     }
 
-    fn check(code: &str) -> Result<()> {
-        (code == "right").then_some(()).ok_or("Wrong code.")
-    }
-
-    fn send_to(path: &Path, command: &str) -> Pending {
+    fn send_to(path: &Path, command: &str) -> JoinHandle<Answer> {
         send_with("right", path, command)
     }
 
-    fn send_with(code: &str, path: &Path, command: &str) -> Pending {
-        let (call, pending) = Call::new(command.into());
-        let (path, code) = (path.to_owned(), code.to_owned());
-        crate::runtime().spawn(async move { forward(&path, code, call).await });
-        pending
+    fn send_with(code: &str, path: &Path, command: &str) -> JoinHandle<Answer> {
+        let (path, code, command) = (path.to_owned(), code.to_owned(), command.to_owned());
+        tokio::spawn(async move { ask(connect(&path).await.unwrap(), code, command).await })
     }
 
     #[test]
@@ -293,14 +274,14 @@ mod tests {
             // Another agent does not wait for the first one.
             let second = send_to(&desk.path, "Open the note");
             desk.next().await.finish(Err("Busy."));
-            assert_eq!(second.outcome.await, Ok(Err("Busy.".into())));
+            assert_eq!(second.await.unwrap().outcome, Err("Busy.".into()));
             call.report("clicked \"Save\" at (1, 2)".into());
             call.report("pressed cmd+w".into());
             call.finish(Ok("Fait.\n\nC’est fermé.".into()));
-            let Pending { outcome, journal } = first;
-            assert_eq!(outcome.await, Ok(Ok("Fait.\n\nC’est fermé.".into())));
+            let Answer { outcome, journal } = first.await.unwrap();
+            assert_eq!(outcome, Ok("Fait.\n\nC’est fermé.".into()));
             assert_eq!(
-                journal.try_iter().collect::<Vec<_>>(),
+                journal.unwrap(),
                 ["clicked \"Save\" at (1, 2)", "pressed cmd+w"]
             );
         });
@@ -313,18 +294,25 @@ mod tests {
             let cancelled = send_to(&desk.path, "Wait");
             let mut call = desk.next().await;
             assert!(!call.abandoned());
-            drop(cancelled);
+            cancelled.abort();
             let gone = tokio::time::timeout(Duration::from_secs(5), call.reply.closed());
             assert!(gone.await.is_ok());
 
             let stopped = send_to(&desk.path, "Wait");
-            drop(desk.next().await);
-            assert_eq!(stopped.outcome.await, Ok(Err(STOPPED.into())));
+            let call = desk.next().await;
+            call.report("pressed cmd+n".into());
+            drop(call);
+            let stopped = stopped.await.unwrap();
+            assert_eq!(stopped.outcome, Err(STOPPED.into()));
+            assert_eq!(stopped.journal.unwrap(), ["pressed cmd+n"]);
 
             let running = send_to(&desk.path, "Wait");
             let _call = desk.next().await;
+            // It quits at once, and nobody knows what it did.
             desk.inbox._listener = None;
-            assert_eq!(running.outcome.await, Ok(Err(STOPPED.into())));
+            let running = running.await.unwrap();
+            assert_eq!(running.outcome, Err(STOPPED.into()));
+            assert_eq!(running.journal, None);
         });
     }
 
@@ -334,7 +322,9 @@ mod tests {
             let mut desk = Desk::open();
             for code in ["", "wrong"] {
                 let refused = send_with(code, &desk.path, "Open the note");
-                assert_eq!(refused.outcome.await, Ok(Err("Wrong code.".into())));
+                let refused = refused.await.unwrap();
+                assert_eq!(refused.outcome, Err("Wrong code.".into()));
+                assert_eq!(refused.journal, Some(vec![]));
             }
             let long = "é".repeat(crate::planner::COMMAND_LIMIT + 1);
             for line in [
@@ -349,23 +339,18 @@ mod tests {
                 let _ = stream.read_to_end(&mut answer).await;
                 assert!(answer.is_empty());
             }
-            assert!(desk.inbox.poll().is_err());
+            assert!(desk.inbox.poll().is_none());
         });
     }
 
     #[test]
-    fn a_silent_profile_is_reported_and_a_socket_left_behind_is_replaced() {
+    fn a_socket_left_behind_is_replaced() {
         crate::runtime().block_on(async {
             let desk = Desk::open();
-            let path = desk.path.clone();
-            let none = desk._dir.path().join("none");
-            let refused = send_to(&none, "Wait");
-            assert_eq!(refused.outcome.await, Ok(Err(SILENT.into())));
-            let Desk { inbox, _dir, .. } = desk;
+            let Desk { path, inbox, _dir } = desk;
             drop(inbox);
             sleep(PAUSE).await;
-            let (calls, mut again) = Inbox::new();
-            again._listener = Some(listen(&path, check, calls).unwrap());
+            let _again = Inbox::test_listen(&path);
             assert!(connect(&path).await.is_ok());
             #[cfg(unix)]
             {

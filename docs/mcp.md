@@ -11,7 +11,10 @@ This feature is experimental and off by default.
 3. Choose **Copy** next to **Connect an agent** and add the configuration to your agent, as below. You do this once. It holds an access code, and OSKV refuses an agent without it.
 4. Choose **Done** to return to the bar. OSKV refuses commands while its settings are open.
 
-You have no command to run. The agent starts a small OSKV process by itself, and that process passes each command to the OSKV you have open. If OSKV is closed, the first command opens it, and it closes with the agent.
+You have no command to run. The agent starts a small OSKV process by itself, and that process passes each command to the OSKV you have open. If OSKV is closed, the first command opens it in a window of its own:
+
+- It closes with the agent, unless you have used it. Once you type or say a command, take a call or open its settings, it is yours and stays open.
+- You can quit it. The agent stays connected, and its next command opens OSKV again.
 
 Turn the option off to refuse every command. The agent can stay connected, and its code works again when you turn the option back on.
 
@@ -57,7 +60,7 @@ Another client needs the same three values: the path of OSKV as the command, `mc
 
 ## What the agent receives
 
-- `control_desktop` takes one command. It returns the reply of OSKV and the journal, also when it stops before the end. The journal names the application in front and the control under each click, when the system gives their names. It gives the length of a typed text, not the text.
+- `control_desktop` takes one command. It returns the reply of OSKV and the journal, also when it stops before the end. If OSKV crashes during a command, the journal is lost, and the agent is told to look at the screen first. The journal names the application in front and the control under each click, when the system gives their names. It gives the length of a typed text, not the text.
 - `screen_capture` returns a picture of the window in front. It exists only if you add `--screenshots` after `mcp` in the arguments. The agent can then take a picture at any time, and that picture goes to its model provider with everything the window shows. On Linux with Wayland, it covers the whole main display.
 
 ## While it works

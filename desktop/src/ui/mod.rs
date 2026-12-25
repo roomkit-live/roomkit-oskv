@@ -107,9 +107,9 @@ pub struct App {
     typed: Dialogue,
     phone: Option<phone::Phone>,
     turn: Turn,
-    /// The agent that started this process. The window closes with it.
-    agent: Option<crate::mcp::Inbox>,
-    /// The commands that other processes forward, while the option is on.
+    /// The agent that opened this window, until the person uses it.
+    opener: Option<crate::mcp::Opener>,
+    /// The commands of agents, while the option is on.
     agents: Option<crate::mcp::Inbox>,
     video: Option<crate::frames::LiveScreen>,
     cursor: Option<overlay::Cursor>,
@@ -124,11 +124,11 @@ impl App {
         profile: Option<Profile>,
         page: Page,
         front: Option<i32>,
-        agent: Option<crate::mcp::Inbox>,
+        opener: Option<crate::mcp::Opener>,
     ) -> Self {
         setup(&cc.egui_ctx);
         let mut app = Self::initialize(profile, page, front, None);
-        app.agent = agent;
+        app.opener = opener;
         app.cursor = overlay::Cursor::new(cc);
         platform::register(cc, app.page == Page::Bar);
         if !app.demo() {
@@ -187,7 +187,7 @@ impl App {
             typed: Dialogue::default(),
             phone,
             turn: Turn::default(),
-            agent: None,
+            opener: None,
             agents: None,
             video: None,
             cursor: None,

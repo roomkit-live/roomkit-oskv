@@ -1,7 +1,10 @@
 //! The commands of an agent, received by `mcp.rs`. Each one runs like a typed
 //! command, with the same checks and the same approvals.
 use super::*;
-use crate::{confirmation::legible, mcp::Call};
+use crate::{
+    confirmation::legible,
+    mcp::{Call, Opener},
+};
 
 const BUSY: &str = "OSKV is in use. Try again when it is free.";
 
@@ -15,7 +18,7 @@ pub(super) struct Front {
 }
 
 impl App {
-    /// The commands that other processes forward, or none if the option is off.
+    /// The commands of agents, or none if the option is off.
     pub(super) fn listen_to_agents(&self, on: bool) -> Result<Option<crate::mcp::Inbox>> {
         let profile = self
             .profile
@@ -30,28 +33,34 @@ impl App {
         if self.turn.caller.as_ref().is_some_and(Call::abandoned) {
             self.finish(Err("Command cancelled."));
         }
-        let controls = self.controls_desktop();
-        let mut calls = vec![];
-        let mut left = false;
-        for inbox in [&mut self.agent, &mut self.agents].into_iter().flatten() {
-            match inbox.poll() {
-                Ok(call) if call.abandoned() => {}
-                // Linux restores the access of an earlier run just after the start.
-                Ok(call) if controls && platform::access_pending() => inbox.put_back(call),
-                Ok(call) => calls.push(call),
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => left = true,
-            }
+        if self.used_by_person() {
+            self.opener = None;
         }
-        if left {
-            self.agent = None;
-            self.cancel();
+        let left = self.opener.as_ref().is_some_and(Opener::left);
+        if left && self.turn.job.is_none() {
+            self.opener = None;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
-        for call in calls {
-            self.run_for_agent(ctx, call);
+        let controls = self.controls_desktop();
+        let Some(inbox) = &mut self.agents else {
+            return;
+        };
+        match inbox.poll() {
+            // Linux restores the access of an earlier run just after the start.
+            Some(call) if controls && platform::access_pending() => inbox.put_back(call),
+            Some(call) if !call.abandoned() => self.run_for_agent(ctx, call),
+            _ => {}
         }
+    }
+
+    /// The person has a command, a call or a draft here, or something to set up.
+    /// From then on the window is theirs, and stays when its agent leaves.
+    fn used_by_person(&self) -> bool {
+        let own = self.turn.job.is_some() && self.turn.caller.is_none();
+        own || self.in_call()
+            || !self.text.is_empty()
+            || !matches!(self.page, Page::Bar | Page::Confirm)
     }
 
     fn run_for_agent(&mut self, ctx: &Context, call: Call) {
@@ -190,7 +199,7 @@ mod tests {
 
     fn app(inbox: Inbox) -> App {
         let mut app = App::initialize(None, Page::Bar, None, None);
-        app.agent = Some(inbox);
+        app.agents = Some(inbox);
         app
     }
 
@@ -277,7 +286,7 @@ mod tests {
         );
 
         let (_calls, inbox, mut agent) = Inbox::test("Open the note");
-        app.agent = Some(inbox);
+        app.agents = Some(inbox);
         app.poll_agent(&Context::default());
         app.cancel();
         assert_eq!(agent.outcome.try_recv(), Err(Unanswered::Closed));
@@ -512,36 +521,81 @@ mod tests {
     }
 
     #[test]
-    fn an_open_window_takes_forwarded_commands_beside_those_of_its_own_agent() {
-        let (_own, inbox, mut first) = Inbox::test("Open the note");
-        let (_others, forwarded, mut second) = Inbox::test("Open the mail");
+    fn one_command_runs_at_a_time_wherever_it_comes_from() {
+        let (calls, inbox, mut first) = Inbox::test("Open the note");
         let mut app = app(inbox);
-        app.agents = Some(forwarded);
         let ctx = Context::default();
         app.poll_agent(&ctx);
-        // One command at a time, wherever it comes from.
         assert_eq!(app.turn.caller.as_ref().unwrap().command, "Open the note");
-        assert_eq!(first.outcome.try_recv(), Err(Unanswered::Empty));
-        assert_eq!(second.outcome.try_recv(), Ok(Err(BUSY.into())));
-        app.decline();
-
-        app.agent = None;
-        let (_others, forwarded, _second) = Inbox::test("Open the mail");
-        app.agents = Some(forwarded);
+        let (second, mut refused) = Call::test("Open the mail");
+        calls.send(second).unwrap();
         app.poll_agent(&ctx);
-        assert_eq!(app.turn.caller.as_ref().unwrap().command, "Open the mail");
+        assert_eq!(first.outcome.try_recv(), Err(Unanswered::Empty));
+        assert_eq!(refused.outcome.try_recv(), Ok(Err(BUSY.into())));
+    }
+
+    // Whether the next tick closes the window.
+    fn closes(app: &mut App) -> bool {
+        let mut output = Context::default().run(RawInput::default(), |ctx| app.poll_agent(ctx));
+        let window = output.viewport_output.remove(&ViewportId::ROOT).unwrap();
+        window.commands.contains(&ViewportCommand::Close)
     }
 
     #[test]
-    fn the_window_closes_with_the_agent() {
-        let (calls, inbox, _agent) = Inbox::test("Open the note");
+    fn a_window_that_an_agent_opened_closes_with_it_once_no_command_runs() {
+        let (_calls, inbox, agent) = Inbox::test("Open the note");
         let mut app = app(inbox);
-        let ctx = Context::default();
-        app.poll_agent(&ctx);
-        drop(calls);
-        let mut output = ctx.run(RawInput::default(), |ctx| app.poll_agent(ctx));
-        assert!(app.turn.job.is_none() && app.agent.is_none());
-        let window = output.viewport_output.remove(&ViewportId::ROOT).unwrap();
-        assert!(window.commands.contains(&ViewportCommand::Close));
+        let (here, opener) = Opener::test();
+        app.opener = Some(opener);
+        assert!(!closes(&mut app) && app.turn.caller.is_some());
+        // The command is the one of another agent, which is still there.
+        drop(here);
+        assert!(!closes(&mut app) && app.turn.caller.is_some());
+        drop(agent);
+        assert!(closes(&mut app) && app.turn.job.is_none());
+        assert!(!closes(&mut app), "asked once");
+    }
+
+    #[test]
+    fn a_window_that_the_person_uses_never_closes_with_the_agent() {
+        use crate::whatsapp::{Line, Phase};
+        type Activity = fn(&mut App) -> Option<Box<dyn std::any::Any>>;
+        let activities: [Activity; 5] = [
+            |app| {
+                app.submit(Command::typed("typed"));
+                None
+            },
+            |app| {
+                app.call.mic = Some(Mic::test_input().0);
+                None
+            },
+            |app| {
+                let (line, peer) = Line::test(Phase::Live);
+                app.join(phone::Remote::new(line, "+14185550123".into()));
+                Some(Box::new(peer))
+            },
+            |app| {
+                app.text = "draft".into();
+                None
+            },
+            |app| {
+                app.navigate(Page::Settings);
+                None
+            },
+        ];
+        for (index, activity) in activities.into_iter().enumerate() {
+            let mut app = App::initialize(None, Page::Bar, None, None);
+            let (here, opener) = Opener::test();
+            app.opener = Some(opener);
+            let _peer = activity(&mut app);
+            assert!(!closes(&mut app));
+            drop(here);
+            assert!(!closes(&mut app), "activity {index}");
+            // Nor once they have finished: it is their window now.
+            app.text.clear();
+            app.cancel();
+            assert!(app.page == Page::Bar && !app.in_call());
+            assert!(!closes(&mut app), "after activity {index}");
+        }
     }
 }

@@ -30,6 +30,9 @@
 - A WhatsApp call from the computer that nobody answers ends after a minute. Before, it could keep the line busy and block voice, agents and calls from your phone.
 - When WhatsApp does not confirm **Unlink**, OSKV goes back online instead of staying offline with **Answer video calls** on. **Forget** then deletes the keys on this computer, for an account that the phone removed already.
 - WhatsApp uses a newer revision of its client, which fixes message retries and the sound of some calls. The first connection adds a table to the database of the linked device.
+- Quitting an OSKV that an agent opened no longer disconnects the agent. Its next command opens OSKV again. Before, you had to reconnect the agent.
+- When an agent leaves, the OSKV that it opened stays open if you have used it. Before, it closed even during a call or while you were speaking.
+- An agent is no longer told that no gesture was sent when OSKV ends in the middle of its command. It is told to look at the screen first.
 - Experimental, off by default: **Memory between screens** in **Settings → Experimental** lets the model write down what it reads for a later step of the same command, such as a number to enter on another page. Without it, the model sees only the current screen and the list of past gestures. OSKV forgets these notes when the command ends. Each request is a little longer, and no measurement shows yet how often this helps.
 
 ## 0.3.0 - 2026-12-23

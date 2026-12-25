@@ -285,7 +285,9 @@ impl Profile {
         Preferences::read(&Self::directory()?).map_err(|_| store::UNREADABLE)
     }
     pub fn open() -> Result<Self> {
-        let dir = Self::directory()?;
+        Self::open_in(Self::directory()?)
+    }
+    pub fn open_in(dir: PathBuf) -> Result<Self> {
         fs::create_dir_all(&dir).map_err(logged("settings folder", FILE_ERROR))?;
         let file = File::create(dir.join("session.lock"))
             .map_err(logged("settings · session.lock", FILE_ERROR))?;
