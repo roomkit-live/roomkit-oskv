@@ -98,7 +98,7 @@ OSKV can answer a WhatsApp video call from your phone. This is experimental and 
 
 ## Keep control
 
-- **Review every gesture** is on for new profiles. Each approval covers one gesture, or one drawing with all its strokes. The prompt also accepts clicks and expires after 30 seconds. Voice cannot approve a gesture. If a dialog changes, OSKV checks the target again before acting.
+- **Review every gesture** is on for new profiles. Each approval covers one gesture, or one drawing with all its strokes. The prompt also accepts clicks and expires after 30 seconds. It ignores an approval in its first half second, or while you are still typing. Voice cannot approve a gesture. If a dialog changes, OSKV checks the target again before acting.
 - Ask OSKV to right-click a Dock icon to open its menu. An explicit long press holds the primary button for 650 ms. Both gestures wait for the final voice command. OSKV checks the new screen before choosing a menu item.
 - Ask for a drawing or handwriting in an application that has a pen or a brush, such as Freeform. OSKV holds the button along each stroke. To stop in the middle, use the on-screen stop control or, on a Mac and on Windows, press Esc or move the mouse. What is already drawn stays, and the application can undo it.
 - If you disable full review, ordinary clicks can happen while you speak. Recognized send, delete, discard, payment and publish actions still require approval. Detection can miss consequences. Watch the target and content before approving.

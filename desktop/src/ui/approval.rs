@@ -1,5 +1,6 @@
 //! A prompt owns its shortcuts and the single-use reply for one gesture.
 use super::*;
+use eframe::egui::Event as KeyEvent;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -9,11 +10,14 @@ const TEXT_LEFT: f32 = 73.;
 const TEXT_RIGHT: f32 = 40.;
 const CALL_WIDTH: f32 = 58.;
 const PAGE_ROWS: usize = 5;
+// An answer that comes sooner was meant for the application: nobody reads a
+// prompt that fast.
+const READING: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Hidden,
-    HeldBeforePrompt,
+    TooSoon,
     Ready,
     Pressed,
     Accepted,
@@ -30,20 +34,20 @@ impl Tab {
         }
     }
 
-    // A stroke that started before the prompt can still be on its way: global
-    // shortcuts arrive up to 50 ms late and X11 repeats a held key.
-    fn settle(&mut self, held: bool, up_since: &mut Option<Instant>, now: Instant) {
-        const QUIET: Duration = Duration::from_millis(120);
-        if held || *self != Self::HeldBeforePrompt {
+    // Someone who was typing goes on for a moment without looking at the prompt:
+    // `typing` puts the answer off. A stroke that started before the prompt can
+    // also be on its way, since global shortcuts arrive up to 50 ms late and X11
+    // repeats a held key: `held` starts the wait again.
+    fn settle(&mut self, held: bool, typing: bool, up_since: &mut Option<Instant>, now: Instant) {
+        if held || *self != Self::TooSoon {
             *up_since = None;
-        } else if now.duration_since(*up_since.get_or_insert(now)) >= QUIET {
+        } else if now.duration_since(*up_since.get_or_insert(now)) >= READING && !typing {
             *self = Self::Ready;
         }
     }
 
     fn update(&mut self, down: bool) {
         *self = match (*self, down) {
-            (Self::HeldBeforePrompt, false) => Self::Ready,
             (Self::Ready, true) => Self::Pressed,
             (Self::Pressed, false) => Self::Accepted,
             _ => *self,
@@ -57,6 +61,8 @@ pub(super) struct Prompt {
     text: Arc<Galley>,
     row: usize,
     tab: Tab,
+    // Since when it is on screen.
+    shown: Option<Instant>,
     tab_up_since: Option<Instant>,
     approve: Option<Binding>,
     cancel: Option<Binding>,
@@ -100,8 +106,8 @@ impl Prompt {
         display.clamp(pos2(x, y), size)
     }
 
-    // Register only once the resized prompt is on screen. A key already
-    // down needs a release and a new stroke before it can grant consent.
+    // Register only once the resized prompt is on screen. The shortcuts keep an
+    // early Tab from the application, which would move to another field.
     fn arm(&mut self, ctx: &Context, current: Option<&Binding>) {
         if self.request.pid.is_some() {
             // XWayland grabs cannot intercept Tab in native Wayland apps.
@@ -116,13 +122,13 @@ impl Prompt {
                 }
             }
         }
-        // The application under a desktop prompt had the keyboard until now,
-        // so OSKV has not seen whether Tab is already down.
-        self.tab = if self.request.pid.is_some() || ctx.input(|i| i.key_down(Key::Tab)) {
-            Tab::HeldBeforePrompt
-        } else {
-            Tab::Ready
-        };
+        self.shown = Some(Instant::now());
+        self.tab = Tab::TooSoon;
+    }
+
+    // A click has no key to wait for, only the time to read.
+    fn readable(&self) -> bool {
+        self.shown.is_some_and(|at| at.elapsed() >= READING)
     }
 
     pub(super) fn shortcut(&mut self, event: GlobalHotKeyEvent) {
@@ -143,20 +149,25 @@ impl Prompt {
         }
         if self.approve.is_none() && !focused {
             // Without focus nothing tells whether Tab goes down or up.
-            self.tab = Tab::HeldBeforePrompt;
+            self.tab = Tab::TooSoon;
             self.tab_up_since = None;
             return;
         }
-        if self.tab == Tab::HeldBeforePrompt {
-            let held = input.key_down(Key::Tab) || platform::tab_held();
+        if self.tab == Tab::TooSoon {
+            let pressed = |event: &KeyEvent| matches!(event, KeyEvent::Key { pressed: true, .. });
+            let held = input.key_down(Key::Tab)
+                || platform::tab_held()
+                || input.events.iter().any(pressed);
+            // With the shortcuts, the other keys go to the application.
+            let typing = self.approve.is_some() && platform::typed_within(READING);
             self.tab
-                .settle(held, &mut self.tab_up_since, Instant::now());
+                .settle(held, typing, &mut self.tab_up_since, Instant::now());
         }
         if self.approve.is_some() {
             return;
         }
         for event in &input.events {
-            if let eframe::egui::Event::Key {
+            if let KeyEvent::Key {
                 key: Key::Tab,
                 pressed,
                 repeat: false,
@@ -238,6 +249,7 @@ impl App {
             text,
             row: 0,
             tab: Tab::Hidden,
+            shown: None,
             tab_up_since: None,
             approve: None,
             cancel: None,
@@ -338,18 +350,17 @@ impl App {
         countdown(ui, pos2(bounds.left() + 19., y), left);
         let key = rect(bounds.left() + 36., y - 10., 30., 20.);
         let button = hit(ui, key.expand(2.), "approve", tr("Approve"));
-        card(
-            ui,
-            key,
-            5,
-            if button.hovered() || prompt.tab == Tab::Pressed {
-                BLUE
-            } else {
-                ACTIVE
-            },
-            INDIGO,
-        );
-        center(ui, key.center(), "Tab", strong(11.5), INK);
+        // The key looks off until an answer counts.
+        let readable = prompt.readable();
+        let (fill, edge, text) = if !readable || prompt.tab == Tab::TooSoon {
+            (ACTIVE, LINE, MUTED)
+        } else if button.hovered() || prompt.tab == Tab::Pressed {
+            (BLUE, INDIGO, INK)
+        } else {
+            (ACTIVE, INDIGO, INK)
+        };
+        card(ui, key, 5, fill, edge);
+        center(ui, key.center(), "Tab", strong(11.5), text);
         let start = bounds.left() + TEXT_LEFT;
         prompt.draw_text(ui, rect(start, bounds.top(), end - start, bounds.height()));
         let close = pos2(bounds.right() - 19., y);
@@ -378,6 +389,7 @@ impl App {
         } else if button
             .on_hover_text(tr("Approve"))
             .clicked_by(PointerButton::Primary)
+            && readable
         {
             self.accept();
         }

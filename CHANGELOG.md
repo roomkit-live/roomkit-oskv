@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An approval prompt that opens while you type can no longer be approved by the Tab that you were about to press. **Tab** and a click count once the prompt has been on screen for half a second, and on a Mac once you have stopped typing for as long. Until then the key in the prompt is gray. **Esc** cancels at once.
+
 ## 0.4.0 - 2026-12-27
 
 **OSKV 0.4.0** can draw freehand, understands a typed command that refers to the one before it, and no longer gives up when the connection drops for a moment or a window keeps moving. It is available for Mac and Linux and, as a preview, for Windows.

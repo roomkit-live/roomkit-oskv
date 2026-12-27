@@ -37,6 +37,7 @@ Check the approval prompt on GNOME with a mock form that has a recipient, a draf
 - Turn off **Review every gesture**, make the window float and ask OSKV to click the send button without saying that it sends. Expect the prompt. Repeat with a button that has another name and expect no prompt.
 - Press and release Tab without clicking the prompt first. Expect one click on the button. Repeat with Esc and expect none.
 - Hold Tab while the prompt opens, then release it. Nothing should be sent.
+- Type a sentence with a few Tabs in a text editor on a Mac while the prompt opens. Nothing should be sent until you stop typing for half a second and press Tab again.
 - Change the recipient from a script while the prompt is visible, then press Tab. Expect a cancellation that mentions the shared screen.
 - Play a video next to the form. Expect the same message and no prompt.
 - With two monitors, share the one on the right. The bar and the prompt should appear there, next to the target.

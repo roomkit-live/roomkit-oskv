@@ -21,7 +21,7 @@ mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-pub use by_hand::pressed_since;
+pub use by_hand::{pressed_since, typed_within};
 pub use labels::{control, focused_effect, focused_secret, focused_text};
 pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 #[cfg(all(test, target_os = "linux"))]

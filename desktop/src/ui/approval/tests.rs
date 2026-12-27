@@ -42,6 +42,27 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<Input>) -> FullOutput {
     )
 }
 
+// The prompt appears, and the person has the time to read it.
+fn read(app: &mut App, ctx: &Context) {
+    frame(app, ctx, vec![]);
+    read_on(app, ctx);
+}
+
+fn read_on(app: &mut App, ctx: &Context) {
+    frame(app, ctx, vec![]);
+    assert!(app.turn.approval.as_ref().unwrap().tab == Tab::TooSoon);
+    wait(app);
+    frame(app, ctx, vec![]);
+    assert!(app.turn.approval.as_ref().unwrap().tab == Tab::Ready);
+}
+
+fn wait(app: &mut App) {
+    let prompt = app.turn.approval.as_mut().unwrap();
+    for since in [&mut prompt.shown, &mut prompt.tab_up_since] {
+        *since = since.map(|at| at.checked_sub(READING).unwrap());
+    }
+}
+
 fn key(key: Key, pressed: bool, repeat: bool, modifiers: Modifiers) -> Input {
     Input::Key {
         key,
@@ -64,6 +85,7 @@ fn approval_needs_one_new_unmodified_tab_stroke() {
         &ctx,
         vec![key(Key::Tab, true, true, Modifiers::NONE), up.clone()],
     );
+    read_on(&mut app, &ctx);
     frame(
         &mut app,
         &ctx,
@@ -106,27 +128,62 @@ fn queued_shortcuts_are_scoped_to_the_visible_request() {
 fn a_tab_held_in_the_application_cannot_approve_the_prompt_that_follows() {
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
-    let (mut tab, mut up) = (Tab::HeldBeforePrompt, None);
+    let (mut tab, mut up) = (Tab::TooSoon, None);
     // The key repeats, goes up at 300 ms, and the shortcut thread reports it
-    // late. The keyboard state alone would already have made the prompt ready.
-    tab.settle(true, &mut up, at(290));
-    tab.settle(false, &mut up, at(305));
+    // late.
+    tab.settle(true, false, &mut up, at(290));
+    tab.settle(false, false, &mut up, at(305));
     tab.update(true);
-    tab.settle(false, &mut up, at(340));
+    tab.settle(false, false, &mut up, at(340));
     tab.update(false);
-    assert!(tab == Tab::Ready);
-    // With no event at all, a quiet key is enough.
-    let (mut tab, mut up) = (Tab::HeldBeforePrompt, None);
-    for (held, ms) in [(false, 0), (false, 100), (true, 110), (false, 150)] {
-        tab.settle(held, &mut up, at(ms));
-        assert!(tab == Tab::HeldBeforePrompt, "{ms} ms");
-    }
-    tab.settle(false, &mut up, at(270));
+    assert!(tab == Tab::TooSoon);
+    tab.settle(false, false, &mut up, at(804));
+    assert!(tab == Tab::TooSoon);
+    tab.settle(false, false, &mut up, at(805));
     assert!(tab == Tab::Ready);
     // It never undoes a stroke in progress.
     tab.update(true);
-    tab.settle(false, &mut up, at(900));
+    tab.settle(true, true, &mut up, at(900));
     assert!(tab == Tab::Pressed);
+}
+
+#[test]
+fn a_tab_that_belongs_to_what_the_person_was_typing_cannot_approve() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let (mut tab, mut up) = (Tab::TooSoon, None);
+    // A whole stroke, before anyone could read the prompt.
+    tab.settle(false, false, &mut up, at(0));
+    tab.update(true);
+    tab.settle(true, false, &mut up, at(180));
+    tab.update(false);
+    // Other keys follow for longer than the prompt takes to read.
+    for ms in (200..1000).step_by(100) {
+        tab.settle(false, true, &mut up, at(ms));
+        assert!(tab == Tab::TooSoon, "{ms} ms");
+        tab.update(true);
+        tab.update(false);
+    }
+    tab.settle(false, false, &mut up, at(1000));
+    assert!(tab == Tab::Ready);
+}
+
+#[test]
+fn keys_typed_in_the_prompt_put_the_answer_off() {
+    let (mut app, ctx, rx) = prompt("Delete · draft", false);
+    frame(&mut app, &ctx, vec![]);
+    wait(&mut app);
+    let letter = key(Key::A, true, false, Modifiers::NONE);
+    let down = key(Key::Tab, true, false, Modifiers::NONE);
+    let up = key(Key::Tab, false, false, Modifiers::NONE);
+    frame(&mut app, &ctx, vec![letter]);
+    frame(&mut app, &ctx, vec![down.clone()]);
+    frame(&mut app, &ctx, vec![up.clone()]);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    read_on(&mut app, &ctx);
+    frame(&mut app, &ctx, vec![down]);
+    frame(&mut app, &ctx, vec![up]);
+    assert_eq!(rx.try_recv(), Ok(Ok(())));
 }
 
 #[test]
@@ -157,26 +214,34 @@ fn a_prompt_that_takes_the_focus_ignores_the_repeats_of_a_held_tab() {
     run(true, vec![key(Key::Tab, false, false, Modifiers::NONE)]);
     assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
     // The next stroke is the user's answer.
-    run(true, vec![key(Key::Tab, true, false, Modifiers::NONE)]);
-    run(true, vec![key(Key::Tab, false, false, Modifiers::NONE)]);
+    read_on(&mut app, &ctx);
+    frame(
+        &mut app,
+        &ctx,
+        vec![key(Key::Tab, true, false, Modifiers::NONE)],
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![key(Key::Tab, false, false, Modifiers::NONE)],
+    );
     assert_eq!(rx.try_recv(), Ok(Ok(())));
 }
 
 #[test]
 fn a_prompt_without_the_keyboard_is_never_ready_even_if_egui_reports_focus() {
     let (mut app, ctx, _rx) = prompt("Send an email to Alex", false);
-    frame(&mut app, &ctx, vec![]);
+    read(&mut app, &ctx);
     let prompt = app.turn.approval.as_mut().unwrap();
-    assert!(prompt.tab == Tab::Ready);
     ctx.input(|input| {
         assert!(input.focused);
         prompt.local_keys(input, false);
-        assert!(prompt.tab == Tab::HeldBeforePrompt);
+        assert!(prompt.tab == Tab::TooSoon);
         prompt.tab = Tab::Pressed;
         prompt.local_keys(input, false);
-        assert!(prompt.tab == Tab::HeldBeforePrompt);
+        assert!(prompt.tab == Tab::TooSoon);
         prompt.local_keys(input, true);
-        assert!(prompt.tab == Tab::HeldBeforePrompt, "it needs a quiet key");
+        assert!(prompt.tab == Tab::TooSoon, "it needs a quiet key");
     });
 }
 
@@ -215,22 +280,12 @@ fn escape_expiry_and_an_app_switch_revoke_even_a_pending_tab() {
 
 #[test]
 fn clicking_the_keycap_or_close_control_still_works() {
-    for accept in [false, true] {
-        let (mut app, ctx, rx) = prompt("Discard changes", true);
-        let size = app.dimensions();
-        let pos = pos2(
-            if accept {
-                PAD + 51.
-            } else {
-                size.x - PAD - 19.
-            },
-            size.y * 0.5,
-        );
-        frame(&mut app, &ctx, vec![Input::PointerMoved(pos)]);
+    let click = |app: &mut App, ctx: &Context, pos: Pos2| {
+        frame(app, ctx, vec![Input::PointerMoved(pos)]);
         for pressed in [true, false] {
             frame(
-                &mut app,
-                &ctx,
+                app,
+                ctx,
                 vec![Input::PointerButton {
                     pos,
                     button: PointerButton::Primary,
@@ -239,6 +294,21 @@ fn clicking_the_keycap_or_close_control_still_works() {
                 }],
             );
         }
+    };
+    for accept in [false, true] {
+        let (mut app, ctx, rx) = prompt("Discard changes", true);
+        let size = app.dimensions();
+        let (approve, close) = (PAD + 51., size.x - PAD - 19.);
+        frame(&mut app, &ctx, vec![]);
+        if accept {
+            // The prompt can appear under a click meant for something else.
+            click(&mut app, &ctx, pos2(approve, size.y * 0.5));
+            assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+            wait(&mut app);
+        }
+        // Closing never waits.
+        let x = if accept { approve } else { close };
+        click(&mut app, &ctx, pos2(x, size.y * 0.5));
         assert_eq!(rx.try_recv().is_ok(), accept);
         assert_eq!(app.page, Page::Bar);
     }
@@ -300,7 +370,7 @@ fn a_demo_request_uses_the_same_keyboard_path_without_global_keys() {
     let _ = ctx.run(RawInput::default(), |ctx| {
         app.show_approval(ctx, request.take().unwrap());
     });
-    frame(&mut app, &ctx, vec![]);
+    read(&mut app, &ctx);
     let prompt = app.turn.approval.as_ref().unwrap();
     assert!(prompt.approve.is_none() && prompt.cancel.is_none());
     frame(
