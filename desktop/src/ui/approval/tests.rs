@@ -279,6 +279,44 @@ fn escape_expiry_and_an_app_switch_revoke_even_a_pending_tab() {
 }
 
 #[test]
+fn nobody_approves_a_prompt_that_they_cannot_see() {
+    let down = key(Key::Tab, true, false, Modifiers::NONE);
+    let up = key(Key::Tab, false, false, Modifiers::NONE);
+    let (mut app, ctx, rx) = prompt("Send an email to Alex", false);
+    // It opens on another desktop than the one of the person.
+    app.hidden = true;
+    for events in [vec![], vec![down.clone()], vec![up.clone()]] {
+        frame(&mut app, &ctx, events);
+        assert!(app.turn.approval.as_ref().unwrap().tab == Tab::Hidden);
+    }
+    app.hidden = false;
+    read(&mut app, &ctx);
+    // It goes out of sight in the middle of the answer.
+    frame(&mut app, &ctx, vec![down.clone()]);
+    app.hidden = true;
+    frame(&mut app, &ctx, vec![up.clone()]);
+    app.hidden = false;
+    frame(&mut app, &ctx, vec![up.clone()]);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    // Back on screen, it takes the time to read it again.
+    read_on(&mut app, &ctx);
+    frame(&mut app, &ctx, vec![down]);
+    frame(&mut app, &ctx, vec![up]);
+    assert_eq!(rx.try_recv(), Ok(Ok(())));
+}
+
+#[test]
+fn a_prompt_that_goes_out_of_sight_stays_cancelled() {
+    let (mut app, ctx, rx) = prompt("Delete · draft", false);
+    read(&mut app, &ctx);
+    app.turn.approval.as_mut().unwrap().tab = Tab::Cancelled;
+    app.hidden = true;
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
+    assert_eq!(app.page, Page::Bar);
+}
+
+#[test]
 fn clicking_the_keycap_or_close_control_still_works() {
     let click = |app: &mut App, ctx: &Context, pos: Pos2| {
         frame(app, ctx, vec![Input::PointerMoved(pos)]);

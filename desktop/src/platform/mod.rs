@@ -17,12 +17,16 @@ use std::{cell::Cell, path::PathBuf, sync::LazyLock, time::Duration};
 
 mod by_hand;
 mod labels;
+mod own_window;
 mod shortcut;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
 pub use by_hand::{pressed_since, typed_within};
 pub use labels::{control, focused_effect, focused_secret, focused_text};
+pub use own_window::OwnWindow;
+#[cfg(target_os = "macos")]
+pub use own_window::panel;
 pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use tests::bar_window;

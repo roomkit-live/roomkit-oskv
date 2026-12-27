@@ -122,8 +122,20 @@ impl Prompt {
                 }
             }
         }
+        timing!("OSKV approval · on screen");
         self.shown = Some(Instant::now());
         self.tab = Tab::TooSoon;
+    }
+
+    // Nobody can approve what they do not see. The prompt starts again once it
+    // is back on screen.
+    fn hide(&mut self) {
+        if !matches!(self.tab, Tab::Hidden | Tab::Cancelled) {
+            timing!("OSKV approval · out of sight");
+            self.tab = Tab::Hidden;
+            (self.shown, self.tab_up_since) = (None, None);
+            (self.approve, self.cancel) = (None, None);
+        }
     }
 
     // A click has no key to wait for, only the time to read.
@@ -284,6 +296,9 @@ impl App {
             }
             return;
         }
+        if self.hidden {
+            prompt.hide();
+        }
         let keyboard = platform::has_keyboard();
         let tab = ctx.input(|i| {
             prompt.local_keys(i, keyboard.unwrap_or(i.focused));
@@ -379,7 +394,7 @@ impl App {
         );
         if prompt.tab == Tab::Hidden {
             let expected = bounds.size() + Vec2::splat(2. * PAD);
-            if (ui.ctx().content_rect().size() - expected).length() < 2. {
+            if !self.hidden && (ui.ctx().content_rect().size() - expected).length() < 2. {
                 prompt.arm(ui.ctx(), self.hotkey.as_ref());
             }
             return;

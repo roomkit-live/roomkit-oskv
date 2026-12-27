@@ -152,33 +152,15 @@ impl Canvas for AppKit {
 }
 
 struct Surface {
-    window: Retained<NSWindow>,
+    window: Retained<NSPanel>,
     view: Retained<RoomKitPointerView>,
 }
 
 impl Surface {
     fn new(mtm: MainThreadMarker, level: NSWindowLevel) -> Self {
         let rect = NSRect::new(NSPoint::default(), NSSize::new(420., 140.));
-        // SAFETY: own the window via Retained. Closing does not release it.
-        let window = unsafe {
-            let w = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                rect,
-                NSWindowStyleMask::Borderless,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            w.setReleasedWhenClosed(false);
-            w
-        };
-        window.setOpaque(false);
-        window.setBackgroundColor(Some(&NSColor::clearColor()));
-        window.setHasShadow(false);
-        window.setIgnoresMouseEvents(true);
+        let window = crate::platform::panel(mtm, rect);
         window.setLevel(level);
-        window.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::IgnoresCycle,
-        );
         let view = RoomKitPointerView::alloc(mtm).set_ivars(RefCell::default());
         // SAFETY: The subclass has no additional initializer requirements.
         let view: Retained<RoomKitPointerView> =

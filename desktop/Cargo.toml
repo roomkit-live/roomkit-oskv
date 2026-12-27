@@ -81,7 +81,7 @@ winit = { version = "0.30", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std","NSBezierPath","NSGraphics","NSAttributedString","NSStringDrawing",
-    "NSColor","NSFont","NSEvent","NSScreen","NSWindow",
+    "NSColor","NSFont","NSEvent","NSScreen","NSWindow","NSPanel",
     "NSView","NSResponder","NSAccessibility","NSFontDescriptor","NSGraphicsContext",
     "NSParagraphStyle","NSShadow","libc","block2",
 ] }

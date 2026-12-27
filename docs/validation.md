@@ -46,6 +46,15 @@ To check unreadable preferences, start OSKV with a temporary `XDG_CONFIG_HOME` t
 
 To check that a typed command can refer to the previous one, prepare two files with similar names and type “Open the report”. If OSKV asks which one, type “The second”. It should open that file. Type the same words after five minutes, or after choosing another provider: OSKV should no longer know what they refer to.
 
+## Approval in full screen on a Mac
+
+Turn on **Review every gesture**. Put a browser in full screen on a page that has a button, open the microphone with the shortcut and ask OSKV to click it.
+
+- The prompt should appear over the page, next to the button, with the pointer of OSKV on it. The browser keeps the keyboard and stays in full screen.
+- Press Tab once the key in the prompt is no longer gray. Expect one click. Repeat with Esc and expect none.
+- Leave full screen. The bar should be where it was.
+- Repeat on an ordinary second desktop.
+
 ## Faster voice commands
 
 Open a local form with a few text fields and a button that shows how often it was pressed. Turn on **Faster voice commands** in **Settings → Experimental**, turn off **Review every gesture** and turn on local telemetry.

@@ -113,6 +113,10 @@ pub struct App {
     agents: Option<crate::mcp::Inbox>,
     video: Option<crate::frames::LiveScreen>,
     cursor: Option<overlay::Cursor>,
+    /// The native window, where the person can be on a desktop without it.
+    own: Option<platform::OwnWindow>,
+    /// The person cannot see the window.
+    hidden: bool,
     caption: Caption,
     /// The planner of a benchmark run. Tests only: the app never builds one.
     #[cfg(all(test, target_os = "linux"))]
@@ -130,6 +134,7 @@ impl App {
         let mut app = Self::initialize(profile, page, front, None);
         app.opener = opener;
         app.cursor = overlay::Cursor::new(cc);
+        app.own = platform::OwnWindow::of(cc);
         platform::register(cc, app.page == Page::Bar);
         if !app.demo() {
             platform::resume();
@@ -191,6 +196,8 @@ impl App {
             agents: None,
             video: None,
             cursor: None,
+            own: None,
+            hidden: false,
             caption: Caption::default(),
             #[cfg(all(test, target_os = "linux"))]
             bench_session: None,
@@ -439,6 +446,7 @@ impl eframe::App for App {
         if self.page != Page::Confirm && ctx.input(|i| i.key_pressed(Key::Escape) && i.focused) {
             self.escape();
         }
+        self.follow();
         self.tick(ctx);
         platform::voice_panel(self.voice_panel(ctx));
         let reduced = platform::reduce_motion();

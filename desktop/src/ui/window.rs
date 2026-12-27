@@ -73,6 +73,15 @@ impl App {
         }
     }
 
+    // An approval needs the person, who can be on another desktop, such as that
+    // of an application in full screen. The other pages stay where they are.
+    pub(super) fn follow(&mut self) {
+        if let Some(own) = &mut self.own {
+            own.follow(self.page == Page::Confirm);
+            self.hidden = !own.visible();
+        }
+    }
+
     // Replies avoid the bar's resting position, even while it dodges a target.
     pub(super) fn input_bounds(&self, ctx: &Context) -> Rect {
         let display = Display::controlled(ctx);
