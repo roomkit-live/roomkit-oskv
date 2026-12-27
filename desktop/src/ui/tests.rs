@@ -424,8 +424,8 @@ fn present(app: &mut App, request: Approval) {
     let ctx = Context::default();
     setup(&ctx);
     let mut request = Some(request);
-    let _ = ctx.run(RawInput::default(), |ctx| {
-        app.show_approval(ctx, request.take().unwrap());
+    let _ = run_frame(&ctx, RawInput::default(), |ui| {
+        app.show_approval(ui, request.take().unwrap());
     });
 }
 
@@ -534,4 +534,46 @@ fn typed_and_spoken_commands_share_the_open_microphone_until_it_closes() {
     app.finish(Ok("It is open.".into()));
     app.cancel();
     assert!(typed(&mut app, "Close it").is_empty());
+}
+
+#[test]
+fn a_covered_window_still_gets_its_work_done() {
+    let ctx = Context::default();
+    setup(&ctx);
+    let mut app = App::initialize(None, Page::Bar, None, None);
+    let covered = |covered| {
+        let mut input = RawInput::default();
+        let window = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+        window.minimized = Some(false);
+        window.occluded = Some(covered);
+        input
+    };
+    let asks =
+        |commands: &[ViewportCommand]| commands.contains(&ViewportCommand::RequestPaintWhileHidden);
+    // What eframe runs for a window that nobody can see.
+    let logic = |app: &mut App| {
+        let output = ctx.run_logic(&covered(true), |ctx| {
+            eframe::App::logic(app, ctx, &mut eframe::Frame::_new_kittest());
+        });
+        output
+            .viewport_commands
+            .get(&ViewportId::ROOT)
+            .is_some_and(|commands| asks(commands))
+    };
+    let whole = |app: &mut App, input| {
+        let output = run_frame(&ctx, input, |ui| {
+            let frame = &mut eframe::Frame::_new_kittest();
+            eframe::App::logic(app, ui.ctx(), frame);
+            eframe::App::ui(app, ui, frame);
+        });
+        asks(&output.viewport_output[&ViewportId::ROOT].commands)
+    };
+    assert!(!whole(&mut app, covered(false)));
+    // Asking again during the frame it asked for would paint without a pause.
+    for _ in 0..2 {
+        assert!(logic(&mut app));
+        assert!(!logic(&mut app));
+        assert!(!whole(&mut app, covered(true)));
+    }
+    assert!(!whole(&mut app, covered(false)));
 }

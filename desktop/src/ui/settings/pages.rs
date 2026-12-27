@@ -311,18 +311,18 @@ impl App {
             );
         }
         card(ui, r, 7, SOFT, OUTLINE);
-        let id = Id::new("secret");
+        let id = Id::unique("secret");
         let response = ui.place(
             r.shrink2(vec2(13., 4.)),
             TextEdit::singleline(&mut *self.secret)
                 .id(id)
                 .password(true)
-                .hint_text(tr("Paste your API key"))
+                .hint_text(RichText::new(tr("Paste your API key")).font(body(14.)))
                 .desired_width(f32::INFINITY)
-                .vertical_align(Align::Center)
+                .align(Align2::LEFT_CENTER)
                 .font(body(14.))
                 .char_limit(1024)
-                .frame(false),
+                .frame(FIELD),
         );
         if let Some(mut state) = text_edit::TextEditState::load(ui.ctx(), id) {
             state.clear_undoer();

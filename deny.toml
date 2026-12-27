@@ -3,9 +3,8 @@ targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-window
 
 [advisories]
 yanked = "deny"
-# epaint uses ab_glyph with bundled fonts. Remove once it migrates.
 ignore = [
-    "RUSTSEC-2026-0192",
+    { id = "RUSTSEC-2026-0192", reason = "Unmaintained ttf-parser via fontdue in Cua's cursor-overlay, which only reads the font it bundles." },
     # Cua 0.84.1 enables Regorus and YAML through platform-macos.
     # OSKV only calls the input APIs. Recheck these on each driver upgrade.
     { id = "RUSTSEC-2026-0543", reason = "Unmaintained chrono via Cua's Regorus dependency. No maintained version." },

@@ -186,7 +186,7 @@ mod tests {
         });
         let ctx = Context::default();
         let mut frame = || {
-            ctx.run(RawInput::default(), |ctx| app.poll_account(ctx))
+            run_frame(&ctx, RawInput::default(), |ui| app.poll_account(ui))
                 .platform_output
                 .commands
                 .into_iter()

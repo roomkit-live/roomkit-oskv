@@ -211,15 +211,18 @@ impl App {
         let response = ui.place(
             field.shrink2(vec2(12., 3.)),
             TextEdit::singleline(&mut self.settings.number)
-                .id(Id::new("whatsapp_number"))
-                .hint_text(tr(
-                    "Number with its country code, for example +1 418 555 0123",
-                ))
+                .id(Id::unique("whatsapp_number"))
+                .hint_text(
+                    RichText::new(tr(
+                        "Number with its country code, for example +1 418 555 0123",
+                    ))
+                    .font(body(14.)),
+                )
                 .desired_width(f32::INFINITY)
-                .vertical_align(Align::Center)
+                .align(Align2::LEFT_CENTER)
                 .font(body(14.))
                 .char_limit(32)
-                .frame(false),
+                .frame(FIELD),
         );
         if response.has_focus() {
             focus_ring(ui, field);
@@ -316,10 +319,10 @@ mod tests {
             events,
             ..Default::default()
         };
-        let frame = ctx.run(input, |ctx| {
+        let frame = run_frame(ctx, input, |ui| {
             CentralPanel::default()
                 .frame(Frame::NONE)
-                .show(ctx, |ui| app.whatsapp_settings(ui));
+                .show(ui, |ui| app.whatsapp_settings(ui));
         });
         let text = |shape: &epaint::ClippedShape| match &shape.shape {
             Shape::Text(text) => Some((
@@ -452,8 +455,8 @@ mod tests {
     fn the_code_has_a_margin_and_square_modules() {
         let ctx = Context::default();
         let area = Rect::from_min_size(pos2(10., 10.), Vec2::splat(CODE));
-        let frame = ctx.run(RawInput::default(), |ctx| {
-            CentralPanel::default().show(ctx, |ui| paint_code(ui, area, "synthetic pairing code"));
+        let frame = run_frame(&ctx, RawInput::default(), |ui| {
+            CentralPanel::default().show(ui, |ui| paint_code(ui, area, "synthetic pairing code"));
         });
         let dark: Vec<_> = frame
             .shapes

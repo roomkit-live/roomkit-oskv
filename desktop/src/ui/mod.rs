@@ -68,6 +68,10 @@ pub enum Page {
     Confirm,
 }
 
+// How often the window is painted, and with it how often the work goes on.
+const LIVE: Duration = Duration::from_millis(16);
+const IDLE: Duration = Duration::from_millis(85);
+
 fn intervening(ctx: &Context) -> bool {
     ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
 }
@@ -78,6 +82,7 @@ pub struct App {
     settings: settings::State,
     speech_setup: settings::VoiceSetup,
     previous_size: Vec2,
+    asked_for_ui: bool,
     previous_target: Option<Pos2>,
     bar_pos: Option<Pos2>,
     text: String,
@@ -160,6 +165,7 @@ impl App {
             settings: settings::State::default(),
             speech_setup: Default::default(),
             previous_size: Vec2::ZERO,
+            asked_for_ui: false,
             previous_target: None,
             bar_pos: None,
             text: String::new(),
@@ -409,7 +415,7 @@ impl App {
             let drag = rect(PAD, PAD, bounds.width(), bounds.height().min(60.));
             // This surface sits behind buttons. A drag-only sense starts
             // on mouse-down and can take the release away from the button.
-            let grab = inner.interact(drag, Id::new("move"), Sense::click_and_drag());
+            let grab = inner.interact(drag, Id::unique("move"), Sense::click_and_drag());
             if grab.dragged_by(PointerButton::Primary) && self.turn.job.is_none() {
                 self.drag_window(&grab);
             }
@@ -430,9 +436,23 @@ impl eframe::App for App {
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
         [0.; 4]
     }
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    // eframe calls only this one while OSKV is minimized or other windows cover
+    // it. A command, a call, an agent and the voice shortcut still need `ui`, so
+    // ask for it once after each of these passes.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.cancel();
+        } else if ctx.input(|i| i.viewport().visible()) == Some(false) {
+            if !std::mem::replace(&mut self.asked_for_ui, true) {
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            }
+            ctx.request_repaint_after(IDLE);
+        }
+    }
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
+        self.asked_for_ui = false;
+        if ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
         let editing = matches!(self.page, Page::Edit(_) | Page::Connection);
@@ -446,19 +466,19 @@ impl eframe::App for App {
         let bubble = self.update_overlay(ctx, reduced);
         let reply_height = bubble.as_ref().map_or(0., |b| b.height());
         self.layout(ctx, reply_height);
-        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+        CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
             let time = (!reduced).then(|| ui.input(|i| i.time) as f32);
             self.show_page(ui, bubble, time);
         });
         if editing && !matches!(self.page, Page::Edit(_) | Page::Connection) {
-            ctx.data_mut(|d| d.remove::<text_edit::TextEditState>(Id::new("secret")));
+            ctx.data_mut(|d| d.remove::<text_edit::TextEditState>(Id::unique("secret")));
         }
         let live = self.turn.job.is_some()
             || self.call.mic.is_some()
             || self.call.simulated
             || self.caption.revealing()
             || (self.cursor.is_some() && !self.caption.visible().is_empty());
-        ctx.request_repaint_after(Duration::from_millis(if live { 16 } else { 85 }));
+        ctx.request_repaint_after(if live { LIVE } else { IDLE });
         if self.dimensions() + vec2(0., reply_height) != self.previous_size {
             ctx.request_repaint();
         }
@@ -481,7 +501,7 @@ impl App {
         let mut input = RawInput::default();
         let window = input.viewports.entry(input.viewport_id).or_default();
         window.outer_rect = Some(bar);
-        let _ = ctx.run(input, |ctx| self.tick(ctx));
+        let _ = run_frame(&ctx, input, |ui| self.tick(ui));
     }
 
     pub(crate) fn test_state(&self) -> (&[crate::planner::Note], &str) {
@@ -492,6 +512,15 @@ impl App {
             .map(|call| call.test_receipts());
         (receipts.unwrap_or_default(), self.caption.visible())
     }
+}
+
+/// Run one frame by hand. No window paints it, so forget its textures: egui
+/// panics when they are dropped instead.
+#[cfg(test)]
+fn run_frame(ctx: &Context, input: RawInput, run: impl FnMut(&mut Ui)) -> FullOutput {
+    let mut output = ctx.run_ui(input, run);
+    output.textures_delta.clear();
+    output
 }
 
 #[cfg(test)]

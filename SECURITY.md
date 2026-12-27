@@ -29,4 +29,4 @@ Use [GitHub private vulnerability reporting](https://github.com/roomkit-live/roo
 
 ## Dependency advisories
 
-The UI stack uses `ttf-parser` through `ab_glyph`. [RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192.html) reports that the crate is unmaintained. OSKV supplies bundled fonts. The dependency policy exempts this advisory alone. Revisit the exception when updating the UI stack.
+On macOS, Cua's driver uses `ttf-parser` through `fontdue`. [RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192.html) reports that the crate is unmaintained. The driver only reads the font that it bundles. The interface of OSKV no longer uses the crate. Revisit the exception when updating the driver.

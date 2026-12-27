@@ -371,13 +371,14 @@ mod tests {
             },
         }]);
         let width = size(Page::Usage).x - 2. * PAD - RAIL_WIDTH - 2. * GUTTER - 14.;
-        let output = ctx.run(
+        let output = run_frame(
+            &ctx,
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 850.))),
                 ..Default::default()
             },
-            |ctx| {
-                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+            |ui| {
+                CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     let mut period = Period::Launch;
                     periods(ui, &mut period);

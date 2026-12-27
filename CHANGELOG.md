@@ -3,6 +3,7 @@
 ## Unreleased
 
 - On Linux, a malformed message from another program in the session can no longer cut OSKV off from the screen sharing portal and the keyring (RUSTSEC-2026-0724). The accessibility bus still uses an older D-Bus library, which has no fix yet.
+- The examples in the empty fields of the settings are now gray, so they no longer look like text that you typed. The interface uses egui 0.38.
 
 ## 0.4.0 - 2026-12-27
 

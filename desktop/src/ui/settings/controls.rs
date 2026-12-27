@@ -170,10 +170,10 @@ pub(super) fn multiline(
         .show(&mut area, |ui| {
             ui.add(
                 TextEdit::multiline(text)
-                    .id(Id::new(id))
-                    .hint_text(hint)
+                    .id(Id::unique(id))
+                    .hint_text(RichText::new(hint).font(body(14.)))
                     .font(body(14.))
-                    .frame(false)
+                    .frame(FIELD)
                     .desired_width(f32::INFINITY)
                     .desired_rows(1)
                     .min_size(r.shrink(14.).size())
@@ -264,10 +264,10 @@ pub(super) fn search_field(
             .char_limit(256)
             .font(body(13.))
             .margin(0)
-            .vertical_align(Align::Center)
-            .frame(false)
+            .align(Align2::LEFT_CENTER)
+            .frame(Frame::NONE)
             .desired_width(f32::INFINITY)
-            .hint_text(RichText::new(hint).color(SECONDARY)),
+            .hint_text(RichText::new(hint).font(body(13.))),
     );
     if search.has_focus() {
         focus_ring(ui, field);

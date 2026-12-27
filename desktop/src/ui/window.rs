@@ -133,9 +133,9 @@ mod tests {
             .monitor_size = Some(screen);
 
         let mut area = None;
-        let initial = ctx.run(input.clone(), |ctx| {
-            app.layout(ctx, 0.);
-            area = Some(Display::controlled(ctx).area);
+        let initial = run_frame(&ctx, input.clone(), |ui| {
+            app.layout(ui, 0.);
+            area = Some(Display::controlled(ui).area);
         });
         let commands = &initial.viewport_output[&ViewportId::ROOT].commands;
         // Windows reports the real primary monitor even without a session.
@@ -161,7 +161,7 @@ mod tests {
             .get_mut(&ViewportId::ROOT)
             .unwrap()
             .outer_rect = Some(Rect::from_min_size(moved, size(Page::Bar)));
-        let next = ctx.run(input, |ctx| app.layout(ctx, 0.));
+        let next = run_frame(&ctx, input, |ui| app.layout(ui, 0.));
         assert_eq!(app.bar_pos, Some(moved));
         assert!(
             !next.viewport_output[&ViewportId::ROOT]

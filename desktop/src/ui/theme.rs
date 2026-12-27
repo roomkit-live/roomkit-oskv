@@ -17,6 +17,12 @@ pub const AMBER: Color32 = Color32::from_rgb(249, 191, 104);
 pub const ACTIVE: Color32 = Color32::from_rgb(38, 49, 83);
 pub const CLEAR: Color32 = Color32::TRANSPARENT;
 
+/// Around the text of a field whose border is drawn by its page.
+pub const FIELD: Frame = Frame {
+    inner_margin: Margin::symmetric(4, 2),
+    ..Frame::NONE
+};
+
 pub fn setup(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     for (name, bytes) in [
@@ -48,6 +54,7 @@ pub fn setup(ctx: &Context) {
         ..Default::default()
     };
     style.visuals.override_text_color = Some(INK);
+    style.visuals.weak_text_color = Some(MUTED);
     style.visuals.selection.bg_fill = BLUE;
     style.visuals.selection.stroke.color = CYAN;
     style.visuals.extreme_bg_color = NAVY;
@@ -57,7 +64,7 @@ pub fn setup(ctx: &Context) {
     style.text_styles.insert(TextStyle::Body, body(13.));
     style.text_styles.insert(TextStyle::Button, strong(13.));
     style.interaction.tooltip_delay = 0.42;
-    ctx.set_style(style);
+    ctx.set_global_style(style);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 }
 pub fn body(size: f32) -> FontId {
@@ -128,7 +135,7 @@ pub fn brand_mark(ui: &Ui, c: Pos2, size: f32, border: Color32, tiles: [Color32;
 }
 /// The mark of a service, from a bundled PNG that is read once.
 pub fn artwork(ui: &Ui, at: Pos2, png: &'static [u8], width: f32) {
-    let id = Id::new(("artwork", png.as_ptr()));
+    let id = Id::unique(("artwork", png.as_ptr()));
     let texture = ui
         .ctx()
         .data(|d| d.get_temp::<TextureHandle>(id))
@@ -144,7 +151,7 @@ pub fn artwork(ui: &Ui, at: Pos2, png: &'static [u8], width: f32) {
             ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
             handle
         });
-    let size = texture.size_vec2();
+    let size = texture.resolution_vec2();
     ui.painter().image(
         texture.id(),
         Rect::from_center_size(at, size * (width / size.x)),
@@ -154,9 +161,9 @@ pub fn artwork(ui: &Ui, at: Pos2, png: &'static [u8], width: f32) {
 }
 pub fn hit(ui: &mut Ui, r: Rect, id: &str, name: &str) -> Response {
     let response = ui
-        .interact(r, ui.id().with(id), Sense::click())
+        .interact(r, ui.scope_id().with(id), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     if response.has_focus() {
         ui.painter().rect_stroke(
             r.expand(2.),

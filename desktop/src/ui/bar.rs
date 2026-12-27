@@ -303,11 +303,11 @@ impl App {
                 .id_salt("command")
                 .font(body(15.))
                 .margin(0)
-                .vertical_align(Align::Center)
-                .hint_text(RichText::new(placeholder).color(MUTED))
+                .align(Align2::LEFT_CENTER)
+                .hint_text(RichText::new(placeholder).font(body(15.)))
                 .char_limit(crate::planner::COMMAND_LIMIT)
                 .desired_width(input.width())
-                .frame(false),
+                .frame(Frame::NONE),
         );
         if response.changed() || response.gained_focus() {
             self.caption.clear();
@@ -357,9 +357,9 @@ mod tests {
     fn the_invitation_to_type_is_shown_whole() {
         let ctx = Context::default();
         setup(&ctx);
-        let _ = ctx.run(RawInput::default(), |ctx| {
+        let _ = run_frame(&ctx, RawInput::default(), |ui| {
             for invitation in ["Control your desktop", "Ask a question…"] {
-                let text = ctx
+                let text = ui
                     .fonts_mut(|fonts| fonts.layout_no_wrap(tr(invitation).into(), body(15.), INK));
                 let room = App::tool_bounds().left() - COMMAND_LEFT - 6.;
                 assert!(text.size().x <= room, "{} in {room}", text.size().x);
@@ -374,8 +374,10 @@ mod tests {
             events,
             ..Default::default()
         };
-        let mut output = ctx.run(input, |ctx| {
-            eframe::App::update(app, ctx, &mut eframe::Frame::_new_kittest());
+        let mut output = run_frame(ctx, input, |ui| {
+            let frame = &mut eframe::Frame::_new_kittest();
+            eframe::App::logic(app, ctx, frame);
+            eframe::App::ui(app, ui, frame);
         });
         output
             .viewport_output
@@ -400,21 +402,26 @@ mod tests {
         let mut app = App::initialize(None, Page::Bar, None, None);
         let size = size(Page::Bar);
         let screen = Rect::from_min_size(Pos2::ZERO, size);
-        let _ = ctx.run(RawInput::default(), |ctx| app.layout(ctx, 0.));
+        let _ = run_frame(&ctx, RawInput::default(), |ui| app.layout(ui, 0.));
         let render = |app: &mut App| {
             let mut controls = None;
-            let output = ctx.run(
+            let output = run_frame(
+                &ctx,
                 RawInput {
                     screen_rect: Some(screen),
                     ..Default::default()
                 },
-                |ctx| {
-                    app.layout(ctx, 0.);
-                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                |ui| {
+                    app.layout(&ctx, 0.);
+                    CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                         app.bar(ui, None);
                         if app.in_call() {
                             controls = Some(["Mute microphone", "Hang up and stop all tasks"].map(
-                                |name| ctx.read_response(ui.id().with(tr(name))).unwrap().rect,
+                                |name| {
+                                    ctx.read_response(ui.scope_id().with(tr(name)))
+                                        .unwrap()
+                                        .rect
+                                },
                             ));
                         }
                     });

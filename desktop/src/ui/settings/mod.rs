@@ -164,6 +164,7 @@ fn backdrop(ui: &mut Ui, bounds: Rect, rail: Rect) {
     line(ui, rail.right_top(), rail.right_bottom(), BORDER);
     let style = ui.style_mut();
     style.visuals.override_text_color = Some(TEXT);
+    style.visuals.weak_text_color = Some(SECONDARY);
     style.visuals.selection.bg_fill = SELECTED;
     style.visuals.selection.stroke = Stroke::new(1_f32, ACCENT);
     style.visuals.widgets.active.fg_stroke.color = ACCENT;
@@ -274,7 +275,7 @@ impl App {
 
     fn header(&self, ui: &mut Ui, header: Rect) {
         let handle = ui
-            .interact(header, Id::new("settings_move"), Sense::drag())
+            .interact(header, Id::unique("settings_move"), Sense::drag())
             .on_hover_cursor(CursorIcon::Grab);
         let color = if handle.hovered() { TEXT } else { OUTLINE };
         if handle.dragged_by(PointerButton::Primary) {
@@ -328,7 +329,7 @@ impl App {
         let search = search_field(
             ui,
             field,
-            Id::new("settings_search"),
+            Id::unique("settings_search"),
             &mut self.settings.query,
             tr("Search…"),
             0.,
@@ -524,7 +525,7 @@ mod tests {
             Page::Confirm,
         ] {
             app.navigate(page);
-            let frame = ctx.run(RawInput::default(), |ctx| app.layout(ctx, 0.));
+            let frame = run_frame(&ctx, RawInput::default(), |ui| app.layout(ui, 0.));
             let commands = &frame.viewport_output[&ViewportId::ROOT].commands;
             let expected = if matches!(page, Page::Bar | Page::Confirm) {
                 WindowLevel::AlwaysOnTop
@@ -556,14 +557,15 @@ mod tests {
         let mut app = App::initialize(None, Page::Keys, None, None);
         let screen = Rect::from_min_size(Pos2::ZERO, size(app.page));
         let mut drag = |events| {
-            let output = ctx.run(
+            let output = run_frame(
+                &ctx,
                 RawInput {
                     events,
                     screen_rect: Some(screen),
                     ..Default::default()
                 },
-                |ctx| {
-                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                |ui| {
+                    CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                         app.settings_panel(ui, screen.shrink(PAD));
                     });
                 },
@@ -602,13 +604,14 @@ mod tests {
         let grab = header.right_center() - vec2(30., 0.);
         let area = Rect::from_min_max(pos2(-1440., 32.), pos2(0., 850.));
         let frame = |events, mouse| {
-            let output = ctx.run(
+            let output = run_frame(
+                &ctx,
                 RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    window::drag_header(ctx, header, mouse, area);
+                |ui| {
+                    window::drag_header(ui, header, mouse, area);
                 },
             );
             output.viewport_output[&ViewportId::ROOT]

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::theme::setup;
+use crate::ui::{run_frame, theme::setup};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy)]
@@ -131,8 +131,8 @@ fn a_failed_window_falls_back_in_the_same_frame() {
         frames: overlay.clone(),
         available: false,
     });
-    let _ = ctx.run(RawInput::default(), |ctx| {
-        assert!(app.update_overlay(ctx, false).is_some());
+    let _ = run_frame(&ctx, RawInput::default(), |ui| {
+        assert!(app.update_overlay(ui, false).is_some());
         assert!(overlay.get().is_none());
         assert!(app.cursor.is_none());
         assert_eq!(app.caption.visible(), "H");
@@ -179,9 +179,9 @@ fn replying_over_the_input_does_not_move_the_bar() {
     let viewport = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
     viewport.monitor_size = Some(screen);
     viewport.outer_rect = Some(bar);
-    let frame = ctx.run(input, |ctx| {
-        assert!(app.update_overlay(ctx, false).is_none());
-        app.layout(ctx, 0.);
+    let frame = run_frame(&ctx, input, |ui| {
+        assert!(app.update_overlay(ui, false).is_none());
+        app.layout(ui, 0.);
     });
     assert_eq!(
         overlay.get().unwrap().reply.unwrap().center(),

@@ -341,15 +341,16 @@ mod tests {
                 result,
                 job: None,
             };
-            let frame = ctx.run(
+            let frame = run_frame(
+                &ctx,
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(505., 180.))),
                     ..Default::default()
                 },
-                |ctx| {
+                |ui| {
                     CentralPanel::default()
                         .frame(Frame::NONE)
-                        .show(ctx, |ui| state.show(ui, false));
+                        .show(ui, |ui| state.show(ui, false));
                 },
             );
             assert!(

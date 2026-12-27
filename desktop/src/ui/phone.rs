@@ -430,7 +430,7 @@ mod tests {
     fn painted() -> Context {
         let ctx = Context::default();
         setup(&ctx);
-        let _ = ctx.run(RawInput::default(), |_| {});
+        let _ = run_frame(&ctx, RawInput::default(), |_| {});
         ctx
     }
 
@@ -633,10 +633,10 @@ mod tests {
         let (mut app, _peer) = call(Phase::Live);
         // Where the label ends and where the logo of WhatsApp is.
         let bar = |app: &mut App| {
-            let frame = ctx.run(RawInput::default(), |ctx| {
+            let frame = run_frame(&ctx, RawInput::default(), |ui| {
                 CentralPanel::default()
                     .frame(Frame::NONE)
-                    .show(ctx, |ui| app.bar(ui, None));
+                    .show(ui, |ui| app.bar(ui, None));
             });
             let shapes = || frame.shapes.iter().map(|shape| &shape.shape);
             let label = shapes().find_map(|shape| match shape {
