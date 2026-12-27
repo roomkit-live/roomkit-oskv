@@ -177,6 +177,7 @@ pub struct Connections {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    #[serde(serialize_with = "write_shortcut")]
     pub shortcut: HotKey,
     pub instructions: String,
     pub model: String,
@@ -210,6 +211,14 @@ pub struct Preferences {
     pub connections: Connections,
     #[serde(flatten)]
     pub(crate) extra: serde_json::Map<String, serde_json::Value>,
+}
+// OSKV 0.4.0 and older read `super` for Cmd. They report the whole file as
+// damaged when they find the `meta` that global-hotkey now writes.
+fn write_shortcut<S: serde::Serializer>(
+    key: &HotKey,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(&key.to_string().replace("meta+", "super+"))
 }
 const PLAN: u8 = 3;
 fn is_on(option: &bool) -> bool {
@@ -245,8 +254,8 @@ impl Preferences {
     fn validate_general(&self) -> Result<()> {
         validate_model(&self.model)?;
         let mods = self.shortcut.mods;
-        if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
-            || mods == Modifiers::SUPER
+        if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
+            || mods == Modifiers::META
         {
             return Err(if cfg!(any(target_os = "linux", target_os = "windows")) {
                 "Add Ctrl or Alt."
@@ -356,6 +365,15 @@ mod tests {
         assert!(prefs.write(&dir).is_err());
         assert_ne!(Preferences::read(&dir).unwrap(), prefs);
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_shortcut_with_cmd_stays_readable_by_older_builds() {
+        let file = serde_json::json!({ "shortcut": "shift+super+KeyM" });
+        let prefs: Preferences = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(prefs.shortcut.mods, Modifiers::SHIFT | Modifiers::META);
+        assert_eq!(prefs.validate(), Ok(()));
+        let saved = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(saved["shortcut"], file["shortcut"]);
     }
     #[test]
     fn the_planner_variants_are_on_unless_the_file_says_otherwise() {
