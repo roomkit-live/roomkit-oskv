@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Linux, a malformed message from another program in the session can no longer cut OSKV off from the screen sharing portal and the keyring (RUSTSEC-2026-0724). The accessibility bus still uses an older D-Bus library, which has no fix yet.
+
 ## 0.4.0 - 2026-12-27
 
 **OSKV 0.4.0** can draw freehand, understands a typed command that refers to the one before it, and no longer gives up when the connection drops for a moment or a window keeps moving. It is available for Mac and Linux and, as a preview, for Windows.

@@ -17,10 +17,13 @@ ignore = [
     # rquickjs 0.15 or OSKV can leave the script feature out.
     { id = "RUSTSEC-2026-0709", reason = "QuickJS use-after-free in rquickjs-sys 0.14 via Cua's run_script tool, which OSKV never calls. No Cua release with rquickjs 0.15 yet." },
     # Linux only. zbus 6 absorbs these crates. AccessKit and atspi still need
-    # zbus 5. Remove the three entries once eframe and atspi migrate.
+    # zbus 5. Remove these entries once eframe and atspi migrate.
     { id = "RUSTSEC-2026-0370", reason = "Unmaintained zvariant via zbus 5. No maintained version." },
     { id = "RUSTSEC-2026-0371", reason = "Unmaintained zbus_names via zbus 5. No maintained version." },
     { id = "RUSTSEC-2026-0372", reason = "Unmaintained zvariant_derive via zbus 5. No maintained version." },
+    # The lockfile has the fixed zbus 6.9. Only zbus 5 is left, for AT-SPI: a
+    # program in the same session could cut OSKV off from the accessibility bus.
+    { id = "RUSTSEC-2026-0724", reason = "Denial of service in zbus 5 via AccessKit and atspi. No fixed zbus 5." },
 ]
 
 [licenses]
