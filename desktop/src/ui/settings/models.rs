@@ -254,10 +254,10 @@ impl App {
             TextEdit::singleline(&mut self.draft.model)
                 .id_salt("model-id")
                 .desired_width(f32::INFINITY)
-                .vertical_align(Align::Center)
+                .align(Align2::LEFT_CENTER)
                 .font(body(14.))
                 .char_limit(128)
-                .frame(false),
+                .frame(FIELD),
         );
         if response.has_focus() {
             focus_ring(ui, r);
@@ -324,7 +324,7 @@ impl App {
         let search = search_field(
             ui,
             field,
-            Id::new("model-filter"),
+            Id::unique("model-filter"),
             &mut self.settings.filter,
             tr("Filter by name or ID"),
             86.,
@@ -435,13 +435,14 @@ mod tests {
         ] {
             app.navigate(page);
             let screen = Rect::from_min_size(Pos2::ZERO, size(page));
-            let frame = ctx.run(
+            let frame = run_frame(
+                &ctx,
                 RawInput {
                     screen_rect: Some(screen),
                     ..Default::default()
                 },
-                |ctx| {
-                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                |ui| {
+                    CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                         app.settings_panel(ui, screen.shrink(PAD));
                     });
                 },

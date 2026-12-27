@@ -8,9 +8,9 @@ fn prompt(label: &str, call: bool) -> (App, Context, mpsc::Receiver<crate::confi
     let mut app = App::initialize(None, Page::Bar, None, None);
     app.call.simulated = call;
     let (reply, rx) = mpsc::channel();
-    let _ = ctx.run(RawInput::default(), |ctx| {
+    let _ = run_frame(&ctx, RawInput::default(), |ui| {
         app.show_approval(
-            ctx,
+            ui,
             Approval {
                 label: label.into(),
                 pid: None,
@@ -25,16 +25,17 @@ fn prompt(label: &str, call: bool) -> (App, Context, mpsc::Receiver<crate::confi
 
 fn frame(app: &mut App, ctx: &Context, events: Vec<Input>) -> FullOutput {
     let window = Rect::from_min_size(Pos2::ZERO, app.dimensions());
-    ctx.run(
+    run_frame(
+        ctx,
         RawInput {
             screen_rect: Some(window),
             events,
             ..Default::default()
         },
-        |ctx| {
+        |ui| {
             app.poll_approval(ctx, None);
             if app.page == Page::Confirm {
-                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                     app.confirm(ui, window.shrink(PAD));
                 });
             }
@@ -198,10 +199,10 @@ fn a_prompt_that_takes_the_focus_ignores_the_repeats_of_a_held_tab() {
             events,
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            app.poll_approval(ctx, None);
+        let _ = run_frame(&ctx, input, |ui| {
+            app.poll_approval(&ctx, None);
             if app.page == Page::Confirm {
-                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                     app.confirm(ui, window.shrink(PAD));
                 });
             }
@@ -405,8 +406,8 @@ fn a_demo_request_uses_the_same_keyboard_path_without_global_keys() {
         panic!();
     };
     let mut request = Some(request);
-    let _ = ctx.run(RawInput::default(), |ctx| {
-        app.show_approval(ctx, request.take().unwrap());
+    let _ = run_frame(&ctx, RawInput::default(), |ui| {
+        app.show_approval(ui, request.take().unwrap());
     });
     read(&mut app, &ctx);
     let prompt = app.turn.approval.as_ref().unwrap();

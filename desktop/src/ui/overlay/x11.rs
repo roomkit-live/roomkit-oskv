@@ -276,17 +276,17 @@ impl Window {
             .with_resizable(false)
             .with_inner_size(scene.frame.size())
             .with_position(scene.frame.min);
-        ctx.show_viewport_immediate(ViewportId::from_hash_of(title), builder, |ctx, class| {
-            if class == ViewportClass::Embedded {
+        ctx.show_viewport_immediate(ViewportId::from_hash_of(title), builder, |ui, class| {
+            if class == ViewportClass::EmbeddedWindow {
                 return false;
             }
             if !mapped {
                 if self.prepare(title).is_none() {
                     return false;
                 }
-                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                ui.send_viewport_cmd(ViewportCommand::Visible(true));
             }
-            scene.paint(&ctx.layer_painter(LayerId::background()));
+            scene.paint(&ui.layer_painter(LayerId::background()));
             true
         })
     }

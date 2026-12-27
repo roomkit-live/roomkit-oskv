@@ -197,8 +197,8 @@ mod tests {
             screen_rect: Some(screen),
             ..Default::default()
         };
-        let frame = ctx.run(input, |ctx| {
-            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+        let frame = run_frame(&ctx, input, |ui| {
+            CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                 app.settings_panel(ui, screen.shrink(PAD));
             });
         });
@@ -260,10 +260,10 @@ mod tests {
                 screen_rect: Some(screen),
                 ..Default::default()
             };
-            let frame = ctx.run(input, |ctx| {
+            let frame = run_frame(&ctx, input, |ui| {
                 CentralPanel::default()
                     .frame(Frame::NONE)
-                    .show(ctx, |ui| app.experimental(ui));
+                    .show(ui, |ui| app.experimental(ui));
             });
             let title = frame.shapes.iter().find_map(|shape| match &shape.shape {
                 Shape::Text(text) if text.galley.text() == tr("Control from an agent (MCP)") => {

@@ -148,9 +148,9 @@ mod tests {
         app.caption
             .finish("One  \nTwo  \nThree  \nFour  \nFive  \nSix".into(), false);
         app.caption.advance(Instant::now(), true);
-        let frame = ctx.run(RawInput::default(), |ctx| {
-            let bubble = app.update_overlay(ctx, true).unwrap();
-            CentralPanel::default().show(ctx, |ui| {
+        let frame = run_frame(&ctx, RawInput::default(), |ui| {
+            let bubble = app.update_overlay(&ctx, true).unwrap();
+            CentralPanel::default().show(ui, |ui| {
                 let bar = Rect::from_min_size(Pos2::ZERO, size(Page::Bar)).shrink(PAD);
                 bubble.show(ui, bar);
             });
@@ -168,12 +168,12 @@ mod tests {
         let now = Instant::now();
         app.caption.append("The **capital**");
         app.caption.advance(now, true);
-        let frame = ctx.run(RawInput::default(), |ctx| {
-            let bubble = app.update_overlay(ctx, true).unwrap();
+        let frame = run_frame(&ctx, RawInput::default(), |ui| {
+            let bubble = app.update_overlay(&ctx, true).unwrap();
             let extra = bubble.height();
-            app.layout(ctx, extra);
+            app.layout(&ctx, extra);
             assert_eq!(app.previous_size, size(Page::Bar) + vec2(0., extra));
-            CentralPanel::default().show(ctx, |ui| {
+            CentralPanel::default().show(ui, |ui| {
                 let bar = Rect::from_min_size(Pos2::ZERO, size(Page::Bar)).shrink(PAD);
                 bubble.show(ui, bar);
             });
@@ -187,12 +187,12 @@ mod tests {
         );
         app.caption.finish("An error. ".repeat(150), true);
         app.caption.advance(now, true);
-        let _ = ctx.run(RawInput::default(), |ctx| {
-            let bubble = app.update_overlay(ctx, true).unwrap();
+        let _ = run_frame(&ctx, RawInput::default(), |ui| {
+            let bubble = app.update_overlay(ui, true).unwrap();
             assert_eq!(bubble.label, tr("Interrupted"));
             assert_eq!(bubble.height(), 10. + 4. * 23. + 20. + 10. + 25.);
             app.caption.advance(now + Duration::from_secs(20), true);
-            assert!(app.update_overlay(ctx, true).is_none());
+            assert!(app.update_overlay(ui, true).is_none());
         });
     }
 }

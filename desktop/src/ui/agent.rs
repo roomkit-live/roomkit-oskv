@@ -238,13 +238,13 @@ mod tests {
         let mut app = app(inbox);
         let ctx = Context::default();
         setup(&ctx);
-        let _ = ctx.run(RawInput::default(), |_| {});
+        let _ = run_frame(&ctx, RawInput::default(), |_| {});
         // Where "Controlled by" is, and "MCP" if it follows.
         let bar = |app: &mut App| {
-            let frame = ctx.run(RawInput::default(), |ctx| {
+            let frame = run_frame(&ctx, RawInput::default(), |ui| {
                 CentralPanel::default()
                     .frame(Frame::NONE)
-                    .show(ctx, |ui| app.bar(ui, None));
+                    .show(ui, |ui| app.bar(ui, None));
             });
             let find = |words: &str| {
                 frame.shapes.iter().find_map(|shape| match &shape.shape {
@@ -317,9 +317,9 @@ mod tests {
         setup(&ctx);
         app.poll_agent(&ctx);
         let mut request = Some(approval(&app));
-        let _ = ctx.run(RawInput::default(), |ctx| {
+        let _ = run_frame(&ctx, RawInput::default(), |ui| {
             if let Some(request) = request.take() {
-                app.show_approval(ctx, request);
+                app.show_approval(ui, request);
             }
         });
         app.accept();
@@ -505,7 +505,7 @@ mod tests {
             connections: false,
         });
         let ctx = Context::default();
-        let mut output = ctx.run(RawInput::default(), |ctx| app.poll_agent(ctx));
+        let mut output = run_frame(&ctx, RawInput::default(), |ui| app.poll_agent(ui));
         let window = output.viewport_output.remove(&ViewportId::ROOT).unwrap();
         assert!(window.commands.contains(&ViewportCommand::Focus));
         assert_eq!(app.page, Page::Repair);
@@ -536,7 +536,9 @@ mod tests {
 
     // Whether the next tick closes the window.
     fn closes(app: &mut App) -> bool {
-        let mut output = Context::default().run(RawInput::default(), |ctx| app.poll_agent(ctx));
+        let mut output = run_frame(&Context::default(), RawInput::default(), |ui| {
+            app.poll_agent(ui)
+        });
         let window = output.viewport_output.remove(&ViewportId::ROOT).unwrap();
         window.commands.contains(&ViewportCommand::Close)
     }

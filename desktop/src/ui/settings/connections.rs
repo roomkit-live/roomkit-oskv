@@ -25,21 +25,21 @@ fn field(
     let r = area.with_min_y(area.top() + 26.);
     card(ui, r, 7, SOFT, OUTLINE);
     let id = if secret {
-        Id::new("secret")
+        Id::unique("secret")
     } else {
-        ui.id().with(title)
+        ui.scope_id().with(title)
     };
     let response = ui.place(
         r.shrink2(vec2(12., 3.)),
         TextEdit::singleline(value)
             .id(id)
             .password(secret)
-            .hint_text(hint)
+            .hint_text(RichText::new(hint).font(body(14.)))
             .desired_width(f32::INFINITY)
-            .vertical_align(Align::Center)
+            .align(Align2::LEFT_CENTER)
             .font(body(14.))
             .char_limit(limit)
-            .frame(false),
+            .frame(FIELD),
     );
     if secret && let Some(mut state) = text_edit::TextEditState::load(ui.ctx(), id) {
         state.clear_undoer();
@@ -327,14 +327,15 @@ mod tests {
         let mut app = App::initialize(None, Page::Keys, None, None);
         let screen = Rect::from_min_size(Pos2::ZERO, size(Page::Keys));
         let frame = |app: &mut App, events| {
-            ctx.run(
+            run_frame(
+                &ctx,
                 RawInput {
                     screen_rect: Some(screen),
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                |ui| {
+                    CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                         app.settings_panel(ui, screen.shrink(PAD));
                     });
                 },
@@ -392,7 +393,7 @@ mod tests {
             .unwrap();
         let _ = frame(&mut app, vec![]);
         click(&mut app, "Display 49");
-        ctx.memory_mut(|m| m.request_focus(Id::new("model-filter")));
+        ctx.memory_mut(|m| m.request_focus(Id::unique("model-filter")));
         let _ = frame(&mut app, vec![Input::Text("display 1".into())]);
         assert_eq!(app.settings.filter, "display 1");
         click(&mut app, "Display 1");
