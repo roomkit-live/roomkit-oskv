@@ -13,9 +13,9 @@
 
 By default, you review each gesture. Press **Tab** to approve it or **Esc** to cancel. Say **“stop”** to interrupt a voice task.
 
-**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · Download OSKV 0.3.0 for **[Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-macos-arm64.zip)** · **[Linux](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-linux-x86_64.deb)** · **[Windows (preview)](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-windows-x86_64.zip)**
+**[Watch the demo](https://www.youtube.com/watch?v=Q_CG8JzaxTs)** · Download OSKV 0.4.0 for **[Mac](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.4.0/OSKV-0.4.0-macos-arm64.zip)** · **[Linux](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.4.0/OSKV-0.4.0-linux-x86_64.deb)** · **[Windows (preview)](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.4.0/OSKV-0.4.0-windows-x86_64.zip)**
 
-Set up OSKV on [macOS](#install-or-update-on-macos), [Linux](#linux-desktop-control) or [Windows](#windows-desktop-control). The Mac download is for Apple silicon, the others for 64-bit Intel and AMD processors ([release notes and checksums](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.3.0)). The Windows preview accepts voice and text commands on your primary monitor.
+Set up OSKV on [macOS](#install-or-update-on-macos), [Linux](#linux-desktop-control) or [Windows](#windows-desktop-control). The Mac download is for Apple silicon, the others for 64-bit Intel and AMD processors ([release notes and checksums](https://github.com/roomkit-live/roomkit-oskv/releases/tag/v0.4.0)). The Windows preview accepts voice and text commands on your primary monitor.
 
 Speech recognition runs locally. For live control, your chosen model provider receives screen images, text and context. OSKV works with OpenAI, Claude, Gemini, OpenRouter and compatible servers.
 
@@ -27,13 +27,13 @@ Speech recognition runs locally. For live control, your chosen model provider re
 
 ## Linux desktop control
 
-Install the [package](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-linux-x86_64.deb) on Ubuntu 24.04 or later, or Debian 13, then open **OSKV** from your applications or run `oskv`.
+Install the [package](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.4.0/OSKV-0.4.0-linux-x86_64.deb) on Ubuntu 24.04 or later, or Debian 13, then open **OSKV** from your applications or run `oskv`.
 
 ```sh
-sudo apt install ./OSKV-0.3.0-linux-x86_64.deb
+sudo apt install ./OSKV-0.4.0-linux-x86_64.deb
 ```
 
-For another distribution, unpack the [archive](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-linux-x86_64.tar.gz) and run `./oskv` in its folder. It needs glibc 2.39 or later and the ALSA, D-Bus and PipeWire libraries. Install a new version the same way. On an ARM computer, [build from source](#build-from-source).
+For another distribution, unpack the [archive](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.4.0/OSKV-0.4.0-linux-x86_64.tar.gz) and run `./oskv` in its folder. It needs glibc 2.39 or later and the ALSA, D-Bus and PipeWire libraries. Install a new version the same way. On an ARM computer, [build from source](#build-from-source).
 
 Use a local desktop with a Secret Service keyring, XWayland for the bar, PipeWire and an XDG portal implementing RemoteDesktop and ScreenCast. Tested with GNOME 50 on Wayland. The optional pointer extension is independent of desktop control.
 
@@ -55,7 +55,7 @@ Use `oskv demo` for an offline simulation without a microphone or account.
 
 Windows support is a preview. Typed and spoken requests were tried on one Windows 11 PC over Remote Desktop. Windows 10, several monitors and most of the [validation checklist](docs/validation.md#windows-desktop-control) have not been tested yet. It requires Windows 10 version 2004 or later.
 
-Unzip the [download](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-windows-x86_64.zip) into a folder that you keep and open **oskv.exe**. The program is not signed, so Windows can warn that it protected your PC. Compare the output of `Get-FileHash OSKV-0.3.0-windows-x86_64.zip` in PowerShell with the [published checksum](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.3.0/OSKV-0.3.0-windows-x86_64.zip.sha256) before you choose **More info → Run anyway**. Smart App Control, when it is on, blocks unsigned programs: [build from source](#build-from-source) instead. To update, quit OSKV and replace the folder.
+Unzip the [download](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.4.0/OSKV-0.4.0-windows-x86_64.zip) into a folder that you keep and open **oskv.exe**. The program is not signed, so Windows can warn that it protected your PC. Compare the output of `Get-FileHash OSKV-0.4.0-windows-x86_64.zip` in PowerShell with the [published checksum](https://github.com/roomkit-live/roomkit-oskv/releases/download/v0.4.0/OSKV-0.4.0-windows-x86_64.zip.sha256) before you choose **More info → Run anyway**. Smart App Control, when it is on, blocks unsigned programs: [build from source](#build-from-source) instead. To update, quit OSKV and replace the folder.
 
 1. Click the logo of the bar to open **Settings**. In **Providers and keys**, select OpenAI, Anthropic, Google or OpenRouter. Use **Advanced** for [other compatible servers](docs/models.md#openai-compatible-providers). Choose a model with vision, streaming and tool support. Keys are saved in Windows Credential Manager.
 2. Windows grants no separate permission to read the screen or send input, so **General → Windows permissions** shows both rows as **Allowed**. Windows blocks input to windows that run as administrator, so OSKV refuses those windows with an explanation. It cannot reach UAC prompts or the lock screen.
@@ -69,7 +69,7 @@ OSKV controls the primary monitor only. The bar, halo and replies stay above ord
 
 Requires **macOS 14 or later on Apple silicon**. Quit any running copy of OSKV, unzip the download and move **OSKV.app** to Applications. Replace the previous app if prompted. Open OSKV from Applications. The app is signed with Developer ID and notarized by Apple.
 
-**New in 0.3.0** — Choose Claude, Gemini, OpenRouter or your own server. Typed commands take fewer model requests. OSKV can fill in a password that the model never sees. Control from WhatsApp or from an AI agent is experimental and off by default. See the [release notes](CHANGELOG.md).
+**New in 0.4.0** — Ask for a drawing in an application such as Freeform. Type a command that refers to the one before it. A lost connection or a window that keeps moving no longer ends a task, and clicks land where Claude points on a large screen. See the [release notes](CHANGELOG.md).
 
 For future updates, choose **Settings → About → View releases**. To receive notifications, select **Watch → Custom → Releases** on the [GitHub repository](https://github.com/roomkit-live/roomkit-oskv).
 

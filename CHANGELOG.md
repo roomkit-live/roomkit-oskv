@@ -2,38 +2,85 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-27
+
+**OSKV 0.4.0** can draw freehand, understands a typed command that refers to the one before it, and no longer gives up when the connection drops for a moment or a window keeps moving. It is available for Mac and Linux and, as a preview, for Windows.
+
+### Drawing and follow-ups
+
 - OSKV can draw freehand in an application such as Freeform or Paint: “draw a cat”, “write my name by hand”. The model chooses a pen, then sends the strokes of the figure, straight or curved, and the pointer follows them with the button down. One approval covers the strokes sent together. **Stop** ends the drawing in the middle of a stroke and releases the button. On a Mac and on Windows, so do Esc and moving the mouse. A stroke stays in one window. On Linux OSKV cannot check that, since it does not know the windows. This does not add drag and drop.
-- A long reply of the model, such as a drawing with many strokes, no longer ends the command with “Response interrupted”. Claude, Gemini and OpenRouter can now answer with 16,000 tokens instead of 1,024, and every model has 90 seconds to finish instead of 35. If a reply is still too long, nothing in it is sent, and OSKV asks the model for a shorter one.
-- For OpenRouter and for your own OpenAI-compatible server, **Longest reply** in the settings of the connection sets how many tokens the model can write: 1,024, 4,096, 8,192 or 16,000. Your own server starts at 1,024, as before.
+- A typed command now comes with the exchanges before it, as a spoken one does. You can answer “The second” when OSKV asks “Which file?”. OSKV keeps up to eight exchanges in memory, together with those of the open microphone. It forgets them five minutes after the last command, when the microphone closes, and when you change the provider, its model or the ChatGPT account. Commands from an agent still stand alone, and nothing passes between the bar and a phone on WhatsApp.
+
+### Steadier commands
+
+- A lost connection or a busy provider no longer ends a command at once. OSKV asks again after 1 second, then after 3 more, on a new image of the screen. Nothing is sent twice, and **Stop** works during the wait. A refused key, a missing model or a request lost after more than 15 seconds still stops the command.
 - A window in front that keeps moving, such as a terminal with a log or a page with a video, no longer stops every command with “Window content keeps changing”. OSKV asks the model once more, on a new image, and sends the gesture if the answer is the same. On a Mac, Cmd+Tab and Cmd+Space leave such a window at once. A click still needs its target to be unchanged, and a message or a deletion still needs the exact content you approved. On Linux, the screen is shared as a whole and this limit remains.
-- Gestures no longer hang for several seconds on a busy computer. When a capture of the screen took more than 350 ms, OSKV found its own image too old as soon as it was ready, and waited for a faster one, up to the error “No recent image”. It now counts the age of an image from the moment it is ready.
-- Opening an application from Spotlight takes fewer model requests. OSKV waits until the panel keeps its size before it asks for the next step, instead of planning on an image that is about to change.
 - A command no longer ends because of something that has nothing to do with it. When another program comes to the front on a Mac, a capture of the screen fails for a moment, or a target moves just before the click, OSKV looks at the screen again and goes on, five times at most in a command. It still stops at once when you change the application yourself, and never plans a message, a deletion or a password again after such an incident. On Linux and Windows, a change of application still ends the command.
 - A window or a target that changes while the model is planning gives it four other tries instead of two. A gesture that needs your approval keeps two.
-- Commands lose less time to texts that OSKV refuses. When the model ends a text with a line break or a tab, OSKV types the text without it, and the model presses the key in its next step. Before, the whole text was refused and asked for again. Nothing is submitted without the usual checks.
 - A gesture with a wrong argument, such as a click outside the image or an unknown key, no longer ends the command at once. The model hears what was wrong and can correct it twice. One that would delete or send something still ends the command.
+- Commands lose less time to texts that OSKV refuses. When the model ends a text with a line break or a tab, OSKV types the text without it, and the model presses the key in its next step. Before, the whole text was refused and asked for again. Nothing is submitted without the usual checks.
 - When the model waits for a page to load, OSKV asks it again once the page is still, instead of at the first change.
+- Opening an application from Spotlight takes fewer model requests. OSKV waits until the panel keeps its size before it asks for the next step, instead of planning on an image that is about to change.
+- Gestures no longer hang for several seconds on a busy computer. When a capture of the screen took more than 350 ms, OSKV found its own image too old as soon as it was ready, and waited for a faster one, up to the error “No recent image”. It now counts the age of an image from the moment it is ready.
+- A long reply of the model, such as a drawing with many strokes, no longer ends the command with “Response interrupted”. Claude, Gemini and OpenRouter can now answer with 16,000 tokens instead of 1,024, and every model has 90 seconds to finish instead of 35. If a reply is still too long, nothing in it is sent, and OSKV asks the model for a shorter one.
+- For OpenRouter and for your own OpenAI-compatible server, **Longest reply** in the settings of the connection sets how many tokens the model can write: 1,024, 4,096, 8,192 or 16,000. Your own server starts at 1,024, as before.
+
+### Claude models
+
+- Clicks land where Claude points on a large screen. Claude shrinks a large image before it reads it and gives coordinates for its own copy, so clicks fell short, more so toward the right and the bottom. OSKV now sends an image that Claude keeps as it is and converts the coordinates. This affected models before Claude 4.7 from 1,440 × 900 points, a usual laptop screen, and later ones above 2,560 × 1,440. It also applies to Claude through OpenRouter.
+- Commands cost less with a Claude model connected through Anthropic: about 16% less with Opus 5.6 or Sonnet 5.6 and 12% less with Haiku 5.5, estimated from the token counts of 1,765 past requests. OSKV no longer pays to keep each image of the screen in Claude's cache, where nothing read it again. The model receives the same content.
+
+### Approvals
+
 - An approval now starts with the gesture that OSKV is about to send, the control under it and the application, such as “Press cmd+return in Mail”. What the model says it leads to comes below. Before, only the description written by the model was shown for a deletion, a discard or a message.
-- “Stop” works after other words, as in “No, not that one, stop!”, and “stop it” or “cancel that” no longer starts a new command.
 - More buttons need your approval even when the model does not report them: “Send (Ctrl+Enter)”, “Move to Bin”, “Delete 3 messages”, and buttons that pay, order or publish.
 - On a Mac, a control that a busy application does not name in time now needs your approval, as on Linux and Windows. Before, OSKV treated it as a control without a name and clicked in automatic mode.
-- A lost connection or a busy provider no longer ends a command at once. OSKV asks again after 1 second, then after 3 more, on a new image of the screen. Nothing is sent twice, and **Stop** works during the wait. A refused key, a missing model or a request lost after more than 15 seconds still stops the command.
-- Clicks land where Claude points on a large screen. Claude shrinks a large image before it reads it and gives coordinates for its own copy, so clicks fell short, more so toward the right and the bottom. OSKV now sends an image that Claude keeps as it is and converts the coordinates. This affected models before Claude 4.7 from 1,440 × 900 points, a usual laptop screen, and later ones above 2,560 × 1,440. It also applies to Claude through OpenRouter.
-- A typed command now comes with the exchanges before it, as a spoken one does. You can answer “The second” when OSKV asks “Which file?”. OSKV keeps up to eight exchanges in memory, together with those of the open microphone. It forgets them five minutes after the last command, when the microphone closes, and when you change the provider, its model or the ChatGPT account. Commands from an agent still stand alone, and nothing passes between the bar and a phone on WhatsApp.
-- Commands cost less with a Claude model connected through Anthropic: about 16% less with Opus 5.6 or Sonnet 5.6 and 12% less with Haiku 5.5, estimated from the token counts of 1,765 past requests. OSKV no longer pays to keep each image of the screen in Claude's cache, where nothing read it again. The model receives the same content.
+
+### Voice
+
 - What you say while the model prepares a gesture now counts before that gesture. OSKV lets you finish your sentence, then asks the model again with your words instead of sending the click, the key or the text it had prepared. A noise without words holds it for eight seconds at most. Before, only a scroll was dropped.
+- “Stop” works after other words, as in “No, not that one, stop!”, and “stop it” or “cancel that” no longer starts a new command.
 - “Close the file once you are done” no longer ends the current task. OSKV used to stop at “close the file”. It now waits for the end of the sentence, and sends nothing meanwhile. “Stop” still acts at once.
 - Thirty seconds of sound without a pause, such as music, no longer closes the microphone and cancels the task. OSKV ignores that sound, says so, and listens again after a short silence.
 - A sentence that is not transcribed in time, on a very busy computer, no longer closes the microphone and cancels the task. OSKV asks you to say it again and keeps listening. A “Stop” that comes late still stops the task. Listening ends only after 30 seconds without a reply.
-- An unanswered WhatsApp call now shows its time, stays on the page for five minutes and no longer hides the one before. Before, a call from a stranger took the place of yours, and **Allow** could give that phone control of the computer.
+
+### WhatsApp calls (experimental)
+
 - OSKV no longer logs in to WhatsApp again every 30 seconds after a refusal, which could get the account banned. It says why it stopped and waits for **Try again**. It still reconnects by itself after a network problem.
+- An unanswered WhatsApp call now shows its time, stays on the page for five minutes and no longer hides the one before. Before, a call from a stranger took the place of yours, and **Allow** could give that phone control of the computer.
 - A WhatsApp call from the computer that nobody answers ends after a minute. Before, it could keep the line busy and block voice, agents and calls from your phone.
 - When WhatsApp does not confirm **Unlink**, OSKV goes back online instead of staying offline with **Answer video calls** on. **Forget** then deletes the keys on this computer, for an account that the phone removed already.
 - WhatsApp uses a newer revision of its client, which fixes message retries and the sound of some calls. The first connection adds a table to the database of the linked device.
+
+### Commands from an agent (experimental)
+
 - Quitting an OSKV that an agent opened no longer disconnects the agent. Its next command opens OSKV again. Before, you had to reconnect the agent.
 - When an agent leaves, the OSKV that it opened stays open if you have used it. Before, it closed even during a call or while you were speaking.
 - An agent is no longer told that no gesture was sent when OSKV ends in the middle of its command. It is told to look at the screen first.
-- Experimental, off by default: **Memory between screens** in **Settings → Experimental** lets the model write down what it reads for a later step of the same command, such as a number to enter on another page. Without it, the model sees only the current screen and the list of past gestures. OSKV forgets these notes when the command ends. Each request is a little longer, and no measurement shows yet how often this helps.
+
+### Experimental, off by default
+
+Turn it on in **Settings → Experimental**.
+
+- **Memory between screens** lets the model write down what it reads for a later step of the same command, such as a number to enter on another page. Without it, the model sees only the current screen and the list of past gestures. OSKV forgets these notes when the command ends. Each request is a little longer, and no measurement shows yet how often this helps.
+
+### Install or update
+
+Quit any running copy, then take the download for your system below.
+
+- **macOS 14 or later on Apple silicon**: unzip `OSKV-0.4.0-macos-arm64.zip` and move **OSKV.app** to Applications. The app is signed with Developer ID and notarized by Apple.
+- **Ubuntu 24.04 or later, or Debian 13**: run `sudo apt install ./OSKV-0.4.0-linux-x86_64.deb`, then open **OSKV** from your applications. For another distribution, unpack `OSKV-0.4.0-linux-x86_64.tar.gz`. See [what Linux needs](https://github.com/roomkit-live/roomkit-oskv/tree/v0.4.0#linux-desktop-control).
+- **Windows 10 version 2004 or later (preview)**: unzip `OSKV-0.4.0-windows-x86_64.zip` into a folder that you keep and open **oskv.exe**. The program is not signed, so Windows can show a warning. [Check the download first](https://github.com/roomkit-live/roomkit-oskv/tree/v0.4.0#windows-desktop-control).
+
+Speech on Linux and Windows needs a processor with AVX2.
+
+### Before using desktop control
+
+Choose a model that supports images, streaming and tool calls, and, on a Mac, grant Screen Recording and Accessibility access. Linux asks you to share the screen, and Windows asks for nothing. Access to the default `gpt-6.1-terra` model depends on your account. API usage may incur separate charges.
+
+Speech recognition runs locally. Its model takes about 2.1 GB plus the runtime on a Mac, and 528 MB on Linux and Windows. You can type without installing voice support. The provider that you select receives screen images, requests, recent context and voice transcripts, which may include partial phrases. New in this version, the recent context of a typed command includes up to eight exchanges before it. It also receives the names of your saved passwords and of the applications where they can be used, never their values. Move private information off the main display, keep gesture review enabled and supervise actions. Stopping a task cannot undo input already sent.
+
+[Setup guide](https://github.com/roomkit-live/roomkit-oskv/tree/v0.4.0#readme) · [Model access and voice troubleshooting](https://github.com/roomkit-live/roomkit-oskv/blob/v0.4.0/docs/models.md)
 
 ## 0.3.0 - 2026-12-23
 
