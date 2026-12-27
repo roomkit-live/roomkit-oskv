@@ -55,6 +55,8 @@ Turn on **Review every gesture**. Put a browser in full screen on a page that ha
 - Leave full screen. The bar should be where it was.
 - Repeat on an ordinary second desktop.
 
+Then turn off **Review every gesture**. Select a note in the list of Notes and ask OSKV to press Backspace: expect the prompt, and decline it. Ask it to erase the last letter of a text: expect none.
+
 ## Faster voice commands
 
 Open a local form with a few text fields and a button that shows how often it was pressed. Turn on **Faster voice commands** in **Settings → Experimental**, turn off **Review every gesture** and turn on local telemetry.

@@ -279,6 +279,7 @@ impl Observed {
                 let cmd = key.split('+').any(|k| k == "cmd");
                 match key.rsplit('+').next()? {
                     "backspace" if cmd => Some(Self::Delete),
+                    "backspace" => platform::erased(),
                     "return" if cmd => Some(Self::Shortcut),
                     "d" if cmd && key.contains("shift+") => Some(Self::Shortcut),
                     "v" if cmd => platform::focused_text(false),

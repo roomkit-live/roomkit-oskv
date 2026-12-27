@@ -23,7 +23,7 @@ mod shortcut;
 mod tests;
 
 pub use by_hand::{pressed_since, typed_within};
-pub use labels::{control, focused_effect, focused_secret, focused_text};
+pub use labels::{control, erased, focused_effect, focused_secret, focused_text};
 pub use own_window::OwnWindow;
 #[cfg(target_os = "macos")]
 pub use own_window::panel;

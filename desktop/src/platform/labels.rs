@@ -51,6 +51,21 @@ pub fn focused_secret() -> Option<Observed> {
     }
 }
 
+/// What the key that erases a character does to the control that has the
+/// keyboard. None where it edits a text, or if the system does not tell.
+pub fn erased() -> Option<Observed> {
+    deleted(DESKTOP.focused_text(), cfg!(target_os = "macos"))
+}
+
+// In a list or on a canvas, the key deletes what is selected.
+fn deleted(text: Option<bool>, told: bool) -> Option<Observed> {
+    match text {
+        Some(true) => None,
+        Some(false) => Some(Observed::Delete),
+        None => told.then_some(Observed::Unread),
+    }
+}
+
 // An application that stays silent can hide a password field.
 fn written(labels: &Labels, activates: bool) -> Option<Observed> {
     if labels.secure {
@@ -88,6 +103,15 @@ mod tests {
         let button = labels(&["Delete"], true);
         assert_eq!(written(&button, true), Some(Observed::Delete));
         assert_eq!(written(&button, false), None);
+    }
+
+    #[test]
+    fn the_key_that_erases_a_character_needs_approval_outside_a_text() {
+        assert_eq!(deleted(Some(true), true), None);
+        assert_eq!(deleted(Some(false), true), Some(Observed::Delete));
+        // A busy application, then a system that never tells.
+        assert_eq!(deleted(None, true), Some(Observed::Unread));
+        assert_eq!(deleted(None, false), None);
     }
 
     #[test]
