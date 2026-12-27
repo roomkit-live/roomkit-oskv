@@ -17,7 +17,7 @@ pub(super) fn shortcut_name(key: HotKey) -> String {
             },
         ),
         (Mods::SHIFT, tr("Shift")),
-        (Mods::SUPER, "Cmd"),
+        (Mods::META, "Cmd"),
     ] {
         if key.mods.contains(flag) {
             parts.push(label);
@@ -37,7 +37,7 @@ fn shortcut(key: Key, modifiers: egui::Modifiers) -> Result<HotKey> {
     mods.set(Mods::CONTROL, modifiers.ctrl);
     mods.set(Mods::SHIFT, modifiers.shift);
     mods.set(Mods::ALT, modifiers.alt);
-    mods.set(Mods::SUPER, modifiers.mac_cmd);
+    mods.set(Mods::META, modifiers.mac_cmd);
     let key = key
         .name()
         .parse::<HotKey>()
