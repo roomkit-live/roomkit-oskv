@@ -30,7 +30,7 @@ jobs:
       - name: Set up the pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Reuse the compiled dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check formatting, lint and test both languages
@@ -47,7 +47,7 @@ jobs:
       - name: Set up the pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Reuse the compiled dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Verify a local bundle without signing credentials
@@ -74,7 +74,7 @@ jobs:
       - name: Set up the pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Reuse the compiled dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check formatting, lint and test both languages
@@ -100,7 +100,7 @@ jobs:
       - name: Set up the pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Reuse the compiled dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The Makefile also runs the POSIX script tests, which stay on Linux.
@@ -143,7 +143,7 @@ jobs:
       - name: Set up the pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Reuse the compiled dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target/package"
           key: ${{ matrix.system }}
