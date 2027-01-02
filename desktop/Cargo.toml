@@ -71,7 +71,7 @@ windows = { version = "0.62", features = [
 # Use eframe's existing window backend to select XWayland for the floating bar.
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 # The pointer and reply windows, not the control of the desktop.
-x11rb = { version = "0.13", features = ["randr", "shape"] }
+x11rb = { version = "0.14", features = ["randr", "shape"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 roomkit-providers-mlx-audio = { version = "=0.1.0-alpha.1", git = "https://github.com/roomkit-live/roomkit-providers", rev = "8cb63a4be12b55058f67901114d66a1a6988e859" }
