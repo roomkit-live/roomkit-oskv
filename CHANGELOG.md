@@ -5,7 +5,7 @@
 - On a Mac, an approval prompt now appears over an application in full screen, and on whichever desktop you are. It stayed on the desktop of the bar, out of sight, while **Tab** could still approve it. OSKV also ignores **Tab** and clicks whenever the prompt is not visible. The pointer and the replies of OSKV show in full screen too.
 - On a Mac, **Backspace** now needs your approval when the keyboard is not in a text, even with **Review every gesture** off. In a list or on a canvas, such as in Mail, Notes or Freeform, this key deletes what is selected. Erasing characters in a field or an editor still needs none.
 - An approval prompt that opens while you type can no longer be approved by the Tab that you were about to press. **Tab** and a click count once the prompt has been on screen for half a second, and on a Mac once you have stopped typing for as long. Until then the key in the prompt is gray. **Esc** cancels at once.
-- On Linux, a malformed message from another program in the session can no longer cut OSKV off from the screen sharing portal and the keyring (RUSTSEC-2026-0724). The accessibility bus still uses an older D-Bus library, which has no fix yet.
+- On Linux, a message from another program in the session can no longer cut OSKV off from the screen sharing portal, the keyring or the accessibility bus (RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0752).
 - The examples in the empty fields of the settings are now gray, so they no longer look like text that you typed. The interface uses egui 0.38.
 
 ## 0.4.0 - 2026-12-27
