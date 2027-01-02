@@ -50,7 +50,7 @@ zeroize = "1"
 fs2 = "0.4"
 tempfile = "3"
 directories = "6"
-rpassword = "7"
+rpassword = "8"
 keyring = { version = "3.6", features = ["apple-native","windows-native","linux-native-sync-persistent","crypto-rust"] }
 
 # Linux and Windows run the embedded transcribe.cpp recognizer on the CPU.
