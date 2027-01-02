@@ -9,7 +9,7 @@ use super::{
     require_front,
 };
 use crate::{
-    action::Action,
+    action::{Action, DisplayArea},
     config::Result,
     confirmation::{Confirmation, SheetWatch},
     dictation::Prepared,
@@ -69,6 +69,8 @@ pub(super) struct Task<'a> {
     pub committed: bool,
     // The application of this round, and how many gestures were sent before it.
     pub app: Option<i32>,
+    // The screen of the last image that the model saw.
+    pub shown: Option<DisplayArea>,
     pub sent_before: u64,
     // The last time that a key or a button could be OSKV's own, or an approval.
     pub since: Instant,
@@ -149,6 +151,7 @@ impl<'a> Task<'a> {
             after_quit: false,
             committed: false,
             app: None,
+            shown: None,
             sent_before: 0,
             since: Instant::now(),
             guarded: false,
@@ -196,6 +199,7 @@ impl<'a> Task<'a> {
             } else {
                 frame
             };
+            self.record_screen(&frame);
             let (frame, decision, streamed) = self.decide(frame, prepared.take())?;
             if !self.committed {
                 let _commit = self.telemetry.stage("commit.wait");
@@ -265,6 +269,14 @@ impl<'a> Task<'a> {
             if self.act(&frame, proposal)? && last {
                 self.finishing = Some(frame);
             }
+        }
+    }
+
+    fn record_screen(&mut self, frame: &Frame) {
+        let before = std::mem::replace(&mut self.shown, frame.screen.display);
+        if before.is_some() && before != self.shown {
+            self.log.trace(format_args!("other_screen"));
+            self.model.record_other_screen();
         }
     }
 

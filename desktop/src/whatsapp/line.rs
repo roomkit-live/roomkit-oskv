@@ -422,6 +422,7 @@ mod tests {
                 pid: 1,
                 started: Instant::now(),
                 screen: Screen {
+                    display: None,
                     keyboard_owner: None,
                     pixels: RgbImage::from_pixel(64, 48, Rgb([shade; 3])),
                     surfaces: Surfaces::Listed,

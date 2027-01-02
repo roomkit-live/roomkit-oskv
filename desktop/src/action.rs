@@ -2,7 +2,7 @@
 use image::RgbImage;
 use roomkit_tools_foreground::Frame;
 pub use roomkit_tools_foreground::{
-    DesktopWindow as Window, Surfaces, gestures::Gesture as Action,
+    DesktopWindow as Window, DisplayArea, Surfaces, gestures::Gesture as Action,
 };
 
 pub(crate) const INVALID: &str = "This gesture is unsupported. No input sent.";
@@ -12,6 +12,8 @@ pub(crate) const REVIEW_TOLERANCE: u32 = 75;
 
 #[derive(Clone)]
 pub struct Screen {
+    /// The controlled display at that moment. None if it is always the same.
+    pub display: Option<DisplayArea>,
     pub keyboard_owner: Option<i32>,
     pub pixels: RgbImage,
     pub surfaces: Surfaces,
@@ -23,6 +25,7 @@ pub struct Screen {
 impl From<Frame> for Screen {
     fn from(frame: Frame) -> Self {
         let Frame {
+            display,
             keyboard_owner,
             pixels,
             surfaces,
@@ -31,6 +34,7 @@ impl From<Frame> for Screen {
             panels,
         } = frame;
         Self {
+            display,
             keyboard_owner,
             pixels,
             surfaces,
@@ -79,6 +83,11 @@ impl Control {
 }
 
 impl Screen {
+    /// The same place of the desktop. Two displays can have the same size, and
+    /// a point of one means nothing on the other.
+    pub fn same_display(&self, other: &Self) -> bool {
+        self.display == other.display && self.pixels.dimensions() == other.pixels.dimensions()
+    }
     pub fn contains(&self, id: u32) -> bool {
         self.windows
             .iter()
@@ -119,7 +128,7 @@ impl Screen {
     // This only chooses a planning frame. It never authorizes an action.
     pub fn edges_stable(&self, next: &Self) -> bool {
         let (w, h) = self.pixels.dimensions();
-        if w == 0 || h == 0 || (w, h) != next.pixels.dimensions() {
+        if w == 0 || h == 0 || !self.same_display(next) {
             return false;
         }
         let mut changed = 0;
@@ -176,7 +185,7 @@ impl Screen {
         self.keyboard_owner == now.keyboard_owner
             && self.windows == now.windows
             && self.panels == now.panels
-            && self.pixels.dimensions() == now.pixels.dimensions()
+            && self.same_display(now)
     }
 
     pub fn target(&self, point: Option<(u32, u32)>) -> Option<Window> {
@@ -206,7 +215,7 @@ impl Change {
             Self::Target => STALE,
             Self::Window => "Window moved or changed. Gesture cancelled.",
             Self::Content => "Window content keeps changing. Gesture cancelled.",
-            Self::Display => "Screen dimensions changed. Gesture cancelled.",
+            Self::Display => "The controlled screen changed. Gesture cancelled.",
             Self::Desktop => {
                 "The screen changed outside the active window. Target could not be verified."
             }
@@ -342,10 +351,10 @@ impl ActionExt for Action {
         }
     }
     fn change(&self, before: &Screen, now: &Screen, control: Option<Control>) -> Option<Change> {
-        let (w, h) = before.pixels.dimensions();
-        if (w, h) != now.pixels.dimensions() {
+        if !before.same_display(now) {
             return Some(Change::Display);
         }
+        let (w, h) = before.pixels.dimensions();
         let point = self.point();
         let target = if let Some(Control::Keyboard { owner }) = control {
             if owner != before.keyboard_owner || owner != now.keyboard_owner {
@@ -525,6 +534,7 @@ mod tests {
 
     fn search_panel() -> Screen {
         Screen {
+            display: None,
             keyboard_owner: Some(42),
             pixels: RgbImage::new(1512, 982),
             surfaces: Surfaces::Listed,
@@ -619,6 +629,7 @@ mod tests {
     #[test]
     fn keyboard_follows_the_observed_panel_and_stops_if_it_closes() {
         let panel = Screen {
+            display: None,
             keyboard_owner: Some(42),
             pixels: image::RgbImage::new(120, 90),
             surfaces: Surfaces::Listed,
@@ -655,6 +666,7 @@ mod tests {
     #[test]
     fn a_verified_menu_bar_click_ignores_scrolling_but_checks_the_icon() {
         let before = Screen {
+            display: None,
             keyboard_owner: Some(1),
             pixels: RgbImage::new(420, 240),
             surfaces: Surfaces::Listed,
@@ -703,6 +715,7 @@ mod tests {
             bottom: 780,
         };
         let before = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(1512, 982),
             surfaces: Surfaces::Listed,
@@ -772,6 +785,7 @@ mod tests {
             bottom: 280,
         };
         let before = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(480, 320),
             surfaces: Surfaces::Listed,
@@ -824,6 +838,7 @@ mod tests {
             ..parent
         };
         let screen = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(900, 600),
             surfaces: Surfaces::Listed,
@@ -942,6 +957,7 @@ mod tests {
     #[test]
     fn approval_cannot_survive_a_changed_recipient_away_from_the_button() {
         let before = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(900, 600),
             surfaces: Surfaces::Listed,
@@ -977,6 +993,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_gesture_never_moves_to_another_screen_of_the_same_size() {
+        let area = |left| DisplayArea {
+            left,
+            top: 0.,
+            width: 1512.,
+            height: 982.,
+            scale: 1.,
+        };
+        let before = Screen {
+            display: Some(area(0.)),
+            ..search_panel()
+        };
+        let now = Screen {
+            display: Some(area(1512.)),
+            ..before.clone()
+        };
+        for action in [
+            Action::Click { x: 500, y: 230 },
+            Action::Type {
+                text: "Calculator".into(),
+            },
+        ] {
+            let control = action.control(&before);
+            assert_eq!(action.change(&before, &before, control), None);
+            for control in [None, control] {
+                let change = action.change(&before, &now, control);
+                assert_eq!(change, Some(Change::Display));
+                let change = action.review_change(&before, &now, control);
+                assert_eq!(change, Some(Change::Display));
+            }
+        }
+        assert!(before.same_surfaces(&before) && !before.same_surfaces(&now));
+        assert!(before.edges_stable(&before) && !before.edges_stable(&now));
+    }
+
     fn composite(own: &[(u32, u32, u32, u32)]) -> Screen {
         let own = own
             .iter()
@@ -991,6 +1043,7 @@ mod tests {
             })
             .collect();
         Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(900, 600),
             surfaces: Surfaces::Composited { own },
@@ -1108,6 +1161,7 @@ mod tests {
             key: "return".into(),
         };
         let old = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(800, 600),
             surfaces: Surfaces::Listed,
@@ -1158,6 +1212,7 @@ mod tests {
     #[test]
     fn dock_animation_only_delays_the_planning_frame() {
         let old = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(800, 600),
             surfaces: Surfaces::Listed,
@@ -1179,6 +1234,7 @@ mod tests {
     #[test]
     fn the_window_edge_does_not_mask_a_change_to_the_button_itself() {
         let old = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(200, 200),
             surfaces: Surfaces::Listed,
@@ -1219,6 +1275,7 @@ mod tests {
             bottom: 180,
         };
         let old = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(400, 400),
             surfaces: Surfaces::Listed,
@@ -1254,6 +1311,7 @@ mod tests {
     fn stale_visual_target() {
         let a = Action::Click { x: 60, y: 60 };
         let old = Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(200, 200),
             surfaces: Surfaces::Listed,

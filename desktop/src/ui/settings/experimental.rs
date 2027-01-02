@@ -19,6 +19,10 @@ impl App {
             ui.add_space(24.);
             self.memo_option(ui);
         }
+        if platform::FOLLOWS_WINDOW {
+            ui.add_space(24.);
+            self.screen_option(ui);
+        }
     }
 
     fn whatsapp_option(&mut self, ui: &mut Ui) {
@@ -130,6 +134,35 @@ impl App {
             ),
             SECONDARY,
         );
+    }
+
+    fn screen_option(&mut self, ui: &mut Ui) {
+        let name = tr("Work on every screen");
+        let on = self.preferences.follow_window;
+        let state = tr("OSKV uses the screen of the active window, not only the main one.");
+        let [toggle] = rows(ui, [(name, state)]);
+        if switch(ui, toggle, name, on) {
+            self.notice = self.set_follow_window(!on).err();
+        }
+        ui.add_space(4.);
+        paragraph(
+            ui,
+            tr(
+                "Your provider then receives images of any screen where the active window is. Move private information off all of them.",
+            ),
+            WARNING,
+        );
+    }
+
+    fn set_follow_window(&mut self, on: bool) -> Result<()> {
+        let mut preferences = self.preferences.clone();
+        preferences.follow_window = on;
+        if let Some(profile) = &self.profile {
+            profile.save_preferences(&preferences)?;
+        }
+        self.preferences = preferences;
+        platform::follow_window(on);
+        Ok(())
     }
 
     fn copy_agent_settings(&mut self, ctx: &Context) -> Result<()> {
@@ -246,6 +279,19 @@ mod tests {
         app.set_planning(|p| (p.quick_voice, p.memo) = (false, false))
             .unwrap();
         assert_eq!(options(&mut app), (false, false));
+    }
+
+    #[test]
+    fn oskv_stays_on_the_main_screen_until_the_user_turns_the_option_on() {
+        let mut app = App::initialize(None, Page::Experimental, None, None);
+        assert!(!app.preferences.follow_window);
+        // An older OSKV reads the file of one that never used the option.
+        let saved = |app: &App| serde_json::to_string(&app.preferences).unwrap();
+        assert!(!saved(&app).contains("follow_window"));
+        app.set_follow_window(true).unwrap();
+        assert!(app.preferences.follow_window && saved(&app).contains("follow_window"));
+        app.set_follow_window(false).unwrap();
+        assert!(!app.preferences.follow_window);
     }
 
     #[test]

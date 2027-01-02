@@ -96,7 +96,7 @@ const SECTIONS: [Section; 9] = [
         title: "Experimental",
         group: SYSTEM,
         glyph: Icon::Flask,
-        keywords: "experimental beta lab preview try whatsapp phone agent mcp",
+        keywords: "experimental beta lab preview try whatsapp phone agent mcp screen monitor",
     },
     Section {
         page: Page::Feedback,

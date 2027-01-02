@@ -199,6 +199,11 @@ pub struct Preferences {
     /// same command. Turned on in the experimental settings.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub memo: bool,
+    /// Work on the screen of the active window instead of the main one only.
+    /// Its images then go to the provider. Turned on in the experimental
+    /// settings, on Windows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follow_window: bool,
     #[serde(skip_serializing_if = "WhatsApp::is_unused")]
     pub whatsapp: WhatsApp,
     /// Turned on in the experimental settings. Off, `oskv mcp` refuses every
@@ -239,6 +244,7 @@ impl Default for Preferences {
             plan: PLAN,
             quick_voice: false,
             memo: false,
+            follow_window: false,
             whatsapp: WhatsApp::default(),
             mcp: false,
             connections: Connections::default(),

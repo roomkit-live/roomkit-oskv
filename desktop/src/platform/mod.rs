@@ -2,7 +2,7 @@
 //! and controls it on each system. This module gives it OSKV's name, labels
 //! and log, and turns its errors into messages for the user.
 use crate::{
-    action::{Action, STALE, Screen, Window},
+    action::{Action, DisplayArea, STALE, Screen, Window},
     cause::note,
     config::{Profile, Result},
     confirmation::{Observed, SHOWN},
@@ -32,6 +32,9 @@ pub use shortcut::{Binding, VoiceKey, shortcut_matches};
 pub(crate) use tests::bar_window;
 
 pub const DESKTOP_CONTROL: bool = roomkit_tools_foreground::SUPPORTED;
+
+/// Whether OSKV can work on another screen than the main one.
+pub const FOLLOWS_WINDOW: bool = cfg!(target_os = "windows");
 
 pub const INTERRUPTED: &str = "Gesture interrupted by desktop activity.";
 
@@ -224,6 +227,16 @@ pub fn shared_display() -> Option<(Rect, f32)> {
     let size = vec2(area.width as f32, area.height as f32);
     let origin = pos2(area.left as f32, area.top as f32);
     Some((Rect::from_min_size(origin, size), area.scale as f32))
+}
+
+/// Work on the screen of the active window, or only on the main one.
+pub fn follow_window(follow: bool) {
+    DESKTOP.follow_foreground(follow);
+}
+
+/// Whether the display of an image is still the controlled one.
+pub fn still_controls(display: Option<DisplayArea>) -> bool {
+    display.is_none() || display == DESKTOP.display()
 }
 
 /// Construct the reader on the frame thread and keep it there. On Windows it

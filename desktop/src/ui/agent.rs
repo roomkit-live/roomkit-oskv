@@ -298,6 +298,7 @@ mod tests {
             first_in_call: true,
             action,
             pid: 5,
+            display: None,
             control: None,
             observed: None,
             secret: None,

@@ -56,6 +56,7 @@ fn start(
         secret: None,
         name: None,
         pid,
+        display: None,
         first_in_call: true,
         created: Instant::now(),
         trace: Default::default(),

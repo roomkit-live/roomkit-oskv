@@ -126,6 +126,13 @@ Two automated tests need a live desktop with a taskbar. In a RoomKit Tools check
 - Open an elevated PowerShell and ask OSKV to type in it. Expect the administrator message and no input.
 - Move the mouse during a gesture and expect the gesture to stop. Hold Shift and expect the same.
 - With two monitors, check that the bar and the prompt stay on the primary monitor and that the halo follows the mouse on both.
+- With two monitors at different scales, one of them on the left of or above the primary one, turn on **Work on every screen** in **Settings → Experimental**. Repeat the following with the monitors at the same size and scale.
+  - Click a window on the second monitor, then ask OSKV to click a button in it. The bar should go to that monitor, and the click should land on the button.
+  - Ask for a gesture with **Review every gesture**. While the prompt is open, move the window to the other monitor with the mouse, then approve. Expect no click.
+  - Ask OSKV for something that opens a dialog or a window on the other monitor. It should go on there.
+  - Start with the mouse on the monitor that OSKV does not control. The pointer should reach the target without the error “Pointer movement interrupted”.
+  - Click the empty desktop, then ask for an application. OSKV should look at the primary monitor.
+  - Turn the option off. OSKV should only look at the primary monitor again, whichever window is active.
 - In Settings, open the telemetry folder. Explorer should show `%LOCALAPPDATA%\RoomKit\OSKV\data\telemetry`.
 
 ## Pointer and reply checks

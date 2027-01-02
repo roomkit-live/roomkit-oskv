@@ -107,6 +107,7 @@ mod tests {
             pid: 15,
             started: Instant::now(),
             screen: Screen {
+                display: None,
                 keyboard_owner: Some(15),
                 pixels: RgbImage::from_pixel(400, 300, Rgb([240; 3])),
                 surfaces: Surfaces::Listed,

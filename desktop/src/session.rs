@@ -406,6 +406,7 @@ mod tests {
                         number,
                         started: Instant::now(),
                         screen: Screen {
+                            display: None,
                             keyboard_owner: Some(42),
                             pixels: RgbImage::new(100, 100),
                             surfaces: Surfaces::Listed,

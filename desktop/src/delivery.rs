@@ -2,7 +2,7 @@
 //! and a click proposed while the user still speaks are both sent from here, by
 //! the UI thread, in steps short enough to stop between two of them.
 use crate::{
-    action::{Action, ActionExt, Control, STALE},
+    action::{Action, ActionExt, Control, DisplayArea, STALE},
     config::Result,
     confirmation::Observed,
     platform::{self, Ongoing, Travel},
@@ -46,6 +46,8 @@ pub struct Request {
     /// The control under a click, as the application names it.
     pub name: Option<String>,
     pub pid: i32,
+    /// The display of the image that the gesture was planned on.
+    pub display: Option<DisplayArea>,
     pub first_in_call: bool,
     pub created: Instant,
     pub trace: Trace,
@@ -115,6 +117,7 @@ impl Delivery {
         if self.ongoing.is_some() {
             return self.proceed();
         }
+        self.request.check_display()?;
         if self.request.created.elapsed() > LIFETIME {
             return Err(if around.covered { OBSCURED } else { EXPIRED });
         }
@@ -188,6 +191,7 @@ impl Request {
         self.trace.mark("input.begin");
         let check = || {
             self.check_focus()?;
+            self.check_display()?;
             if quit && !action.requests_quit(*pid) {
                 return Err(STALE);
             }
@@ -218,6 +222,16 @@ impl Request {
             Ok(())
         } else {
             Err(FOCUS)
+        }
+    }
+
+    // The window can move to another screen once its checks are done. The same
+    // point is then somewhere else.
+    fn check_display(&self) -> Result<()> {
+        if platform::still_controls(self.display) {
+            Ok(())
+        } else {
+            Err(STALE)
         }
     }
 
@@ -252,5 +266,37 @@ impl Request {
         }
         // The active application can change between the two checks.
         self.check_focus().and(Err(STALE))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gesture_planned_on_another_screen_is_refused() {
+        let mut request = Request {
+            action: Action::Click { x: 12, y: 34 },
+            control: None,
+            observed: None,
+            secret: None,
+            name: None,
+            pid: 5,
+            display: None,
+            first_in_call: true,
+            created: Instant::now(),
+            trace: Default::default(),
+            origin: Origin::Speech,
+        };
+        // A system with a single controlled screen names none.
+        assert_eq!(request.check_display(), Ok(()));
+        request.display = Some(DisplayArea {
+            left: -98_765.,
+            top: 0.,
+            width: 1920.,
+            height: 1080.,
+            scale: 1.,
+        });
+        assert_eq!(request.check_display(), Err(STALE));
     }
 }

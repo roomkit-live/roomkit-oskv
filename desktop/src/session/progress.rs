@@ -319,6 +319,7 @@ mod tests {
             pid: 15,
             started: Instant::now(),
             screen: Screen {
+                display: None,
                 keyboard_owner: None,
                 pixels: RgbImage::from_pixel(
                     120,

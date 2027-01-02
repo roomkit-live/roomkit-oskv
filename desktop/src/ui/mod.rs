@@ -85,6 +85,8 @@ pub struct App {
     asked_for_ui: bool,
     previous_target: Option<Pos2>,
     bar_pos: Option<Pos2>,
+    /// The screen that OSKV worked on when it last placed the bar for it.
+    followed: Option<Rect>,
     text: String,
     secret: Secret,
     feedback: String,
@@ -173,6 +175,7 @@ impl App {
             asked_for_ui: false,
             previous_target: None,
             bar_pos: None,
+            followed: None,
             text: String::new(),
             secret: Secret::default(),
             feedback: String::new(),
@@ -224,9 +227,10 @@ impl App {
         }
         app
     }
-    // What depends on the saved settings: the provider, WhatsApp, agents and
-    // timings.
+    // What depends on the saved settings: the screen, the provider, WhatsApp,
+    // agents and timings.
     fn start_services(&mut self) {
+        platform::follow_window(self.preferences.follow_window);
         self.reload();
         self.connect_phone();
         match self.listen_to_agents(self.preferences.mcp) {

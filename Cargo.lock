@@ -551,15 +551,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atomic-polyfill"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf2bce30dfe09ef0bfaef228b9d414faaf7e563035494d7fe092dba54b300f4"
-dependencies = [
- "critical-section",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -726,7 +717,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex 2.0.1",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1348,7 +1339,7 @@ dependencies = [
  "bitflags 1.3.2",
  "core-foundation 0.9.4",
  "core-graphics-types 0.1.3",
- "foreign-types 0.5.0",
+ "foreign-types",
  "libc",
 ]
 
@@ -1361,7 +1352,7 @@ dependencies = [
  "bitflags 2.13.2",
  "core-foundation 0.10.1",
  "core-graphics-types 0.2.0",
- "foreign-types 0.5.0",
+ "foreign-types",
  "libc",
 ]
 
@@ -1512,12 +1503,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "critical-section"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
-
-[[package]]
 name = "crossbeam-channel"
 version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1587,17 +1572,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "cua-cursor-motion"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "cua-driver-contract"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.87.0"
+source = "git+https://github.com/trycua/cua?rev=58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1#58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1"
 dependencies = [
  "schemars",
  "serde",
@@ -1607,24 +1584,21 @@ dependencies = [
 
 [[package]]
 name = "cua-driver-core"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.87.0"
+source = "git+https://github.com/trycua/cua?rev=58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1#58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
  "cua-driver-contract",
- "fs2",
  "futures-util",
  "icu_normalizer",
  "image",
- "indexmap",
  "jsonschema",
  "libc",
  "memmap2",
  "regex",
  "regorus",
- "rquickjs",
  "rustix 1.1.7",
  "serde",
  "serde_json",
@@ -1650,23 +1624,16 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "cursor-overlay"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.87.0"
+source = "git+https://github.com/trycua/cua?rev=58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1#58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1"
 dependencies = [
- "anyhow",
- "cua-cursor-motion",
  "cua-driver-contract",
  "cua-driver-core",
  "fontdue",
- "image",
- "indexmap",
- "postcard",
- "serde",
  "serde_json",
- "sha2 0.10.9",
  "tiny-skia",
+ "tokio",
  "tracing",
- "zstd",
 ]
 
 [[package]]
@@ -2410,21 +2377,12 @@ dependencies = [
 
 [[package]]
 name = "foreign-types"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1"
-dependencies = [
- "foreign-types-shared 0.1.1",
-]
-
-[[package]]
-name = "foreign-types"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d737d9aa519fb7b749cbc3b962edcf310a8dd1f4b67c91c4f83975dbdd17d965"
 dependencies = [
  "foreign-types-macros",
- "foreign-types-shared 0.3.1",
+ "foreign-types-shared",
 ]
 
 [[package]]
@@ -2437,12 +2395,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "foreign-types-shared"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
 
 [[package]]
 name = "foreign-types-shared"
@@ -2858,15 +2810,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hash32"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67"
-dependencies = [
- "byteorder",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2892,8 +2835,6 @@ version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
- "allocator-api2",
- "equivalent",
  "foldhash 0.2.0",
  "serde",
  "serde_core",
@@ -2970,20 +2911,6 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
-]
-
-[[package]]
-name = "heapless"
-version = "0.7.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdc6457c0eb62c71aac4bc17216026d8410337c4126773b9c5daba343f17964f"
-dependencies = [
- "atomic-polyfill",
- "hash32",
- "rustc_version",
- "serde",
- "spin 0.9.9",
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -4106,23 +4033,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "native-tls"
-version = "0.2.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "465500e14ea162429d264d44189adc38b199b62b1c21eea9f69e4b73cb03bbf2"
-dependencies = [
- "libc",
- "log",
- "openssl",
- "openssl-probe",
- "openssl-sys",
- "schannel",
- "security-framework 3.7.0",
- "security-framework-sys",
- "tempfile",
-]
-
-[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4877,47 +4787,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "openssl"
-version = "0.10.83"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5afbb421262f92493420c49d81f59a59357241666f42859ed77403785685df51"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "foreign-types 0.3.2",
- "libc",
- "openssl-macros",
- "openssl-sys",
-]
-
-[[package]]
-name = "openssl-macros"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b95b14a57dba1226deefbd9a1199f14bd1e8fbe47f87166ce2af627c8f7842"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "openssl-probe"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
-
-[[package]]
-name = "openssl-sys"
-version = "0.9.119"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608"
-dependencies = [
- "cc",
- "libc",
- "pkg-config",
- "vcpkg",
-]
 
 [[package]]
 name = "option-ext"
@@ -5285,8 +5158,8 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform-macos"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua?rev=7146d0d8ae3869bc5ddff8738603231f3a50bcbc#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.87.0"
+source = "git+https://github.com/trycua/cua?rev=58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1#58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5298,8 +5171,7 @@ dependencies = [
  "cua-driver-contract",
  "cua-driver-core",
  "cursor-overlay",
- "foreign-types 0.5.0",
- "futures-util",
+ "foreign-types",
  "image",
  "libc",
  "objc2 0.5.3",
@@ -5313,9 +5185,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "time",
- "tiny-skia",
  "tokio",
- "tokio-tungstenite",
  "tracing",
  "uuid",
 ]
@@ -5391,7 +5261,6 @@ dependencies = [
  "cobs",
  "embedded-io 0.4.0",
  "embedded-io 0.6.1",
- "heapless",
  "serde",
 ]
 
@@ -5808,19 +5677,10 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
- "spin 0.10.1",
+ "spin",
  "thiserror 2.0.24",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "relative-path"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efd67dfe9799ae99114bb9b722150079d2b907a178d66492f4402df6b84f4d68"
-dependencies = [
- "serde_core",
 ]
 
 [[package]]
@@ -6209,8 +6069,8 @@ dependencies = [
 
 [[package]]
 name = "roomkit-tools-computer-use"
-version = "0.8.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=92ba8397fe2049a07805bec378ce6acce49b6370#92ba8397fe2049a07805bec378ce6acce49b6370"
+version = "0.9.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=7ef50dfc6b8c6fa9c46061af739801428928552c#7ef50dfc6b8c6fa9c46061af739801428928552c"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -6234,8 +6094,8 @@ dependencies = [
 
 [[package]]
 name = "roomkit-tools-core"
-version = "0.8.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=92ba8397fe2049a07805bec378ce6acce49b6370#92ba8397fe2049a07805bec378ce6acce49b6370"
+version = "0.9.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=7ef50dfc6b8c6fa9c46061af739801428928552c#7ef50dfc6b8c6fa9c46061af739801428928552c"
 dependencies = [
  "schemars",
  "serde",
@@ -6245,8 +6105,8 @@ dependencies = [
 
 [[package]]
 name = "roomkit-tools-cua"
-version = "0.8.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=92ba8397fe2049a07805bec378ce6acce49b6370#92ba8397fe2049a07805bec378ce6acce49b6370"
+version = "0.9.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=7ef50dfc6b8c6fa9c46061af739801428928552c#7ef50dfc6b8c6fa9c46061af739801428928552c"
 dependencies = [
  "cua-driver-core",
  "objc2-core-graphics",
@@ -6260,8 +6120,8 @@ dependencies = [
 
 [[package]]
 name = "roomkit-tools-desktop"
-version = "0.8.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=92ba8397fe2049a07805bec378ce6acce49b6370#92ba8397fe2049a07805bec378ce6acce49b6370"
+version = "0.9.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=7ef50dfc6b8c6fa9c46061af739801428928552c#7ef50dfc6b8c6fa9c46061af739801428928552c"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -6289,8 +6149,8 @@ dependencies = [
 
 [[package]]
 name = "roomkit-tools-foreground"
-version = "0.8.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=92ba8397fe2049a07805bec378ce6acce49b6370#92ba8397fe2049a07805bec378ce6acce49b6370"
+version = "0.9.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=7ef50dfc6b8c6fa9c46061af739801428928552c#7ef50dfc6b8c6fa9c46061af739801428928552c"
 dependencies = [
  "atspi-connection",
  "futures-util",
@@ -6317,8 +6177,8 @@ dependencies = [
 
 [[package]]
 name = "roomkit-tools-image"
-version = "0.8.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=92ba8397fe2049a07805bec378ce6acce49b6370#92ba8397fe2049a07805bec378ce6acce49b6370"
+version = "0.9.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=7ef50dfc6b8c6fa9c46061af739801428928552c#7ef50dfc6b8c6fa9c46061af739801428928552c"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -6332,8 +6192,8 @@ dependencies = [
 
 [[package]]
 name = "roomkit-tools-secrets"
-version = "0.8.0"
-source = "git+https://github.com/roomkit-live/roomkit-tools?rev=92ba8397fe2049a07805bec378ce6acce49b6370#92ba8397fe2049a07805bec378ce6acce49b6370"
+version = "0.9.0"
+source = "git+https://github.com/roomkit-live/roomkit-tools?rev=7ef50dfc6b8c6fa9c46061af739801428928552c#7ef50dfc6b8c6fa9c46061af739801428928552c"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
@@ -6357,35 +6217,6 @@ dependencies = [
  "libc",
  "rtoolbox",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rquickjs"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
-dependencies = [
- "rquickjs-core",
-]
-
-[[package]]
-name = "rquickjs-core"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
-dependencies = [
- "hashbrown 0.17.2",
- "relative-path",
- "rquickjs-sys",
-]
-
-[[package]]
-name = "rquickjs-sys"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -7286,15 +7117,6 @@ dependencies = [
 
 [[package]]
 name = "spin"
-version = "0.9.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
-dependencies = [
- "lock_api 0.4.14",
-]
-
-[[package]]
-name = "spin"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
@@ -7694,16 +7516,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tokio-native-tls"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbae76ab933c85776efabc971569dd6119c580d8f5d448769dec1764bf796ef2"
-dependencies = [
- "native-tls",
- "tokio",
-]
-
-[[package]]
 name = "tokio-rustls"
 version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7732,9 +7544,7 @@ checksum = "edc5f74e248dc973e0dbb7b74c7e0d6fcc301c694ff50049504004ef4d0cdcd9"
 dependencies = [
  "futures-util",
  "log",
- "native-tls",
  "tokio",
- "tokio-native-tls",
  "tungstenite",
 ]
 
@@ -8000,7 +7810,6 @@ dependencies = [
  "http",
  "httparse",
  "log",
- "native-tls",
  "rand 0.8.8",
  "sha1 0.10.7",
  "thiserror 1.0.69",
@@ -10270,34 +10079,6 @@ checksum = "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f"
 dependencies = [
  "futures-core",
  "futures-io",
-]
-
-[[package]]
-name = "zstd"
-version = "0.13.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
-dependencies = [
- "zstd-safe",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "7.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
-dependencies = [
- "zstd-sys",
-]
-
-[[package]]
-name = "zstd-sys"
-version = "2.2.1+zstd.1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
-dependencies = [
- "cc",
- "pkg-config",
 ]
 
 [[package]]

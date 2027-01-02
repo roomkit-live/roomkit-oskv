@@ -54,8 +54,21 @@ impl App {
     }
 
     pub(super) fn bar_anchor(&self, display: &Display) -> Pos2 {
-        self.bar_pos
-            .map_or(display.anchor(), |p| p + vec2(size(Page::Bar).x * 0.5, 0.))
+        let placed = self.bar_pos.map(|p| p + vec2(size(Page::Bar).x * 0.5, 0.));
+        placed
+            // The place of the bar on one screen says nothing about another.
+            .filter(|p| !self.preferences.follow_window || display.area.contains(*p))
+            .unwrap_or(display.anchor())
+    }
+
+    /// OSKV works on another screen than before. The bar goes there, which also
+    /// tells the user what the provider sees.
+    fn changes_screen(&mut self, screen: Option<Rect>) -> bool {
+        let working = self.turn.job.is_some() || self.in_call();
+        self.preferences.follow_window
+            && self.page == Page::Bar
+            && working
+            && std::mem::replace(&mut self.followed, screen) != screen
     }
 
     pub(super) fn drag_window(&self, handle: &Response) {
@@ -96,7 +109,8 @@ impl App {
         if self.page.is_settings() {
             next = next.min((display.area.size() - vec2(16., 56.)).max(vec2(820., 535.)));
         }
-        if self.previous_size == next && self.previous_target == self.turn.avoid {
+        let moves = self.changes_screen(platform::shared_display().map(|(area, _)| area));
+        if !moves && self.previous_size == next && self.previous_target == self.turn.avoid {
             if self.page == Page::Bar
                 && self.turn.avoid.is_none()
                 && !self.in_call()
@@ -178,5 +192,28 @@ mod tests {
                 .iter()
                 .any(|cmd| matches!(cmd, ViewportCommand::OuterPosition(_)))
         );
+    }
+    #[test]
+    fn the_bar_goes_to_the_screen_of_the_active_window_while_oskv_works() {
+        let screen = |left| Rect::from_min_size(pos2(left, 0.), vec2(1920., 1080.));
+        let mut app = App::initialize(None, Page::Bar, None, None);
+        let [main, other] = [0., 1920.].map(|left| Display::test(screen(left), 1.));
+        app.bar_pos = Some(pos2(300., 500.));
+        let placed = app.bar_anchor(&main);
+        // Without the option, only the edge of the screen stops the bar.
+        assert_eq!(app.bar_anchor(&other), placed);
+        assert!(!app.changes_screen(Some(screen(1920.))));
+
+        app.preferences.follow_window = true;
+        assert_eq!(app.bar_anchor(&main), placed);
+        assert_eq!(app.bar_anchor(&other), other.anchor());
+        // The user can click in both screens without moving it.
+        assert!(!app.changes_screen(Some(screen(1920.))));
+        app.turn.job = Some(Job::demo("work".into()));
+        assert!(app.changes_screen(Some(screen(1920.))));
+        assert!(!app.changes_screen(Some(screen(1920.))));
+        assert!(app.changes_screen(Some(screen(0.))));
+        app.page = Page::Experimental;
+        assert!(!app.changes_screen(Some(screen(1920.))));
     }
 }

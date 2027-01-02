@@ -153,6 +153,7 @@ mod tests {
             ..document
         };
         let mut screen = Screen {
+            display: None,
             keyboard_owner: Some(42),
             pixels: RgbImage::new(100, 100),
             surfaces: Surfaces::Listed,
@@ -203,6 +204,7 @@ mod tests {
             bottom: 10,
         };
         let screen = Screen {
+            display: None,
             keyboard_owner: Some(42),
             pixels: RgbImage::new(10, 10),
             surfaces: Surfaces::Listed,

@@ -39,10 +39,10 @@ pub fn stays_inside(screen: &Screen, action: &Action) -> bool {
 /// The image that the model saw, with what the last one shows along these
 /// strokes. Anything that differs elsewhere is a change.
 pub fn with_ink<'a>(planned: &'a Screen, now: &Screen, strokes: &[Action]) -> Cow<'a, Screen> {
-    let (width, height) = planned.pixels.dimensions();
-    if strokes.is_empty() || now.pixels.dimensions() != (width, height) {
+    if strokes.is_empty() || !planned.same_display(now) {
         return Cow::Borrowed(planned);
     }
+    let (width, height) = planned.pixels.dimensions();
     let mut expected = planned.clone();
     let mut copy = |(x, y): (f64, f64)| {
         // A curve can leave the image between two points.
@@ -92,6 +92,7 @@ mod tests {
             bottom: 550,
         };
         Screen {
+            display: None,
             keyboard_owner: Some(7),
             pixels: RgbImage::from_pixel(1000, 600, Rgb([255, 255, 255])),
             surfaces: Surfaces::Listed,

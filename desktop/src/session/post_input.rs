@@ -79,6 +79,7 @@ mod tests {
             started,
             pid,
             screen: Screen {
+                display: None,
                 keyboard_owner: Some(pid),
                 pixels: Default::default(),
                 surfaces: Surfaces::Listed,

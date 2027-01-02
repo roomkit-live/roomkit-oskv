@@ -348,6 +348,10 @@ impl Planner {
         };
         self.note(format!("Another application came to the front. No input was sent to it.{previous} If the request still needs that application, go back to it first, {back}, and check the new image. If your own last input opened the new one, go on there."));
     }
+    /// The active window is not on the screen of the previous image.
+    pub fn record_other_screen(&mut self) {
+        self.note("The active window is on another screen of this computer, and the image now shows that screen. Coordinates of the earlier images no longer apply. The other screens are not visible.");
+    }
     /// The delivery of an input failed after it began.
     pub fn record_interrupted_input(&mut self) {
         self.note("Your last input was interrupted. A part of it may have been sent. Check the current image before you send any of it again.");
@@ -1591,6 +1595,7 @@ mod tests {
         model.record_left_out(2);
         model.record_repetition();
         model.record_other_application(Some("Notes\n\"2\""));
+        model.record_other_screen();
         model.record_interrupted_input();
         model.record_held();
         model.record_held();
@@ -1615,6 +1620,7 @@ mod tests {
                 "Your last proposal was not sent: it repeats",
                 "held back: the window changed in the meantime. No input sent.",
                 r#"You were working in "Notes\"2\"". If the request still needs"#,
+                "The active window is on another screen",
                 "A part of it may have been sent.",
                 "still open with a modal dialog",
                 "Discard game",

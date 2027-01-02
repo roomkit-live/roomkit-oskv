@@ -311,6 +311,7 @@ impl Turn {
     ) -> Result<Event> {
         let (_, reply) = self.live.aim.as_mut().ok_or(crate::action::STALE)?;
         let first = self.live.sent.is_none_or(|at| reply.frame.started > at);
+        let display = reply.frame.screen.display;
         let step = if first {
             let actions = reply.actions.as_mut().map_err(|e| *e)?;
             let actions = actions.make_contiguous();
@@ -326,6 +327,7 @@ impl Turn {
             secret: None,
             name: None,
             pid,
+            display,
             first_in_call: first,
             created: Instant::now(),
             trace: reply.trace.clone(),

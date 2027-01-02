@@ -14,6 +14,7 @@ pub(crate) fn frame(number: u64) -> Frame {
         number,
         started: Instant::now(),
         screen: Screen {
+            display: None,
             keyboard_owner: None,
             pixels: RgbImage::new(120, 120),
             surfaces: Surfaces::Listed,

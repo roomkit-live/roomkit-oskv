@@ -248,6 +248,7 @@ mod tests {
             Ok(Some((
                 pid,
                 Screen {
+                    display: None,
                     keyboard_owner: None,
                     pixels: image::RgbImage::new(1, 1),
                     surfaces: crate::action::Surfaces::Listed,
@@ -270,6 +271,7 @@ mod tests {
             Ok(Some((
                 1,
                 Screen {
+                    display: None,
                     keyboard_owner: None,
                     pixels: image::RgbImage::new(2, 2),
                     surfaces: crate::action::Surfaces::Listed,
@@ -344,6 +346,7 @@ mod tests {
             Ok(Some((
                 1,
                 Screen {
+                    display: None,
                     keyboard_owner: None,
                     pixels: image::RgbImage::new(2, 2),
                     surfaces: crate::action::Surfaces::Listed,

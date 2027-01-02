@@ -378,6 +378,7 @@ impl Task<'_> {
             secret: gesture.secret.take(),
             name: gesture.name.clone(),
             pid: gesture.frame.pid,
+            display: gesture.frame.screen.display,
             first_in_call: gesture.index == 0,
             created: Instant::now(),
             trace: self.telemetry.clone(),
@@ -485,6 +486,7 @@ mod tests {
             pid: 15,
             started: Instant::now(),
             screen: Screen {
+                display: None,
                 keyboard_owner: Some(15),
                 // Its toolbar does not move.
                 pixels: RgbImage::from_fn(400, 300, |_, y| {

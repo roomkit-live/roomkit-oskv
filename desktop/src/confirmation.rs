@@ -507,6 +507,7 @@ mod tests {
             ..document
         };
         let screen = Screen {
+            display: None,
             keyboard_owner: None,
             surfaces: crate::action::Surfaces::Listed,
             windows: vec![sheet, document],

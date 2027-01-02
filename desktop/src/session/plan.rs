@@ -98,8 +98,7 @@ fn everywhere<'a>(before: &'a Screen, now: &'a Screen) -> impl Iterator<Item = (
 }
 
 fn same(before: &Screen, now: &Screen) -> bool {
-    before.pixels.dimensions() == now.pixels.dimensions()
-        && everywhere(before, now).nth(TOLERANCE).is_none()
+    before.same_display(now) && everywhere(before, now).nth(TOLERANCE).is_none()
 }
 
 // Whether the step did what a step can do without a new plan: change a small
@@ -110,7 +109,7 @@ fn after_step(before: &Frame, after: &Frame) -> Option<Stop> {
         || old.keyboard_owner != new.keyboard_owner
         || old.windows != new.windows
         || old.panels != new.panels
-        || old.pixels.dimensions() != new.pixels.dimensions()
+        || !old.same_display(new)
     {
         return Some(Stop::Window);
     }
@@ -139,10 +138,10 @@ fn target_moved(planned: &Screen, now: &Screen, action: &Action) -> bool {
     let Some((_, y)) = action.point() else {
         return false;
     };
-    let (width, height) = planned.pixels.dimensions();
-    if (width, height) != now.pixels.dimensions() {
+    if !planned.same_display(now) {
         return true;
     }
+    let (width, height) = planned.pixels.dimensions();
     let window = planned.target(action.point());
     let (left, right) = window.map_or((0, width), |w| (w.left, w.right.min(width)));
     let lines = y.saturating_sub(ROW)..height.min(y + ROW + 1);
@@ -298,6 +297,7 @@ mod tests {
             pid: 15,
             started: Instant::now(),
             screen: Screen {
+                display: None,
                 keyboard_owner: Some(15),
                 pixels: RgbImage::from_pixel(1000, 600, Rgb([240, 240, 240])),
                 surfaces: Surfaces::Composited { own: vec![] },
